@@ -61,7 +61,7 @@ numéro parmi ceux qui tournent.
 
 ### Le charger depuis le fichier
 
-Plutôt que de cliquer 42 quêtes, `eventexample/christmas_2026.json` les décrit toutes. Voir
+Plutôt que de cliquer une centaine de quêtes, `eventexample/christmas_2026.json` les décrit toutes. Voir
 `eventexample/README.md`. Le pass arrive en brouillon, et recharger le fichier met le brouillon à
 jour sans rien dupliquer. Un pass déjà `Active` est refusé par le chargeur : repasse-le en Draft
 d'abord.
@@ -192,8 +192,8 @@ Crée une boutique (`Christmas shop`), et coche les items dedans. C'est elle que
 avec `/merchant global shop`. La bannière, le texte d'annonce et le happy hour se règlent ici ; le
 happy hour s'applique aussi bien à un prix en berries qu'à un prix en flocons.
 
-Le script `scripts/setup_christmas_shop.py` fait les trois étapes d'un coup pour les quatre boosts
-de Noël — voir le guide Discord.
+Le script `scripts/setup_christmas_2026.py` fait les trois étapes d'un coup, pour les quatre boosts
+de Noël et pour les cartes de Noël vendues à côté — voir le guide Discord.
 
 ### Lecture
 

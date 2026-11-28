@@ -20,9 +20,11 @@ from settings.models import settings
 
 from .monitoring import CollectorMonitor
 from .requirements import (
-    collector_card_special_ids,
+    collector_cards,
     evaluate_requirements,
     evaluate_with_counts,
+    held_tiers,
+    is_claimed,
     owned_counts,
     tier_requirements,
 )
@@ -159,12 +161,7 @@ class Collector(commands.GroupCog):
             collector_id__in={tier.collector_id for tier in tiers}
         ).select_related("ball", "special"):
             requirements[(requirement.collector_id, requirement.level_id)].append(requirement)
-        claimed = {
-            (collector_id, level_id)
-            async for collector_id, level_id in CollectorInstance.objects.filter(
-                player=player, revoked_at__isnull=True
-            ).values_list("collector_id", "level_id")
-        }
+        held = await sync_to_async(held_tiers)(player.pk)
         counts = await sync_to_async(owned_counts)(player.pk)
 
         pages = [
@@ -173,7 +170,9 @@ class Collector(commands.GroupCog):
                 tier,
                 TierState(
                     tier=tier,
-                    claimed=(tier.collector_id, tier.level_id) in claimed,
+                    # the same answer as on the collector's own page: holding the card of a repeatable recipe
+                    # doesn't close it, it is ready again as soon as the player can pay for it again
+                    claimed=is_claimed(player.pk, tier, held),
                     statuses=evaluate_with_counts(counts, requirements[(tier.collector_id, tier.level_id)]),
                 ),
             )
@@ -255,7 +254,7 @@ class Collector(commands.GroupCog):
             return
 
         at_risk = [instance for instance in instances if instance.at_risk_since]
-        excluded = await sync_to_async(collector_card_special_ids)()
+        excluded = await sync_to_async(collector_cards)()
         lines = []
         if at_risk:
             lines.append("## \N{WARNING SIGN} At risk")

@@ -14,7 +14,8 @@ fill a Secret Santa parcel, and they can be given to your crew.
 
 - **`/daily`** — your usual daily berries now come with snowflakes on top, for as long as the event
   runs. Nothing to do differently.
-- **The Christmas pass** — most of them. Quests hand out about 1,880 snowflakes over December.
+- **The Christmas pass** — most of them. Its quests hand out about 2,100 snowflakes if you only do
+  what each step requires, and close to 6,000 if you do everything, every day.
 
 **Where to check**
 
@@ -40,13 +41,16 @@ berries guards these.
 /pass view
 ```
 
-Four weekly tiers, forty-two quests, from December 1st to the 31st. A tier opens when the previous
-one is finished **and** its date has come: the 1st, the 8th, the 15th and the 22nd.
+Six steps, close to a hundred quests, from December 1st to the 26th. The first step is a tour of
+the commands. The second opens when that tour is done, the third on the 5th once the second is
+finished. The last three open on a date, once you have finished enough quests: the 12th (20
+quests), the 18th (34) and the 23rd (48).
 
 - Only the **mandatory** quests count towards finishing a tier. The others are extra.
 - Some quests are **hidden**: you only ever see them once you have completed them. They never block
   a tier.
-- Rewards can be claimed until **January 7th**, a week after the event ends.
+- Rewards can be claimed until **January 5th**, ten days after the event ends.
+- The last step lets you **choose** your reward among three. Pick it on `/pass view`.
 
 Finish every tier and the pass hands over its final reward.
 
@@ -77,9 +81,9 @@ Two things worth knowing:
 - Opening doors several days in a row earns **streak rewards**, on top of what the doors give.
 - A door can also fire a **surprise**. It never replaces what the door gives, it is added to it.
 
-Careful if you are doing the pass quests: **`/advent catchup` does not count** towards them. Only
-doors opened on their own day do. That is why the last tier asks for twenty doors and not
-twenty-five.
+For the pass: a door bought open counts towards the door quests like any other. One quest is the
+exception, **Every Door on Its Day**, which asks for twenty doors opened on the very day they were
+meant to be.
 
 ---
 
@@ -168,7 +172,9 @@ or not you put anything in.
 
 ---
 
-## Boosts
+## The Christmas shop
+
+It takes snowflakes and nothing else, and sells two things: boosts and Christmas cards.
 
 Boosts apply to the **main server**, whatever server you buy them from.
 
@@ -177,7 +183,7 @@ Boosts apply to the **main server**, whatever server you buy them from.
 /merchant global buy shop:Christmas shop
 ```
 
-Four of them, paid in snowflakes:
+Four boosts:
 
 | | |
 |---|---|
@@ -197,6 +203,34 @@ Two rules:
 - Buying a boost of a kind that is **already running** does not start a second one — it **adds its
   time** to the one in progress.
 - Boosts of **different** kinds all run at the same time.
+
+**Christmas cards** are treasures of the season wearing the Christmas special, sold in the same
+shop: from 60 snowflakes for the commonest to 2,500 for the one fruit in short supply, of which
+there are ten for the whole server. Most are limited to a few per player, the rarest to one. The
+shop stays open until January 5th, so snowflakes won on the last day can still be spent.
+
+---
+
+## The Winter War, the posters and the stones
+
+```
+/crew war
+```
+
+**The Winter War** runs from December 12th to the 19th, 19:00 UTC. Whatever you catch, craft, trade
+or win scores for the crew you are in. Players are paid by the points they brought, crews by the
+place they finish, and you need a crew for any of it to count.
+
+**Wanted posters** go up seven times over the month. Each names one treasure: the first player to
+catch it takes the berries, from 50,000 on the first poster to 500,000 on the last.
+
+```
+/hunt
+```
+
+**The Stones of Drum** is a hunt, from December 5th to the 26th: four stones, each asking for a set
+of treasures. Two take the cards for good, two only ask to be shown them. When cards are taken and
+you own several copies, you choose which ones go.
 
 ---
 
@@ -220,4 +254,6 @@ collecting more than one.
 | `/advent view` · `open` · `catchup` | the calendar |
 | `/santa join` · `wish` · `wishlist` · `target` · `gift` · `pay` · `open` | Secret Santa |
 | `/sleigh view` · `give` · `top` | the crew sleigh |
-| `/merchant global shop` · `buy` | buy boosts |
+| `/merchant global shop` · `buy` | the Christmas shop: boosts and Christmas cards |
+| `/crew war` | the Winter War |
+| `/hunt` | the Stones of Drum |

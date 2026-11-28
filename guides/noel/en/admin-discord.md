@@ -53,23 +53,26 @@ The boosts **currently running** — not the catalogue. Until somebody buys one,
 
 ### Setting it up in one go
 
-The script makes the four Christmas boosts, their merchant items and the shop holding them. A dry
-run first, which writes nothing:
+One script makes everything the pass leans on: the Christmas shop (the four boosts and the
+Christmas cards, all priced in snowflakes), the advent calendar, the Winter War, the wanted
+posters and the hunt. Load the pass first, then a dry run, which writes nothing:
 
 ```bash
-docker compose exec -T -e SPECIAL="Christmas 2026" admin-panel \
-  python3 -m django shell < scripts/setup_christmas_shop.py
+docker compose exec -T admin-panel \
+  python3 -m django shell < scripts/setup_christmas_2026.py
 ```
 
 Then for real:
 
 ```bash
-docker compose exec -T -e GO=1 -e SPECIAL="Christmas 2026" admin-panel \
-  python3 -m django shell < scripts/setup_christmas_shop.py
+docker compose exec -T -e APPLY=1 admin-panel \
+  python3 -m django shell < scripts/setup_christmas_2026.py
 ```
 
-Run it as often as you like: it updates rather than duplicating. `PASS="…"` picks the pass when
-several have a currency, `SHOP="…"` the shop's name (`Christmas shop` by default).
+Run it as often as you like: it creates what is missing and leaves alone whatever is already
+there, so nothing tuned in the panel is ever overwritten. `ONLY="shop,advent"` keeps it to some
+of its five parts (`shop`, `advent`, `war`, `posters`, `hunt`); `PASS="…"` and `SPECIAL="…"`
+name the pass and the special when they are not `Christmas 2026`.
 
 It only ever sets snowflake prices. To sell the same boost for berries, copy the item in the panel
 and fill `Prize` instead of `Price in the pass currency`.

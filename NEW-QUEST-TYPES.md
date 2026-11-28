@@ -155,7 +155,7 @@ mandatory one.
 | `pack_weekly` | Claim the weekly pack | `main_server_only` | There is one a week, so a goal above 1 needs a pass that runs that long. |
 | `auction_sold` | Sell *N* treasures on the auction house | TREASURE_FILTERS | The listings that **actually sold**. Listing a treasure is free, so `auction_create` only ever asked for an advert. `"measure": "amount"` counts the berries earned. |
 | `event_shop_buy` | Buy from an event pass's own shop | `merchant_item` | What the player buys with the pass's **own currency** rather than with berries. `"measure": "amount"` counts that currency, not berries. The same purchase is still counted by the merchant quests, which count the ones paid in berries too. |
-| `augment` | Augment *N* treasures | TREASURE_FILTERS | The treasure goes with the event **with its new stats**, so `min_attack_bonus` asks for an augment that actually worked, not for the money spent trying. |
+| `augment` | Buy *N* augments | TREASURE_FILTERS | An augment always works and raises both stats by a point. The treasure goes with the event **with its new stats**, so `min_attack_bonus` asks for a treasure augmented up to that bonus. |
 | `collectible_buy` | Buy *N* collectibles | — | `"measure": "amount"` counts the berries spent. |
 | `achievement_unlock` | Unlock *N* achievements | `category` | Only the ones unlocked while the pass runs, not the ones the player already had. |
 

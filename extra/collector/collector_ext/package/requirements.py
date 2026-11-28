@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
 
-from collector_app.models import CollectorInstance, CollectorRequirement, CollectorTier, CollectorTierLevel
+from collector_app.models import CollectorInstance, CollectorRequirement, CollectorTier
 from currency_app.ledger import adjust_money
 from currency_app.models import BerryTransaction
 from django.db import transaction
@@ -79,24 +79,59 @@ class ClaimResult:
         return [status for status in self.statuses if not status.met]
 
 
-def collector_card_special_ids() -> set[int]:
-    """
-    Specials given to collector cards. Treasures with one of these never count toward requirements, otherwise a
-    Luffy collector card would count as the Luffy required to keep it.
+# a collector card: the treasure a collector crafts, and the special one of its tiers puts on it
+CardPairs = frozenset[tuple[int, int]]
 
-    A special ticked "counts for collectors" is left out of that: its cards are earned another way too, or they
-    are meant to be spent on a further craft, and the safeguard would only stand in the way.
+
+def collector_cards() -> CardPairs:
     """
-    ids = set(CollectorTierLevel.objects.filter(special__isnull=False).values_list("special_id", flat=True))
-    ids.update(CollectorTier.objects.filter(special__isnull=False).values_list("special_id", flat=True))
-    if not ids:
-        return ids
-    kept = Special.objects.filter(pk__in=ids, counts_toward_collectors=True).values_list("pk", flat=True)
-    return ids - set(kept)
+    The collector cards, each as a treasure and the special it wears. They never count toward a requirement
+    that names no special, otherwise a Luffy collector card would count as the Luffy required to keep it.
+
+    Only the cards themselves are left out. A special used to be left out whole as soon as any tier gave it,
+    which held while those specials were worn by collector cards and nothing else. The day an event tier gave
+    its card the event's own special, every treasure caught during that event stopped counting as the
+    treasure it is: 5,869 Halloween 2026 cards set aside for the sake of 11 collector cards.
+
+    A special ticked "counts for collectors" takes even the cards out of this: they are meant to be spent on
+    a further craft, and the safeguard would only stand in the way.
+    """
+    pairs: set[tuple[int, int]] = set()
+    tiers = CollectorTier.objects.filter(no_special=False, collector__ball__isnull=False).values_list(
+        "collector__ball_id", "special_id", "level__special_id"
+    )
+    for ball_id, tier_special, level_special in tiers:
+        # the same order as CollectorTier.card_special_id: the tier's own special, else its level's
+        special_id = tier_special or level_special
+        if special_id:
+            pairs.add((ball_id, special_id))
+    if not pairs:
+        return frozenset()
+    kept = set(
+        Special.objects.filter(pk__in={special_id for _, special_id in pairs}, counts_toward_collectors=True)
+        .values_list("pk", flat=True)
+    )
+    return frozenset(pair for pair in pairs if pair[1] not in kept)
+
+
+def _are_collector_cards(cards: CardPairs, ball_id: int | None) -> Q | None:
+    """
+    The condition picking the collector cards out of the copies of one treasure, or out of everything when no
+    treasure is named. None when there is nothing to pick out.
+    """
+    by_special: dict[int, set[int]] = {}
+    for card_ball_id, special_id in cards:
+        if ball_id is None or card_ball_id == ball_id:
+            by_special.setdefault(special_id, set()).add(card_ball_id)
+    condition: Q | None = None
+    for special_id, ball_ids in by_special.items():
+        one = Q(special_id=special_id, ball_id__in=ball_ids)
+        condition = one if condition is None else condition | one
+    return condition
 
 
 def requirement_queryset(
-    player_id: int, requirement: CollectorRequirement, excluded_specials: set[int]
+    player_id: int, requirement: CollectorRequirement, cards: CardPairs
 ) -> "QuerySet[BallInstance]":
     queryset = BallInstance.objects.filter(player_id=player_id)
     if requirement.ball_id:
@@ -108,8 +143,8 @@ def requirement_queryset(
     if requirement.special_id:
         # the "Frame" special is never given to a treasure, it asks for a framed copy whatever special it carries
         queryset = queryset.filter(special_filter(requirement.cached_special or requirement.special))
-    elif excluded_specials:
-        queryset = queryset.exclude(special_id__in=excluded_specials)
+    elif (collector_card := _are_collector_cards(cards, requirement.ball_id)) is not None:
+        queryset = queryset.exclude(collector_card)
     return queryset
 
 
@@ -146,9 +181,9 @@ class OwnedCounts:
         return self.total
 
 
-def owned_counts(player_id: int, excluded_specials: set[int] | None = None) -> OwnedCounts:
-    if excluded_specials is None:
-        excluded_specials = collector_card_special_ids()
+def owned_counts(player_id: int, cards: CardPairs | None = None) -> OwnedCounts:
+    if cards is None:
+        cards = collector_cards()
     counts = OwnedCounts({}, {}, {}, {}, {}, 0, 0)
     rows = (
         BallInstance.objects.filter(player_id=player_id)
@@ -165,7 +200,7 @@ def owned_counts(player_id: int, excluded_specials: set[int] | None = None) -> O
         if special_id is not None:
             counts.by_special[special_id] = counts.by_special.get(special_id, 0) + amount
         # collector cards never count toward requirements that don't ask for their special
-        if special_id not in excluded_specials:
+        if (ball_id, special_id) not in cards:
             counts.by_ball[ball_id] = counts.by_ball.get(ball_id, 0) + amount
             counts.total += amount
             if row["framed"]:
@@ -182,12 +217,12 @@ def evaluate_with_counts(counts: OwnedCounts, requirements: list[CollectorRequir
 
 
 def evaluate_requirements(
-    player_id: int, requirements: list[CollectorRequirement], excluded_specials: set[int] | None = None
+    player_id: int, requirements: list[CollectorRequirement], cards: CardPairs | None = None
 ) -> list[RequirementStatus]:
-    if excluded_specials is None:
-        excluded_specials = collector_card_special_ids()
+    if cards is None:
+        cards = collector_cards()
     return [
-        RequirementStatus(requirement, requirement_queryset(player_id, requirement, excluded_specials).count())
+        RequirementStatus(requirement, requirement_queryset(player_id, requirement, cards).count())
         for requirement in requirements
     ]
 
@@ -208,13 +243,31 @@ def claimed_copies(player_id: int, tier: CollectorTier) -> int:
     ).count()
 
 
-def is_claimed(player_id: int, tier: CollectorTier) -> bool:
+def held_tiers(player_id: int) -> set[tuple[int, int]]:
+    """
+    The (collector, tier level) of every card the player holds right now, revoked ones left out. For a caller going
+    through every recipe at once, which can't afford a query for each.
+    """
+    return set(
+        CollectorInstance.objects.filter(player_id=player_id, revoked_at__isnull=True).values_list(
+            "collector_id", "level_id"
+        )
+    )
+
+
+def is_claimed(player_id: int, tier: CollectorTier, held: set[tuple[int, int]] | None = None) -> bool:
     """
     Whether this tier is closed to the player. A repeatable tier never is: what stops them is running
     out of the treasures it asks for, not having claimed it before.
+
+    `held` is what `held_tiers` returned, to answer without a query. Every list of recipes asks here, so that
+    they all agree: the browse menu used to read the claimed cards on its own, and a repeatable recipe claimed
+    once never came back among the ones ready to claim.
     """
     if tier.level.repeatable:
         return False
+    if held is not None:
+        return (tier.collector_id, tier.level_id) in held
     return claimed_copies(player_id, tier) > 0
 
 
@@ -233,8 +286,8 @@ def claim_tier(player_id: int, tier_id: int, server_id: int | None) -> ClaimResu
             return ClaimResult("already_claimed")
 
         requirements = tier_requirements(tier)
-        excluded_specials = collector_card_special_ids()
-        statuses = evaluate_requirements(player_id, requirements, excluded_specials)
+        cards = collector_cards()
+        statuses = evaluate_requirements(player_id, requirements, cards)
         if any(not status.met for status in statuses):
             return ClaimResult("missing", statuses=statuses)
         if tier.price and player.money < tier.price:
@@ -246,7 +299,7 @@ def claim_tier(player_id: int, tier_id: int, server_id: int | None) -> ClaimResu
             if not requirement.delete_balls:
                 continue
             ids = list(
-                requirement_queryset(player_id, requirement, excluded_specials)
+                requirement_queryset(player_id, requirement, cards)
                 .exclude(pk__in=consumed)
                 .filter(Q(locked__isnull=True) | Q(locked__lt=now - timedelta(minutes=30)))
                 .order_by("favorite", "-catch_date")

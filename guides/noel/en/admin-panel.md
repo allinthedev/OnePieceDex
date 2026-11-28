@@ -60,8 +60,8 @@ among those running.
 
 ### Loading it from the file
 
-Rather than clicking forty-two quests together, `eventexample/christmas_2026.json` describes them
-all. See `eventexample/README.md`. The pass arrives as a draft, and reloading the file updates that
+Rather than clicking close to a hundred quests together, `eventexample/christmas_2026.json`
+describes them all. See `eventexample/README.md`. The pass arrives as a draft, and reloading the file updates that
 draft without duplicating anything. A pass already `Active` is refused by the loader: move it back
 to draft first.
 
@@ -190,8 +190,8 @@ Make a shop (`Christmas shop`) and tick the items into it. That is what players 
 `/merchant global shop`. The banner, the announcement text and the happy hour are set here; the
 happy hour applies to a snowflake price just as it does to a berry one.
 
-`scripts/setup_christmas_shop.py` does all three steps at once for the four Christmas boosts — see
-the Discord guide.
+`scripts/setup_christmas_2026.py` does all three steps at once, for the four Christmas boosts and
+for the Christmas cards sold next to them — see the Discord guide.
 
 ### Reading
 

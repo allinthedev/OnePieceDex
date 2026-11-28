@@ -55,23 +55,26 @@ est *« Nothing is boosted right now »*, et c'est normal.
 
 ### La monter d'un coup
 
-Le script crée les quatre boosts de Noël, leurs items marchands et la boutique qui les contient.
-À blanc d'abord, il n'écrit rien :
+Un seul script crée tout ce sur quoi le pass s'appuie : la boutique de Noël (les quatre boosts et
+les cartes de Noël, tous vendus en flocons), le calendrier de l'avent, la Winter War, les avis de
+recherche et la chasse. Charge le pass d'abord, puis à blanc, il n'écrit rien :
 
 ```bash
-docker compose exec -T -e SPECIAL="Christmas 2026" admin-panel \
-  python3 -m django shell < scripts/setup_christmas_shop.py
+docker compose exec -T admin-panel \
+  python3 -m django shell < scripts/setup_christmas_2026.py
 ```
 
 Puis pour de vrai :
 
 ```bash
-docker compose exec -T -e GO=1 -e SPECIAL="Christmas 2026" admin-panel \
-  python3 -m django shell < scripts/setup_christmas_shop.py
+docker compose exec -T -e APPLY=1 admin-panel \
+  python3 -m django shell < scripts/setup_christmas_2026.py
 ```
 
-Relançable autant de fois que tu veux : il met à jour au lieu de dupliquer. `PASS="…"` choisit le
-pass si plusieurs ont une monnaie, `SHOP="…"` le nom de la boutique (`Christmas shop` par défaut).
+Relançable autant de fois que tu veux : il crée ce qui manque et laisse tel quel ce qui existe
+déjà, donc rien de ce que tu as réglé dans le panel n'est écrasé. `ONLY="shop,advent"` le limite à
+certaines de ses cinq parties (`shop`, `advent`, `war`, `posters`, `hunt`) ; `PASS="…"` et
+`SPECIAL="…"` nomment le pass et le spécial s'ils ne s'appellent pas `Christmas 2026`.
 
 Il ne crée **que** des prix en flocons. Pour vendre le même boost en berries, duplique l'item dans
 le panel et remplis `Prize` au lieu de `Price in the pass currency`.

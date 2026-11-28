@@ -1189,8 +1189,8 @@ TYPES: dict[str, TypeDefinition] = {
             frozenset({Event.AUGMENT}),
             TREASURE_FILTERS,
             "Number of treasures augmented",
-            "Counts the treasures the player augments, with the stats they come out with: a minimum bonus asks "
-            "for an augment that actually worked, not for the money spent trying.",
+            "Counts the augments the player buys. An augment always works and raises both stats, and the "
+            "treasure is read with the stats it comes out with: a minimum bonus asks for one augmented up to it.",
             _describe_augment,
             integration=AUGMENT,
         ),
