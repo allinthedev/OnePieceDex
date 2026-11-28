@@ -17,7 +17,7 @@ from .requirements import (
     ClaimResult,
     RequirementStatus,
     claim_tier,
-    collector_card_special_ids,
+    collector_cards,
     evaluate_requirements,
     is_claimed,
     tier_requirements,
@@ -109,12 +109,12 @@ class RecipePage:
 
 
 def load_tier_states(player_id: int, tiers: list[CollectorTier]) -> list[TierState]:
-    excluded_specials = collector_card_special_ids()
+    cards = collector_cards()
     return [
         TierState(
             tier=tier,
             claimed=is_claimed(player_id, tier),
-            statuses=evaluate_requirements(player_id, tier_requirements(tier), excluded_specials),
+            statuses=evaluate_requirements(player_id, tier_requirements(tier), cards),
         )
         for tier in tiers
     ]
