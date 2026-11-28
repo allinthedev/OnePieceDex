@@ -7,11 +7,14 @@ Each JSON file here describes a whole event pass (its tiers, quests and rewards)
 - `halloween_2026.json`: four weekly Thriller Bark tiers, October 1 to 31, 2026. The Halloween 2026
   special has a rarity of 0: raise it for the event, or no "catch a Halloween treasure" quest can be
   finished.
-- `christmas_2026.json`: four weekly tiers from December 1 to 31, 2026, and the pass that carries the
-  **Snowflakes** the Secret Santa, the advent calendar, the sleigh and the event shop all run on. Its
-  quests ask for the event's own commands (`/advent open`, `/santa join`, `/sleigh give`,
-  `/merchant global buy`), so they only count once those packages are loaded. The Christmas 2026 special has a rarity
-  of 0: raise it for the event, or no "catch a Christmas treasure" quest can be finished.
+- `christmas_2026.json`: six steps and close to a hundred quests from December 1 to 26, 2026, claims
+  open until January 5, and the pass that carries the **Snowflakes** the Secret Santa, the advent
+  calendar, the sleigh and the Christmas shop all run on. The first step is a tour of the commands;
+  the others use nearly every quest type there is (the calendar, the Secret Santa, the sleigh, crews
+  and their war, hunts, wanted posters, battles, chains, a crew-wide counter, a drawn target, a
+  reward to choose). What those quests lean on is created by `scripts/setup_christmas_2026.py`: the
+  shop, the calendar, the war, the posters and the hunt. The Christmas 2026 special needs a rarity
+  above 0 for the event, or no "catch a Christmas treasure" quest can be finished.
 - `awakened_fruit_craft.json` + its two `.sql` scripts: not a pass, the Awakened Fruit recipes of the
   collectors, see the last section.
 
