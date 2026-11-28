@@ -1,56 +1,52 @@
 """
 Pure calculation helpers for the Augment feature.
 
-Kept separate from models.py and the cog so the cost/success-rate math can be read
-(and adjusted) in one place, independently of Discord or Django plumbing.
+Kept separate from models.py and the cog so the price and the stats an augment gives can be read (and
+adjusted) in one place, independently of Discord or Django plumbing. Every figure comes from
+`AugmentSettings`: nothing here is a tuning constant.
+
+The rule: an augment adds a fixed number of points to a treasure's attack and health bonuses, a treasure
+takes a limited number of them, and each one costs more than the one before.
 """
 
 from typing import TYPE_CHECKING
 
-from settings.models import settings as bot_settings
-
 if TYPE_CHECKING:
-    from bd_models.models import BallInstance
+    from bd_models.models import Ball
 
     from .models import AugmentSettings
 
 
-def stat_position(settings: "AugmentSettings", instance: "BallInstance") -> float:
+def stat_points(ball: "Ball") -> int:
+    """A treasure's own attack and health added together, as the dex lists them."""
+    return max(0, ball.attack) + max(0, ball.health)
+
+
+def first_cost(settings: "AugmentSettings", ball: "Ball") -> int:
     """
-    How close to "maxed out" a card's stats currently are, from 0 (worst possible cumulative
-    stats) to 1 (cumulative attack_bonus + health_bonus has reached high_stat_threshold).
+    Berry cost of a treasure's first augment.
 
-    Cards past the threshold are all treated as equally maxed out for cost/success purposes,
-    even though their stats could theoretically climb higher still.
+    It follows the treasure's own stats because that is what an augment multiplies: one more percent on
+    700 points weighs seven times what it does on 100, and is priced seven times as much.
     """
-    cumulative = instance.attack_bonus + instance.health_bonus
-    floor = -(bot_settings.max_attack_bonus + bot_settings.max_health_bonus)
-    ceiling = settings.high_stat_threshold
-    if ceiling <= floor:
-        return 1.0
-    return min(1.0, max(0.0, (cumulative - floor) / (ceiling - floor)))
+    return max(1, settings.min_first_cost, round(settings.cost_per_stat_point * stat_points(ball)))
 
 
-def base_cost(settings: "AugmentSettings", rarity: float) -> int:
-    """Base berry cost derived only from the card's rarity, independent of its current stats."""
-    if rarity <= 1:
-        return settings.rarity_cost_min
-    if rarity >= settings.rarity_cost_floor_at:
-        return settings.rarity_cost_max
-    ratio = (rarity - 1) / (settings.rarity_cost_floor_at - 1)
-    span = settings.rarity_cost_min - settings.rarity_cost_max
-    return round(settings.rarity_cost_min - span * ratio)
+def cost(settings: "AugmentSettings", ball: "Ball", level: int) -> int:
+    """Berry cost of the next augment of a treasure that has already taken `level` of them."""
+    return max(1, round(first_cost(settings, ball) * (1 + settings.cost_growth_percent / 100) ** level))
 
 
-def cost(settings: "AugmentSettings", instance: "BallInstance") -> int:
-    """Full berry cost to attempt an augment on this card."""
-    position = stat_position(settings, instance)
-    multiplier = settings.min_cost_multiplier + (settings.max_cost_multiplier - settings.min_cost_multiplier) * position
-    return max(1, round(base_cost(settings, instance.countryball.rarity) * multiplier))
+def total_cost(settings: "AugmentSettings", ball: "Ball", level: int = 0) -> int:
+    """What it costs to take a treasure from `level` augments to as many as one can hold."""
+    return sum(cost(settings, ball, step) for step in range(level, settings.max_augments))
 
 
-def success_rate(settings: "AugmentSettings", instance: "BallInstance") -> float:
-    """Chance (0-100) that an augment attempt on this card succeeds."""
-    position = stat_position(settings, instance)
-    rate = settings.max_success_rate - (settings.max_success_rate - settings.min_success_rate) * position
-    return min(100.0, max(0.0, rate))
+def raised(bonus: int, step: int, ceiling: int) -> int:
+    """
+    A stat bonus after one augment: `step` points higher, without passing `ceiling`.
+
+    A bonus already at or above the ceiling is returned as it is. An augment never lowers anything, so a
+    treasure staff made stronger than the ceiling is not cut down to it.
+    """
+    return max(bonus, min(ceiling, bonus + step))

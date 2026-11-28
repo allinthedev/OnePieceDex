@@ -2,6 +2,6 @@
 name = "augment"
 version = "1.0.0"
 
-description = "Adds the /augment command, letting players spend berries to reroll a card's stats."
+description = "Adds the /augment command, letting players spend berries to raise a card's stats, a few times per card."
 
 dependencies = []
