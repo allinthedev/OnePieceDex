@@ -61,6 +61,20 @@ class Line:
         chosen = set(self.chosen)
         return [card for card in self.cards if card.pk in chosen]
 
+    def prized(self) -> list[BallInstance]:
+        """
+        The chosen copies that carry more than this line asks for: a special it did not name, or a frame.
+
+        These are the ones the player is asked about a second time. A line that names a special
+        can only be met with copies wearing it, and the stone said so before anything was
+        chosen, so that special is not counted here: asking twice about what could not have
+        gone otherwise would teach people to click through the question that matters. A frame
+        is never asked for by a stone, so it always counts, on its own or on top of a special.
+        A favourite does not: it is the player's own mark, and the first question flags it.
+        """
+        asked_for = self.requirement.special_id
+        return [card for card in self.going() if (card.special_id and card.special_id != asked_for) or card.framed]
+
 
 def held_elsewhere(card: BallInstance, at: datetime) -> bool:
     """Whether a trade or an auction is holding this card right now."""
