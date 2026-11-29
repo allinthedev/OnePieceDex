@@ -20,7 +20,7 @@ from settings.models import settings
 
 from .monitoring import CollectorMonitor
 from .requirements import (
-    collector_cards,
+    counting_rules,
     evaluate_requirements,
     evaluate_with_counts,
     held_tiers,
@@ -254,13 +254,13 @@ class Collector(commands.GroupCog):
             return
 
         at_risk = [instance for instance in instances if instance.at_risk_since]
-        excluded = await sync_to_async(collector_cards)()
+        rules = await sync_to_async(counting_rules)()
         lines = []
         if at_risk:
             lines.append("## \N{WARNING SIGN} At risk")
             for instance in at_risk:
                 requirements = await sync_to_async(tier_requirements)(instance, include_consumed=False)
-                statuses = await sync_to_async(evaluate_requirements)(player.pk, requirements, excluded)  # type: ignore
+                statuses = await sync_to_async(evaluate_requirements)(player.pk, requirements, rules)  # type: ignore
                 missing = "\n".join(status.describe(self.bot) for status in statuses if not status.met)
                 lines.append(
                     f"**{instance.collector.name}** ({instance.level.name}), taken back "

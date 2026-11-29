@@ -78,10 +78,35 @@ class CollectorTierLevel(models.Model):
         "requirements. Meant for a tier whose requirements are consumed, like the elementals: each "
         "claim costs the cards again. Left off, a tier is claimed once and never again.",
     )
+    count_every_copy = models.BooleanField(
+        default=False,
+        help_text="Count every copy the player owns of a required treasure, whatever it wears: any special, any "
+        "frame, and the collector cards of other recipes. Only the card this very recipe gives is left out, so "
+        "that it cannot be what keeps itself. A requirement that names a special or a frame still counts only "
+        "that. Nothing can be used up by a tier counted this way: untick 'delete balls' on its requirements "
+        "first.",
+    )
 
     @property
     def cached_special(self) -> Special | None:
         return specials.get(self.special_id) or self.special if self.special_id else None
+
+    def clean(self) -> None:
+        super().clean()
+        if not self.count_every_copy or self.pk is None:
+            return
+        # counting every copy is for recipes that only look at what the player owns: one that uses treasures up
+        # would be free to eat a rare special, or the collector card of another recipe
+        consuming = CollectorRequirement.objects.filter(level_id=self.pk, delete_balls=True)
+        if total := consuming.count():
+            names = list(consuming.order_by("collector__name").values_list("collector__name", flat=True).distinct()[:6])
+            raise ValidationError(
+                {
+                    "count_every_copy": f"{total} requirement(s) of this tier use the treasures up when claiming "
+                    f"(on {', '.join(names[:5])}{'...' if len(names) > 5 else ''}). Untick 'delete balls' on them "
+                    "first: a tier that counts every copy can never use them up."
+                }
+            )
 
     def __str__(self) -> str:
         return self.name
@@ -232,6 +257,17 @@ class CollectorRequirement(models.Model):
 
     def clean(self) -> None:
         super().clean()
+        # the tier may be missing from the form, which Django reports on its own
+        asks = self.delete_balls and self.level_id
+        level = CollectorTierLevel.objects.filter(pk=self.level_id).first() if asks else None
+        if level is not None and level.count_every_copy:
+            raise ValidationError(
+                {
+                    "delete_balls": f"{level.name} counts every copy the player owns, so it can never use them up: "
+                    "a rare special or another collector card could be taken. Untick this, or untick 'Count every "
+                    f"copy' on {level.name} first."
+                }
+            )
         if not self.frame_key:
             return
         if not self.ball_id:

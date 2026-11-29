@@ -17,7 +17,7 @@ from .requirements import (
     ClaimResult,
     RequirementStatus,
     claim_tier,
-    collector_cards,
+    counting_rules,
     evaluate_requirements,
     is_claimed,
     tier_requirements,
@@ -61,7 +61,7 @@ class TierState:
 
     @property
     def needs_confirmation(self) -> bool:
-        return bool(self.tier.price) or any(status.requirement.delete_balls for status in self.statuses)
+        return bool(self.tier.price) or any(status.consumed for status in self.statuses)
 
     @property
     def progress(self) -> float:
@@ -109,12 +109,12 @@ class RecipePage:
 
 
 def load_tier_states(player_id: int, tiers: list[CollectorTier]) -> list[TierState]:
-    cards = collector_cards()
+    rules = counting_rules()
     return [
         TierState(
             tier=tier,
             claimed=is_claimed(player_id, tier),
-            statuses=evaluate_requirements(player_id, tier_requirements(tier), cards),
+            statuses=evaluate_requirements(player_id, tier_requirements(tier), rules),
         )
         for tier in tiers
     ]
@@ -256,7 +256,7 @@ class CollectorClaimView(LayoutView):
             lines.append("\N{SPARKLES} You meet every requirement, you can claim it!")
 
         # said once for the whole recipe rather than on every line when everything is used up
-        all_consumed = bool(state.statuses) and all(status.requirement.delete_balls for status in state.statuses)
+        all_consumed = bool(state.statuses) and all(status.consumed for status in state.statuses)
         if all_consumed:
             lines.append(f"-# Every {settings.collectible_name} of this recipe is used up when claiming.")
 
@@ -298,7 +298,7 @@ class CollectorClaimView(LayoutView):
             costs = []
             if tier.price:
                 costs.append(f"cost **{format_currency(tier.price, False, self.bot)}**")
-            if consumed := [status for status in state.statuses if status.requirement.delete_balls]:
+            if consumed := [status for status in state.statuses if status.consumed]:
                 listed = ", ".join(
                     f"{status.requirement.amount}× {status.label(self.bot)}"
                     for status in consumed[:MAX_REQUIREMENT_LINES]

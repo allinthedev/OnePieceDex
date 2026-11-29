@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Literal
 
-from collector_app.models import CollectorInstance, CollectorRequirement, CollectorTier
+from collector_app.models import CollectorInstance, CollectorRequirement, CollectorTier, CollectorTierLevel
 from currency_app.ledger import adjust_money
 from currency_app.models import BerryTransaction
 from django.db import transaction
@@ -41,10 +41,17 @@ if TYPE_CHECKING:
 class RequirementStatus:
     requirement: CollectorRequirement
     owned: int
+    # the recipe counts every copy, so it uses nothing up whatever the requirement says
+    spared: bool = False
 
     @property
     def met(self) -> bool:
         return self.owned >= self.requirement.amount
+
+    @property
+    def consumed(self) -> bool:
+        """Whether claiming uses the treasures up. Ask here rather than reading `delete_balls`."""
+        return self.requirement.delete_balls and not self.spared
 
     def label(self, bot: "BallsDexBot | None" = None) -> str:
         ball = self.requirement.cached_ball
@@ -63,7 +70,7 @@ class RequirementStatus:
             f"{'✅' if self.met else '❌'} {min(self.owned, self.requirement.amount)}/{self.requirement.amount} "
             f"{self.label(bot)}"
         )
-        if show_consumed and self.requirement.delete_balls:
+        if show_consumed and self.consumed:
             text += " *(used up when claiming)*"
         return text
 
@@ -130,12 +137,71 @@ def _are_collector_cards(cards: CardPairs, ball_id: int | None) -> Q | None:
     return condition
 
 
+@dataclass(frozen=True)
+class CountingRules:
+    """
+    What decides which copies count toward a requirement, read once and handed to every count: the collector
+    cards, and the recipes of the tiers ticked "count every copy".
+
+    Such a tier only wants to know how many copies of a treasure the player owns. A requirement of it that
+    names no special and no frame counts all of them, whatever they wear, the collector cards of other recipes
+    included. Two things are kept:
+
+    - the card the recipe itself gives never counts toward it, whatever its special is ticked. Otherwise the
+      card would be one of the copies that keep it, and 13 Luffy would hold a card that asked for 14. A recipe
+      whose card wears no special has no card to tell apart, exactly as when the option is off.
+    - a requirement that names a special or a frame keeps meaning what it says, and is counted as it always
+      was: the tier stopped caring what the copies wear, a line asking for a Fire copy did not.
+
+    Nothing is ever used up under such a tier: the copies it counts may be a rare special or another recipe's
+    collector card, which nobody agreed to give away.
+    """
+
+    cards: CardPairs = frozenset()
+    every_copy_levels: frozenset[int] = frozenset()
+    # the card each recipe of those tiers gives, by (collector, tier level), as a treasure and its special
+    own_cards: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)
+
+    def spares(self, requirement: CollectorRequirement) -> bool:
+        """Whether the recipe of this requirement counts every copy, and so uses nothing up."""
+        return requirement.level_id in self.every_copy_levels
+
+    def counts_every_copy(self, requirement: CollectorRequirement) -> bool:
+        return self.spares(requirement) and not requirement.special_id and not requirement.frame_key
+
+    def own_card(self, requirement: CollectorRequirement) -> tuple[int, int] | None:
+        """The card of the requirement's own recipe, when it could be among the copies the requirement counts."""
+        card = self.own_cards.get((requirement.collector_id, requirement.level_id))
+        if card is None or (requirement.ball_id and requirement.ball_id != card[0]):
+            return None
+        return card
+
+
+def counting_rules() -> CountingRules:
+    own_cards: dict[tuple[int, int], tuple[int, int]] = {}
+    tiers = CollectorTier.objects.filter(
+        level__count_every_copy=True, no_special=False, collector__ball__isnull=False
+    ).values_list("collector_id", "level_id", "collector__ball_id", "special_id", "level__special_id")
+    for collector_id, level_id, ball_id, tier_special, level_special in tiers:
+        # the same order as CollectorTier.card_special_id: the tier's own special, else its level's
+        if special_id := tier_special or level_special:
+            own_cards[(collector_id, level_id)] = (ball_id, special_id)
+    # the tiers are read on their own: a requirement can belong to a ticked tier its collector has no recipe for
+    levels = CollectorTierLevel.objects.filter(count_every_copy=True).values_list("pk", flat=True)
+    return CountingRules(collector_cards(), frozenset(levels), own_cards)
+
+
 def requirement_queryset(
-    player_id: int, requirement: CollectorRequirement, cards: CardPairs
+    player_id: int, requirement: CollectorRequirement, rules: CountingRules
 ) -> "QuerySet[BallInstance]":
     queryset = BallInstance.objects.filter(player_id=player_id)
     if requirement.ball_id:
         queryset = queryset.filter(ball_id=requirement.ball_id)
+    if rules.counts_every_copy(requirement):
+        if card := rules.own_card(requirement):
+            queryset = queryset.exclude(ball_id=card[0], special_id=card[1])
+        return queryset
+    cards = rules.cards
     if requirement.frame_key:
         # a frame is kept on the treasure by name: an unknown one must count nothing, not everything
         name = requirement.frame_name
@@ -161,8 +227,18 @@ class OwnedCounts:
     framed_by_ball: dict[int, int]
     total: int
     framed_total: int
+    # for the tiers that count every copy: the collector cards are in these two
+    every_by_ball: dict[int, int] = field(default_factory=dict)
+    every_total: int = 0
+    rules: CountingRules = field(default_factory=CountingRules)
 
     def count(self, requirement: CollectorRequirement) -> int:
+        if self.rules.counts_every_copy(requirement):
+            # the same answer as `requirement_queryset`: everything, less the card of the recipe itself
+            owned = self.every_by_ball.get(requirement.ball_id, 0) if requirement.ball_id else self.every_total
+            if card := self.rules.own_card(requirement):
+                owned -= self.by_ball_and_special.get(card, 0)
+            return owned
         if requirement.frame_key:
             # one frame in particular, counted by the name the copies carry; an unknown frame counts nothing
             name = requirement.frame_name
@@ -181,10 +257,11 @@ class OwnedCounts:
         return self.total
 
 
-def owned_counts(player_id: int, cards: CardPairs | None = None) -> OwnedCounts:
-    if cards is None:
-        cards = collector_cards()
-    counts = OwnedCounts({}, {}, {}, {}, {}, 0, 0)
+def owned_counts(player_id: int, rules: CountingRules | None = None) -> OwnedCounts:
+    if rules is None:
+        rules = counting_rules()
+    cards = rules.cards
+    counts = OwnedCounts({}, {}, {}, {}, {}, 0, 0, rules=rules)
     rows = (
         BallInstance.objects.filter(player_id=player_id)
         # the frame a treasure carries is kept in its extra_data, under the name staff gave it
@@ -199,6 +276,8 @@ def owned_counts(player_id: int, cards: CardPairs | None = None) -> OwnedCounts:
         )
         if special_id is not None:
             counts.by_special[special_id] = counts.by_special.get(special_id, 0) + amount
+        counts.every_by_ball[ball_id] = counts.every_by_ball.get(ball_id, 0) + amount
+        counts.every_total += amount
         # collector cards never count toward requirements that don't ask for their special
         if (ball_id, special_id) not in cards:
             counts.by_ball[ball_id] = counts.by_ball.get(ball_id, 0) + amount
@@ -213,25 +292,35 @@ def owned_counts(player_id: int, cards: CardPairs | None = None) -> OwnedCounts:
 
 
 def evaluate_with_counts(counts: OwnedCounts, requirements: list[CollectorRequirement]) -> list[RequirementStatus]:
-    return [RequirementStatus(requirement, counts.count(requirement)) for requirement in requirements]
+    return [
+        RequirementStatus(requirement, counts.count(requirement), counts.rules.spares(requirement))
+        for requirement in requirements
+    ]
 
 
 def evaluate_requirements(
-    player_id: int, requirements: list[CollectorRequirement], cards: CardPairs | None = None
+    player_id: int, requirements: list[CollectorRequirement], rules: CountingRules | None = None
 ) -> list[RequirementStatus]:
-    if cards is None:
-        cards = collector_cards()
+    if rules is None:
+        rules = counting_rules()
     return [
-        RequirementStatus(requirement, requirement_queryset(player_id, requirement, cards).count())
+        RequirementStatus(
+            requirement, requirement_queryset(player_id, requirement, rules).count(), rules.spares(requirement)
+        )
         for requirement in requirements
     ]
 
 
 def tier_requirements(tier: CollectorTier | CollectorInstance, *, include_consumed: bool = True):
+    """
+    The requirements of a recipe. `include_consumed=False` leaves out what the claim used up, for the callers
+    watching a claimed card, which need the level loaded (`select_related`).
+    """
     queryset = CollectorRequirement.objects.filter(
         collector_id=tier.collector_id, level_id=tier.level_id
     ).select_related("ball", "special")
-    if not include_consumed:
+    # a tier counting every copy used nothing up, whatever its requirements say: all of them are still watched
+    if not include_consumed and not tier.level.count_every_copy:
         queryset = queryset.filter(delete_balls=False)
     return list(queryset.order_by("amount", "pk"))
 
@@ -286,8 +375,8 @@ def claim_tier(player_id: int, tier_id: int, server_id: int | None) -> ClaimResu
             return ClaimResult("already_claimed")
 
         requirements = tier_requirements(tier)
-        cards = collector_cards()
-        statuses = evaluate_requirements(player_id, requirements, cards)
+        rules = counting_rules()
+        statuses = evaluate_requirements(player_id, requirements, rules)
         if any(not status.met for status in statuses):
             return ClaimResult("missing", statuses=statuses)
         if tier.price and player.money < tier.price:
@@ -296,10 +385,12 @@ def claim_tier(player_id: int, tier_id: int, server_id: int | None) -> ClaimResu
         # pick the treasures used up first, favorites last, so nothing changes if some are locked in a trade
         consumed: list[int] = []
         for requirement in requirements:
-            if not requirement.delete_balls:
+            # a tier counting every copy never uses any up, even if a requirement saved before the admin
+            # refused it still says so: what it counts may be a rare special or another collector card
+            if not requirement.delete_balls or rules.spares(requirement):
                 continue
             ids = list(
-                requirement_queryset(player_id, requirement, cards)
+                requirement_queryset(player_id, requirement, rules)
                 .exclude(pk__in=consumed)
                 .filter(Q(locked__isnull=True) | Q(locked__lt=now - timedelta(minutes=30)))
                 .order_by("favorite", "-catch_date")
