@@ -56,14 +56,24 @@ async def check_recipient(bot: "BallsDexBot", new_player: Player, old_player: Pl
 
 async def dispatch_gift(interaction: Interaction, giver: Player, recipient: Player, countryballs: list[BallInstance]):
     """
-    Tell the game event bus that a player gave treasures away. The recipient already gets their own event from the
-    ownership change, this one is for the giver.
+    Tell the game event bus that a player gave treasures away, and that the other one received them.
+
+    The recipient already gets an event from the ownership change, but that one does not say who the treasures
+    came from: a goal about being given a treasure by one person in particular needs the second event here.
     """
     await bus.dispatch(
         giver,
         Event.GIFT,
         context=EventContext(
             instances=countryballs, partner_discord_id=recipient.discord_id, server_id=interaction.guild_id
+        ),
+        channel_id=interaction.channel_id,
+    )
+    await bus.dispatch(
+        recipient,
+        Event.GIFT_RECEIVED,
+        context=EventContext(
+            instances=countryballs, partner_discord_id=giver.discord_id, server_id=interaction.guild_id
         ),
         channel_id=interaction.channel_id,
     )

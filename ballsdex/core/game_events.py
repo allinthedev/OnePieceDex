@@ -81,6 +81,8 @@ class Event(StrEnum):
     # -- players
     TRADE = "trade"  # a trade was completed
     GIFT = "gift"  # a player gave treasures away with the give command
+    # a player was handed treasures by someone: a player's give or bulk give, or an admin's give command
+    GIFT_RECEIVED = "gift_received"
     FRIEND = "friend"  # a player became friends with someone
     BATTLE_WIN = "battle_win"  # a player won a battle
     BATTLE_PLAYED = "battle_played"  # a player took part in a battle, win or lose
