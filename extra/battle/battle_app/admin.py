@@ -1,9 +1,13 @@
 from typing import TYPE_CHECKING
 
 from django.contrib import admin
+from django.db.models import OuterRef, QuerySet, Subquery
+
+from bd_models.models import BallInstance
 
 from .models import (
     BattleItem,
+    BattlePreset,
     BattleRecord,
     BattleSession,
     BattleSettings,
@@ -78,6 +82,7 @@ class BattleSettingsAdmin(admin.ModelAdmin):
                     "default_capacity_multiplier",
                     "turn_timeout_seconds",
                     "max_deck_size",
+                    "max_presets",
                 ]
             },
         ),
@@ -257,3 +262,75 @@ class BattleSessionAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("player1__discord_id", "player2__discord_id", "channel_id")
     ordering = ["-updated_at"]
+
+
+@admin.register(BattlePreset)
+class BattlePresetAdmin(admin.ModelAdmin):
+    """
+    The characters players saved with their items, to look at and, if need be, to delete.
+
+    Nothing is edited from here: a preset is its player's own, made with `/battle preset save`, and the
+    bot checks what it is given there. A card shown as gone was traded away, deleted or is somebody
+    else's now: the bot tells its player the preset is broken, and it is theirs to save again or delete.
+    """
+
+    list_display = ("name", "player", "character_card", "weapon_card", "fruit_card", "usable", "updated_at")
+    list_select_related = ("player",)
+    search_fields = ("name", "player__discord_id")
+    ordering = ["-updated_at"]
+    fields = ("player", "name", "character_card", "weapon_card", "fruit_card", "usable", "created_at", "updated_at")
+    readonly_fields = fields
+    list_per_page = 100
+
+    def get_queryset(self, request: "HttpRequest") -> "QuerySet[BattlePreset]":
+        # the cards are read through subqueries rather than joins: a preset whose card is gone has to stay
+        # on the page, and Django's join on a column it takes for a foreign key would drop the row
+        queryset = super().get_queryset(request)
+        for slot in ("character", "weapon", "fruit"):
+            card = BallInstance.objects.filter(pk=OuterRef(f"{slot}_id"))
+            queryset = queryset.annotate(
+                **{
+                    f"{slot}_name": Subquery(card.values("ball__country")[:1]),
+                    f"{slot}_owner": Subquery(card.values("player_id")[:1]),
+                }
+            )
+        return queryset
+
+    @staticmethod
+    def _card(obj: BattlePreset, slot: str) -> str:
+        instance_id = getattr(obj, f"{slot}_id")
+        if instance_id is None:
+            return "-"
+        name = getattr(obj, f"{slot}_name")
+        if name is None:
+            return f"#{instance_id:0X} (gone)"
+        theirs = getattr(obj, f"{slot}_owner") == obj.player_id
+        return f"#{instance_id:0X} {name}" + ("" if theirs else " (no longer theirs)")
+
+    @admin.display(description="Character")
+    def character_card(self, obj: BattlePreset) -> str:
+        return self._card(obj, "character")
+
+    @admin.display(description="Weapon")
+    def weapon_card(self, obj: BattlePreset) -> str:
+        return self._card(obj, "weapon")
+
+    @admin.display(description="Devil fruit")
+    def fruit_card(self, obj: BattlePreset) -> str:
+        return self._card(obj, "fruit")
+
+    @admin.display(description="Cards still theirs", boolean=True)
+    def usable(self, obj: BattlePreset) -> bool:
+        # ownership only: a retired treasure or a change of group is told to the player by the bot, which
+        # reads the groups from its cache
+        return all(
+            getattr(obj, f"{slot}_owner") == obj.player_id
+            for slot in ("character", "weapon", "fruit")
+            if getattr(obj, f"{slot}_id") is not None
+        )
+
+    def has_add_permission(self, request: "HttpRequest") -> bool:
+        return False
+
+    def has_change_permission(self, request: "HttpRequest", obj: BattlePreset | None = None) -> bool:
+        return False

@@ -14,11 +14,13 @@ import discord
 from discord import app_commands
 from django.db.models import Q
 from django.db.models.expressions import RawSQL
+from django.db.models.functions import Lower
 
 from ballsdex.core.utils.transformers import BallInstanceTransformer
 from bd_models.models import BallInstance, groups
 
-from ..models import BattleSession, BattleSessionStatus, BattleSettings, role_group_ids
+from ..models import BattlePreset, BattleSession, BattleSessionStatus, BattleSettings, role_group_ids
+from . import presets
 
 if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
@@ -26,6 +28,12 @@ if TYPE_CHECKING:
 # Discord takes 25 choices at most, each of 100 characters at most
 MAX_CHOICES = 25
 MAX_LABEL = 100
+
+
+async def cached_settings(interaction: discord.Interaction["BallsDexBot"]) -> BattleSettings:
+    cog = interaction.client.get_cog("Battle")
+    # the cog's own copy is enough to know which group plays which part, and costs no query
+    return await cog.get_settings(refresh=False) if cog else await BattleSettings.aload()  # type: ignore
 
 
 class RoleTransformer(BallInstanceTransformer):
@@ -39,9 +47,7 @@ class RoleTransformer(BallInstanceTransformer):
     async def get_options(
         self, interaction: discord.Interaction["BallsDexBot"], value: str
     ) -> list[app_commands.Choice[int]]:
-        cog = interaction.client.get_cog("Battle")
-        # the cog's own copy is enough to know which group plays which part, and costs no query
-        battle_settings = await cog.get_settings(refresh=False) if cog else await BattleSettings.aload()  # type: ignore
+        battle_settings = await cached_settings(interaction)
         wanted: set[int] = set()
         for role, group_id in role_group_ids(battle_settings).items():
             group = groups.get(group_id) if group_id else None
@@ -80,6 +86,14 @@ class CharacterTransformer(RoleTransformer):
 
 class ItemTransformer(RoleTransformer):
     roles = ("weapon", "fruit")
+
+
+class WeaponTransformer(RoleTransformer):
+    roles = ("weapon",)
+
+
+class FruitTransformer(RoleTransformer):
+    roles = ("fruit",)
 
 
 class DeckTransformer(BallInstanceTransformer):
@@ -132,7 +146,37 @@ class DeckItemTransformer(DeckTransformer):
     worn = True
 
 
+class PresetTransformer(app_commands.Transformer):
+    """
+    Lists the presets of the player: the name of each, its character and what it holds, or what is wrong
+    with it when one of its cards can no longer be used.
+
+    The value handed to the command is the name itself, so a name typed by hand past the list works the
+    same; whether there is such a preset is for the command to say, in its own words.
+    """
+
+    async def autocomplete(  # type: ignore[override]
+        self, interaction: discord.Interaction["BallsDexBot"], value: str
+    ) -> list[app_commands.Choice[str]]:
+        battle_settings = await cached_settings(interaction)
+        # only ever the presets of whoever is typing: a preset is nobody else's to see
+        rows = BattlePreset.objects.filter(player__discord_id=interaction.user.id).order_by(Lower("name"), "pk")
+        needle = value.casefold().strip()
+        choices: list[app_commands.Choice[str]] = []
+        for loaded in await presets.load([row async for row in rows], battle_settings):
+            label = loaded.label()
+            if needle in label.casefold():
+                choices.append(app_commands.Choice(name=label[:MAX_LABEL], value=loaded.preset.name))
+        return choices[:MAX_CHOICES]
+
+    async def transform(self, interaction: discord.Interaction["BallsDexBot"], value: str) -> str:
+        return presets.clean_name(value)
+
+
 CharacterTransform = app_commands.Transform[BallInstance, CharacterTransformer]
 ItemTransform = app_commands.Transform[BallInstance, ItemTransformer]
 DeckCharacterTransform = app_commands.Transform[BallInstance, DeckCharacterTransformer]
 DeckItemTransform = app_commands.Transform[BallInstance, DeckItemTransformer]
+WeaponTransform = app_commands.Transform[BallInstance, WeaponTransformer]
+FruitTransform = app_commands.Transform[BallInstance, FruitTransformer]
+PresetTransform = app_commands.Transform[str, PresetTransformer]

@@ -2,7 +2,7 @@
 
 Written to be posted on the server, one block at a time: every block between two lines fits in a single
 Discord message. The figures in it (turn timer, heal uses, the +10% of a full set, health counted three
-times) are the default settings: if they are changed in the panel, change them here too.
+times, the 10 presets) are the default settings: if they are changed in the panel, change them here too.
 
 ---
 
@@ -13,7 +13,7 @@ and fight turn by turn until one deck is down.
 
 **1.** `/battle start` — challenge someone
 **2.** `/battle add` — put your characters in
-**3.** `/battle equip` — give each of them a weapon and a fruit
+**3.** `/battle equip` — give each of them a weapon and a fruit *(or save them as a preset, once)*
 **4.** Press **✔ Ready** — and fight
 
 ---
@@ -66,6 +66,33 @@ Hand a character both a weapon and a fruit and they get **+10%** on top of every
 
 The Battle Plan shows what everybody holds, and at what percent. Putting items back in the hands of their
 rightful owners is where battles are won.
+
+---
+
+## Presets — save a character with their gear
+
+Tired of arming the same characters before every battle? Save them once:
+
+```
+/battle preset save name:<a name> character:<a character> weapon:<optional> fruit:<optional>
+/battle preset list
+/battle preset delete name:<a name>
+```
+
+Then, in any Battle Plan, one command puts the character in **and** hands them their items:
+
+```
+/battle add preset:<a name>
+```
+
+- You can keep **10** presets. Saving under a name you already use replaces that preset.
+- `/battle add` takes a character **or** a preset, never both.
+- A preset remembers *which cards*, not their stats: it always fights with what the cards are worth today.
+- It follows the same rules as adding and equipping by hand. If an item is already held by another
+  character of your deck, the character still goes in and you are told what was left out.
+- Traded a card away? The preset is not deleted: `/battle preset list` marks it ⚠️ **broken** and says
+  why. Save it again under the same name to repair it.
+- Your presets are yours alone, and they stay from one battle to the next.
 
 ---
 

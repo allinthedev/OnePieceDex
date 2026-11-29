@@ -10,6 +10,7 @@ from discord import app_commands
 from discord.ext import commands
 from discord.ui import Container, Section, Separator, TextDisplay, Thumbnail
 from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 from ballsdex.core.discord import LayoutView, View
@@ -20,6 +21,7 @@ from settings.models import settings
 
 from ..models import (
     BattleItem,
+    BattlePreset,
     BattleRecord,
     BattleSession,
     BattleSessionStatus,
@@ -32,10 +34,19 @@ from ..models import (
     PlayerBattleItem,
     group_ids_of,
     group_sizes,
+    retired,
     role_of,
 )
-from . import sessions
-from .arguments import CharacterTransform, DeckCharacterTransform, DeckItemTransform, ItemTransform
+from . import presets, sessions
+from .arguments import (
+    CharacterTransform,
+    DeckCharacterTransform,
+    DeckItemTransform,
+    FruitTransform,
+    ItemTransform,
+    PresetTransform,
+    WeaponTransform,
+)
 from .engine import BattleAction, BattleBall, hp_bar, resolve_action
 from .loadout import (
     ROLE_CHARACTER,
@@ -236,20 +247,6 @@ async def get_matchup_multiplier(attacker_ball_id: int, defender_ball_id: int) -
         (bond.group_id, bond.damage_multiplier) async for bond in GroupMatchup.objects.filter(group_id__in=shared)
     ]
     return relation_multiplier(None, bonds, attacker_groups, defender_groups, group_sizes())
-
-
-def retired(countryball: BallInstance) -> str | None:
-    """
-    Why this card cannot take part in a battle, when its treasure has been retired from the dex.
-
-    A retired treasure still sits in the collections of the players who got it while it was around, and
-    still belongs to its groups, so being a character or a weapon is not enough to be let in: nothing about
-    a retired treasure is balanced or even listed any more.
-    """
-    ball = countryball.countryball
-    if ball.enabled:
-        return None
-    return f"**{ball.country}** has been retired from the dex and sits battles out."
 
 
 def deck_lines(balls: list[dict]) -> str:
@@ -718,54 +715,177 @@ class Battle(commands.GroupCog):
                 return
             yield session, side
 
+    @staticmethod
+    def _not_a_fighter(role: str | None) -> str:
+        """What somebody is told who puts forward, as a character, a treasure that is not one."""
+        if role in SLOTS:
+            return (
+                f"A {'devil fruit' if role == 'fruit' else role} does not fight on its own. Add a "
+                "character with `/battle add`, then hand it over with `/battle equip`."
+            )
+        return "Only characters can fight: ships, crews and the like sit battles out for now."
+
+    async def _add_character(
+        self, state: dict, side: str, countryball: BallInstance, owner_id: int, battle_settings: BattleSettings
+    ) -> tuple[bool, str]:
+        """
+        Put a character into a deck: whether it went in, and what to tell its player either way.
+
+        The one way into a deck, for `/battle add` with a character and with a preset alike, so both are
+        held to the same rules and answer in the same words. Only the state in memory is changed: saving it
+        is left to the caller, who holds the battle's lock.
+        """
+        if reason := retired(countryball):
+            return False, reason
+        role = role_of(countryball.ball_id, battle_settings)
+        if role != ROLE_CHARACTER:
+            return False, self._not_a_fighter(role)
+
+        balls = side_balls(state, side)
+        if len(balls) >= state["deck_size"]:
+            return False, f"You cannot add more than {state['deck_size']} {settings.plural_collectible_name}!"
+        if any(b["instance_id"] == countryball.pk for b in balls):
+            return False, f"You cannot add the same {settings.collectible_name} twice!"
+
+        ball = await serialize_ball(countryball, owner_id, self.bot, battle_settings)
+        balls.append(ball.to_dict())
+        return True, f"Added `{countryball.description(short=True)}`!"
+
+    async def _hand_over(
+        self, state: dict, side: str, item: BallInstance, character_id: int, battle_settings: BattleSettings
+    ) -> tuple[bool, str]:
+        """
+        Give a weapon or a devil fruit to a character of a deck: whether it was done, and what to tell.
+
+        The one way an item gets onto a character, for `/battle equip` and for a preset alike. As above,
+        only the state in memory is changed.
+        """
+        if reason := retired(item):
+            return False, reason
+        slot = role_of(item.ball_id, battle_settings)
+        if slot not in SLOTS:
+            return False, "Only a weapon or a devil fruit can be equipped."
+        balls = side_balls(state, side)
+        bearer = next((b for b in balls if b["instance_id"] == character_id), None)
+        if bearer is None:
+            return False, "That character is not in your deck: add them with `/battle add` first."
+        for other in balls:
+            if any(entry["instance_id"] == item.pk for entry in other.get("equipment") or []):
+                where = "this character" if other is bearer else f"**{other['name']}**"
+                return False, f"That one is already on {where}. Take it off with `/battle unequip` to move it."
+
+        percent = await equip_percent(bearer["ball_id"], item.ball_id, battle_settings)
+        entry = serialize_item(item, slot, percent, self.bot, battle_settings.health_multiplier)
+        fighter = BattleBall.from_dict(bearer)
+        replaced = next((old for old in fighter.equipment if old.get("slot") == slot), None)
+        # one weapon and one fruit each: a second one of a kind takes the place of the first
+        fighter.equipment = [old for old in fighter.equipment if old.get("slot") != slot] + [entry]
+        apply_equipment(fighter, battle_settings.full_set_bonus_percent)
+        state[f"{side}_balls"] = [
+            fighter.to_dict() if b["instance_id"] == fighter.instance_id else b for b in balls
+        ]
+
+        gained = (
+            f"+{contribution(entry['attack'], percent)} ATK, +{contribution(entry['health'], percent)} HP "
+            f"({percent}% of its stats)"
+        )
+        text = f"**{fighter.name}** now holds **{entry['name']}**: {gained}."
+        if replaced is not None:
+            text += f"\n-# {replaced['name']} was put back."
+        if battle_settings.full_set_bonus_percent and has_full_set(fighter.equipment):
+            text += f"\n-# Weapon and fruit together: +{battle_settings.full_set_bonus_percent}% on top."
+        return True, text
+
+    async def _add_preset(
+        self, state: dict, side: str, player: Player, name: str, owner_id: int, battle_settings: BattleSettings
+    ) -> tuple[bool, str]:
+        """
+        Put a preset into a deck: its character, then each item saved with it, through the two steps above.
+
+        Without its character a preset is nothing, so whatever keeps the character out keeps the whole
+        preset out. An item that cannot follow (traded away since, retired, already in the hands of
+        another character of the deck) is left out on its own and named with the reason: the character
+        still goes in, as it would have had the player typed `/battle add` and then `/battle equip`.
+        """
+        name = presets.clean_name(name)
+        saved = await presets.named(player.pk, name).afirst()
+        if saved is None:
+            return False, f"You have no preset named **{name}**. See yours with `/battle preset list`."
+        loaded = (await presets.load([saved], battle_settings))[0]
+        character = loaded.character
+        if character.card is None or character.problem:
+            return False, (
+                f"Preset **{saved.name}** cannot be added: {character.problem}\n"
+                "-# Save it again with `/battle preset save`, or delete it with `/battle preset delete`."
+            )
+        added, text = await self._add_character(state, side, character.card, owner_id, battle_settings)
+        if not added:
+            return False, text
+
+        lines = [text]
+        for slot in SLOTS:
+            item = loaded.cards.get(slot)
+            if item is None:
+                continue
+            reason = item.problem
+            if item.card is not None and reason is None:
+                handed, reason = await self._hand_over(state, side, item.card, character.card.pk, battle_settings)
+                if handed:
+                    lines.append(reason)
+                    continue
+            lines.append(f"⚠️ The {presets.ROLE_NAMES[slot]} of **{saved.name}** was left out: {reason}")
+        return True, "\n".join(lines)
+
     @app_commands.command()
-    async def add(self, interaction: discord.Interaction["BallsDexBot"], countryball: CharacterTransform):
+    async def add(
+        self,
+        interaction: discord.Interaction["BallsDexBot"],
+        countryball: Optional[CharacterTransform] = None,
+        preset: Optional[PresetTransform] = None,
+    ):
         """
-        Add a character to your battle deck.
+        Add a character to your battle deck, or one of your presets.
+
+        Parameters
+        ----------
+        countryball: BallInstance
+            The character to add. Leave it out to add a preset instead.
+        preset: str
+            One of your presets: its character, with the weapon and the devil fruit saved with it.
         """
+        if countryball is not None and preset is not None:
+            await interaction.response.send_message(
+                "Give either a character or a preset, not both: a preset already comes with its character.",
+                ephemeral=True,
+            )
+            return
+        if countryball is None and preset is None:
+            await interaction.response.send_message(
+                "Pick a character to add, or one of your presets with `preset:`.", ephemeral=True
+            )
+            return
+
         async with self._building(interaction) as found:
             if found is None:
                 return
             session, side = found
-            state = session.state
-
-            if reason := retired(countryball):
-                await interaction.response.send_message(reason, ephemeral=True)
-                return
             battle_settings = await self.get_settings()
-            role = role_of(countryball.ball_id, battle_settings)
-            if role != ROLE_CHARACTER:
-                if role in SLOTS:
-                    reason = (
-                        f"A {'devil fruit' if role == 'fruit' else role} does not fight on its own. Add a "
-                        "character with `/battle add`, then hand it over with `/battle equip`."
-                    )
-                else:
-                    reason = "Only characters can fight: ships, crews and the like sit battles out for now."
-                await interaction.response.send_message(reason, ephemeral=True)
-                return
-
-            balls = side_balls(state, side)
-            if len(balls) >= state["deck_size"]:
-                await interaction.response.send_message(
-                    f"You cannot add more than {state['deck_size']} {settings.plural_collectible_name}!",
-                    ephemeral=True,
+            if countryball is not None:
+                changed, text = await self._add_character(
+                    session.state, side, countryball, interaction.user.id, battle_settings
                 )
-                return
-            if any(b["instance_id"] == countryball.pk for b in balls):
-                await interaction.response.send_message(
-                    f"You cannot add the same {settings.collectible_name} twice!", ephemeral=True
+            else:
+                player = session.player1 if side == "p1" else session.player2
+                changed, text = await self._add_preset(
+                    session.state, side, player, preset or "", interaction.user.id, battle_settings
                 )
-                return
-
-            ball = await serialize_ball(countryball, interaction.user.id, self.bot, battle_settings)
-            balls.append(ball.to_dict())
-            await self._save(session)
-
-            await interaction.response.send_message(
-                f"Added `{countryball.description(short=True)}`!", ephemeral=True
-            )
-            await self._refresh_proposal_message(interaction, session)
+            if changed:
+                # once, with the character and everything it was handed: a preset is in the deck whole
+                # or not at all, never caught half-way by another change
+                await self._save(session)
+            await interaction.response.send_message(text, ephemeral=True)
+            if changed:
+                await self._refresh_proposal_message(interaction, session)
 
     @app_commands.command()
     async def remove(self, interaction: discord.Interaction["BallsDexBot"], countryball: DeckCharacterTransform):
@@ -814,57 +934,13 @@ class Battle(commands.GroupCog):
             if found is None:
                 return
             session, side = found
-            state = session.state
             battle_settings = await self.get_settings()
-
-            if reason := retired(item):
-                await interaction.response.send_message(reason, ephemeral=True)
-                return
-            slot = role_of(item.ball_id, battle_settings)
-            if slot not in SLOTS:
-                await interaction.response.send_message(
-                    "Only a weapon or a devil fruit can be equipped.", ephemeral=True
-                )
-                return
-            balls = side_balls(state, side)
-            bearer = next((b for b in balls if b["instance_id"] == character.pk), None)
-            if bearer is None:
-                await interaction.response.send_message(
-                    "That character is not in your deck: add them with `/battle add` first.", ephemeral=True
-                )
-                return
-            for other in balls:
-                if any(entry["instance_id"] == item.pk for entry in other.get("equipment") or []):
-                    where = "this character" if other is bearer else f"**{other['name']}**"
-                    await interaction.response.send_message(
-                        f"That one is already on {where}. Take it off with `/battle unequip` to move it.",
-                        ephemeral=True,
-                    )
-                    return
-
-            percent = await equip_percent(bearer["ball_id"], item.ball_id, battle_settings)
-            entry = serialize_item(item, slot, percent, self.bot, battle_settings.health_multiplier)
-            fighter = BattleBall.from_dict(bearer)
-            replaced = next((old for old in fighter.equipment if old.get("slot") == slot), None)
-            # one weapon and one fruit each: a second one of a kind takes the place of the first
-            fighter.equipment = [old for old in fighter.equipment if old.get("slot") != slot] + [entry]
-            apply_equipment(fighter, battle_settings.full_set_bonus_percent)
-            state[f"{side}_balls"] = [
-                fighter.to_dict() if b["instance_id"] == fighter.instance_id else b for b in balls
-            ]
-            await self._save(session)
-
-            gained = (
-                f"+{contribution(entry['attack'], percent)} ATK, +{contribution(entry['health'], percent)} HP "
-                f"({percent}% of its stats)"
-            )
-            text = f"**{fighter.name}** now holds **{entry['name']}**: {gained}."
-            if replaced is not None:
-                text += f"\n-# {replaced['name']} was put back."
-            if battle_settings.full_set_bonus_percent and has_full_set(fighter.equipment):
-                text += f"\n-# Weapon and fruit together: +{battle_settings.full_set_bonus_percent}% on top."
+            handed, text = await self._hand_over(session.state, side, item, character.pk, battle_settings)
+            if handed:
+                await self._save(session)
             await interaction.response.send_message(text, ephemeral=True)
-            await self._refresh_proposal_message(interaction, session)
+            if handed:
+                await self._refresh_proposal_message(interaction, session)
 
     @app_commands.command()
     async def unequip(self, interaction: discord.Interaction["BallsDexBot"], item: DeckItemTransform):
@@ -952,6 +1028,130 @@ class Battle(commands.GroupCog):
             await message.edit(embed=embed)
         except discord.HTTPException:
             pass
+
+    # -- Presets --------------------------------------------------------------------------
+
+    preset = app_commands.Group(name="preset", description="Characters saved with their weapon and devil fruit.")
+
+    @preset.command(name="save")
+    async def preset_save(
+        self,
+        interaction: discord.Interaction["BallsDexBot"],
+        name: app_commands.Range[str, 1, 32],
+        character: CharacterTransform,
+        weapon: Optional[WeaponTransform] = None,
+        fruit: Optional[FruitTransform] = None,
+    ):
+        """
+        Save a character with a weapon and a devil fruit, to add them to a deck in one go.
+
+        Parameters
+        ----------
+        name: str
+            What to call it. Reusing the name of one of your presets replaces that preset.
+        character: BallInstance
+            The character.
+        weapon: BallInstance
+            Optional. The weapon they hold.
+        fruit: BallInstance
+            Optional. The devil fruit they hold.
+        """
+        name = presets.clean_name(name)
+        if not name:
+            await interaction.response.send_message("A preset needs a name.", ephemeral=True)
+            return
+        battle_settings = await self.get_settings()
+        # what is saved is what `/battle add` will take: a card it would turn away today is refused here,
+        # in the same words, rather than saved to be found broken at the next battle
+        refusal = retired(character)
+        if refusal is None and (role := role_of(character.ball_id, battle_settings)) != ROLE_CHARACTER:
+            refusal = self._not_a_fighter(role)
+        for slot, item in (("weapon", weapon), ("fruit", fruit)):
+            if refusal is not None or item is None:
+                continue
+            refusal = retired(item)
+            if refusal is None and role_of(item.ball_id, battle_settings) != slot:
+                refusal = f"`{item.description(short=True)}` is not a {presets.ROLE_NAMES[slot]}."
+        if refusal is not None:
+            await interaction.response.send_message(refusal, ephemeral=True)
+            return
+
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        try:
+            saved, replaced = await sessions.asave_preset(
+                player.pk,
+                name,
+                character.pk,
+                weapon.pk if weapon else None,
+                fruit.pk if fruit else None,
+                battle_settings.max_presets,
+            )
+        except sessions.PresetLimit:
+            await interaction.response.send_message(
+                f"You already keep {battle_settings.max_presets} presets, the most there is room for. Delete "
+                "one with `/battle preset delete`, or save over one by reusing its name.",
+                ephemeral=True,
+            )
+            return
+        held = [f"`{item.description(short=True)}`" for item in (weapon, fruit) if item is not None]
+        text = f"`{character.description(short=True)}`" + (f" with {' and '.join(held)}" if held else "")
+        await interaction.response.send_message(
+            f"{'Replaced' if replaced else 'Saved'} preset **{saved.name}**: {text}.\n"
+            f"-# Drop it into a deck with `/battle add preset:{saved.name}`.",
+            ephemeral=True,
+        )
+
+    @preset.command(name="list")
+    async def preset_list(self, interaction: discord.Interaction["BallsDexBot"]):
+        """
+        Show your presets, and whether each of them can still be used.
+        """
+        battle_settings = await self.get_settings()
+        # by the Discord id of whoever asks, and nothing else: a preset is nobody else's to read
+        rows = BattlePreset.objects.filter(player__discord_id=interaction.user.id).order_by(Lower("name"), "pk")
+        loaded = await presets.load([row async for row in rows], battle_settings)
+        if not loaded:
+            await interaction.response.send_message(
+                "You have no preset yet. Save one with `/battle preset save`: a character, and the weapon and "
+                "devil fruit they hold.",
+                ephemeral=True,
+            )
+            return
+        lines: list[str] = []
+        for number, entry in enumerate(loaded):
+            block = entry.lines()
+            # an embed description holds 4096 characters, and a full page of broken presets can get close
+            if sum(len(line) + 1 for line in lines + block) > 3900:
+                lines.append(f"…and {len(loaded) - number} more.")
+                break
+            lines += block
+        embed = discord.Embed(
+            title=f"Your presets ({len(loaded)}/{battle_settings.max_presets})",
+            description="\n".join(lines),
+            color=settings.embed_colour,
+        )
+        embed.set_footer(text="/battle add preset:<name> drops one into your deck.")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @preset.command(name="delete")
+    async def preset_delete(self, interaction: discord.Interaction["BallsDexBot"], name: PresetTransform):
+        """
+        Delete one of your presets. The cards themselves are not touched.
+
+        Parameters
+        ----------
+        name: str
+            The preset to delete.
+        """
+        name = presets.clean_name(name)
+        player = await Player.objects.filter(discord_id=interaction.user.id).afirst()
+        deleted = await sessions.adelete_preset(player.pk, name) if player else None
+        if deleted is None:
+            await interaction.response.send_message(
+                f"You have no preset named **{name}**. See yours with `/battle preset list`.", ephemeral=True
+            )
+            return
+        await interaction.response.send_message(f"Deleted preset **{deleted}**.", ephemeral=True)
 
     # -- Shop -----------------------------------------------------------------------------
 

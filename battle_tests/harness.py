@@ -783,6 +783,12 @@ class World:
         await command.callback(self.cog, interaction, **arguments)
         return interaction
 
+    async def cmd_with(self, n: int, command_name: str, arguments: dict) -> FakeInteraction:
+        """`cmd` for a command that has an argument of its own called `n` or `name`, as the preset ones do."""
+        interaction = FakeInteraction(self, self.user(n))
+        await getattr(cog.Battle, command_name).callback(self.cog, interaction, **arguments)
+        return interaction
+
     async def cmd_card(self, n: int, name: str, **instance_ids) -> FakeInteraction:
         """A command whose arguments are all treasures, given by id."""
         arguments = {key: await self.arg(n, value, name, key) for key, value in instance_ids.items()}
