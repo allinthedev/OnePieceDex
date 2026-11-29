@@ -233,6 +233,8 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
         if next_wave is not None:
             embed.add_field(name="Next wave", value=format_dt(next_wave.due_at, style="R"), inline=False)
         await interaction.followup.send(embed=embed)
+        if sleigh.goal and total >= sleigh.goal and mine:
+            await self.thank(player.pk, sleigh)
 
     @app_commands.command()
     @app_commands.describe(card="The card you are giving. It will not come back.")
@@ -274,11 +276,13 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
             ),
             channel_id=interaction.channel_id,
         )
-        if result.filled:
+        if result.just_filled:
             await self.thank_everyone(sleigh, interaction.channel_id)
-
-        if result.filled and sleigh.announce_to != AnnouncementScope.NONE:
-            await self.announce_full(sleigh, interaction.user)
+            if sleigh.announce_to != AnnouncementScope.NONE:
+                await self.announce_full(sleigh, interaction.user)
+        elif result.filled:
+            # the sleigh was full already: said once and not again, but whoever gives now filled it too
+            await self.thank(player.pk, sleigh)
 
     async def thank_everyone(self, sleigh: Sleigh, channel_id: int | None):
         """
@@ -286,7 +290,8 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
 
         This is the one collective goal in the bot: it is not about what a player did but about what the server
         managed together, so it has to reach every contributor and not only whoever dropped the last card in.
-        Dispatched once in the life of a sleigh, and never waited on — a quest failing here must not spoil a gift.
+        Dispatched to everybody once in the life of a sleigh, by the gift that fills it. A quest failing here
+        must not spoil that gift.
         """
         try:
             givers = [
@@ -299,6 +304,19 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
                 await bus.dispatch(giver, Event.SLEIGH_FULL, context=EventContext(total=sleigh.goal))
         except Exception:
             log.exception("sleigh: could not tell the givers it is full")
+
+    async def thank(self, player_id: int, sleigh: Sleigh):
+        """
+        Tell one player the sleigh they gave to is full.
+
+        The pass holds the quests of a step the player has not opened yet, so somebody who opens that step
+        after the sleigh filled missed the one time everybody was told. They are told again whenever they
+        give to a full sleigh or look at it; a quest already done does not move.
+        """
+        try:
+            await bus.dispatch(player_id, Event.SLEIGH_FULL, context=EventContext(total=sleigh.goal))
+        except Exception:
+            log.exception("sleigh: could not tell player %s it is full", player_id)
 
     async def announce_full(self, sleigh: Sleigh, user: discord.User | discord.Member):
         """Say the sleigh is full. A failure here never spoils the gift that filled it."""
