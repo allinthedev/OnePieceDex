@@ -19,7 +19,7 @@ class VoteSettingsAdmin(admin.ModelAdmin):
 
 @admin.register(VoteRecord)
 class VoteRecordAdmin(admin.ModelAdmin):
-    list_display = ("player", "voted_at", "reward")
+    list_display = ("player", "voted_at", "reward", "vote_id")
     list_filter = ("voted_at",)
     search_fields = ("player__discord_id",)
     autocomplete_fields = ("player", "reward")

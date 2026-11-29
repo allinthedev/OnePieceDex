@@ -8,8 +8,7 @@ from bd_models.models import BallInstance, Player
 
 class VoteSettings(models.Model):
     vote_url = models.URLField(
-        help_text="Link shown to users to vote for the bot.",
-        default="https://top.gg/bot/1428438991203598467",
+        help_text="Link shown to users to vote for the bot.", default="https://top.gg/bot/1428438991203598467"
     )
     webhook_secret = models.CharField(
         max_length=128,
@@ -55,11 +54,18 @@ class VoteSettings(models.Model):
 
 class VoteRecord(models.Model):
     """
-    One entry per Top.gg vote webhook received, used to grant/track vote rewards and to
-    prevent a replayed webhook from granting a reward again within the same 12h vote window.
+    One entry per Top.gg vote, used to grant and track vote rewards, and to keep a webhook that Top.gg sends
+    twice for the same vote from being rewarded twice.
     """
 
     player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="vote_records")
+    vote_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        unique=True,
+        editable=False,
+        help_text="The id Top.gg gave the vote. Empty for the votes recorded before it was kept.",
+    )
     voted_at = models.DateTimeField(auto_now_add=True, editable=False)
     reward = models.ForeignKey(BallInstance, on_delete=models.SET_NULL, null=True, blank=True)
 
