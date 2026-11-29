@@ -44,6 +44,7 @@ from settings.models import settings
 from .utils import get_items_csv, get_trades_csv
 
 if TYPE_CHECKING:
+    from crew_app.membership import Seats
     from crew_app.models import Crew
     from django.db.models import QuerySet
 
@@ -290,11 +291,12 @@ class SettingsContainer(Container):
         player: Player,
         crews: "list[Crew] | None" = None,
         current_crew: "Crew | None" = None,
+        seats: "Seats | None" = None,
     ):
         self.player = player
         self.bot = interaction.client
         self.title.accessory = discord.ui.Thumbnail(media=interaction.user.display_avatar.url)
-        self._configure_crew(player, crews or [], current_crew)
+        self._configure_crew(player, crews or [], current_crew, seats=seats)
 
         def fill_select(row: ActionRow, setting: str, choices: dict[int, str], placeholder: str):
             """
@@ -402,7 +404,13 @@ class SettingsContainer(Container):
                 row.add_item(item)
 
     def _configure_crew(
-        self, player: Player, crews: "list[Crew]", current: "Crew | None", page: int | None = None
+        self,
+        player: Player,
+        crews: "list[Crew]",
+        current: "Crew | None",
+        page: int | None = None,
+        *,
+        seats: "Seats | None" = None,
     ):
         """
         The crew picker. With no crew set up in the panel the whole section disappears, so a dex
@@ -410,6 +418,9 @@ class SettingsContainer(Container):
 
         More crews than one select holds are paged through rather than cut off at the limit: a
         crew a player cannot see is a crew they cannot join.
+
+        `seats` is how full the crews were when the menu was drawn. It is only what is shown: whether
+        a pick goes through is decided when it is made, since a seat can go in between.
         """
         if not crews:
             self.remove_item(self.crew_text)
@@ -417,16 +428,29 @@ class SettingsContainer(Container):
             return
 
         standing = f"-# You are flying **{current.label}**" if current else "-# You have not picked one yet"
+        if seats is not None:
+            if current is None and seats.notice:
+                standing = f"-# {seats.notice}: pick the one you fight this war for."
+            if seats.limit:
+                standing += f"\n-# A crew holds up to **{seats.limit}** members."
         self.crew_text.content = (
             f"### Crew\n-# The crew you play for, in hunts and wars run between crews\n{standing}"
         )
+
+        def about(crew: "Crew") -> str | None:
+            """The line under a crew's name: how full it is when crews have a limit, then what it is."""
+            if seats is None or not seats.limit:
+                return crew.description[:100] or None
+            count = f"{'Full' if seats.is_full(crew.pk) else 'Members'}: {seats.count(crew.pk)}"
+            return f"{count} - {crew.description}"[:100] if crew.description else count
+
         shown, page, pages = crew_page(crews, current, page)
         options = [
             discord.SelectOption(
                 label=crew.name[:100],
                 value=str(crew.pk),
                 emoji=usable_emoji(self.bot, crew.emoji),
-                description=(crew.description[:100] or None),
+                description=about(crew),
                 default=current is not None and crew.pk == current.pk,
             )
             for crew in shown
@@ -448,32 +472,47 @@ class SettingsContainer(Container):
         select: Select = Select(placeholder=placeholder, options=options)
 
         async def callback(interaction: Interaction):
+            from crew_app.membership import CrewFull, ajoin, aleave, aseats
             from crew_app.models import CrewMembership
             from crew_app.roles import apply as apply_crew_role
 
             chosen = select.values[0]
             if chosen.startswith(f"{PAGE_TURN}:"):
                 # turning the page picks nothing, so the membership is left exactly as it was
-                self._configure_crew(player, crews, current, int(chosen.partition(":")[2]))
+                self._configure_crew(player, crews, current, int(chosen.partition(":")[2]), seats=seats)
                 await interaction.response.edit_message(view=self.view)
                 return
+            joined = None
             if chosen == "none":
-                await CrewMembership.objects.filter(player=player).adelete()
+                await aleave(player.pk)
                 picked = None
             else:
                 picked = next(crew for crew in crews if str(crew.pk) == chosen)
-                await CrewMembership.objects.aupdate_or_create(player=player, defaults={"crew": picked})
+                try:
+                    joined = await ajoin(player.pk, picked.pk)
+                except CrewFull as full:
+                    # nothing was written. The menu is drawn again from what is true now, which is not
+                    # always what it believed: the crews may have been emptied since it was opened
+                    membership = await CrewMembership.objects.filter(player=player).select_related("crew").afirst()
+                    still = membership.crew if membership is not None else None
+                    self._configure_crew(player, crews, still, page, seats=await aseats())
+                    await interaction.response.edit_message(view=self.view)
+                    await interaction.followup.send(full.message, ephemeral=True)
+                    return
             # the crew's Discord role follows the choice, on the main server and nowhere else.
             # It never raises: a role the bot cannot hand over must not break picking a crew.
             await apply_crew_role(interaction.client, interaction.user.id, picked)
-            if picked is not None and (current is None or current.pk != picked.pk):
+            # whether this is a join is read from where the player really was, not from what this menu
+            # last showed: one left open while a war emptied the crews still shows the old flag, and
+            # picking that same crew again is a join like any other
+            if joined is not None and joined.changed:
                 await bus.dispatch(
                     player,
                     Event.CREW_JOIN,
                     context=EventContext(server_id=interaction.guild_id),
                     channel_id=interaction.channel_id,
                 )
-            self._configure_crew(player, crews, picked, page)
+            self._configure_crew(player, crews, picked, page, seats=await aseats())
             await interaction.response.edit_message(view=self.view)
 
         select.callback = callback

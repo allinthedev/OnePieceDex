@@ -25,7 +25,7 @@ import discord
 
 from settings.models import settings
 
-from .models import Crew, CrewMembership
+from .models import Crew, CrewMembership, CrewRolePending
 
 if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
@@ -35,6 +35,10 @@ log = logging.getLogger("crew.roles")
 
 # how many members one gateway query asks for at a time; Discord allows a hundred
 QUERY_BATCH = 100
+# how many players left behind by a reset are put right in one pass. Each one is a request or two to Discord,
+# and the pass shares its loop with the payouts of a war: a crowd is worked through over a few passes instead
+# of holding everything else up
+PENDING_BATCH = 200
 
 
 def main_guild(bot: "BallsDexBot") -> discord.Guild | None:
@@ -178,3 +182,55 @@ async def sync_everyone(bot: "BallsDexBot") -> tuple[int, int, int]:
             if await apply_to_member(guild, member, crew, every_role):
                 changed += 1
     return changed, looked, len(wanted)
+
+
+async def settle_pending(bot: "BallsDexBot", limit: int = PENDING_BATCH) -> tuple[int, int]:
+    """
+    Put the crew role right for the players a reset left behind. Returns (changed, still waiting).
+
+    Emptying the crews removes the memberships in one go, and with them the only record of who wears which
+    role; the reset writes those players down first, and this works through the list. Each is given what the
+    database says now, not simply stripped: somebody who has already picked again keeps the role of the crew
+    they picked, and somebody who has not loses the old one.
+
+    A row is dropped once its player has been tried, whatever Discord answered. A role the bot is not allowed
+    to touch would otherwise be asked for every couple of minutes for ever, and it is put right anyway the
+    next time that player picks a crew or comes back to the server. The rows are only kept when there is
+    nowhere to try: the main server not cached yet, which is what a bot that has just started looks like.
+    """
+    waiting = await CrewRolePending.objects.acount()
+    if not waiting:
+        return 0, 0
+    if not settings.main_server_id:
+        # no main server at all, so there never was a role to take off
+        await CrewRolePending.objects.all().adelete()
+        return 0, 0
+    guild = main_guild(bot)
+    if guild is None:
+        return 0, waiting
+    every_role = set((await role_ids()).values())
+
+    rows = [row async for row in CrewRolePending.objects.all()[:limit]]
+    changed = 0
+    for start in range(0, len(rows), QUERY_BATCH):
+        batch = rows[start : start + QUERY_BATCH]
+        if every_role:
+            try:
+                await guild.query_members(user_ids=[row.discord_id for row in batch], cache=True)
+            except Exception:
+                log.debug("crew roles: batch lookup refused, falling back to one request each")
+        for row in batch:
+            member = await find_member(guild, row.discord_id) if every_role else None
+            if member is not None:
+                # read at the last moment rather than once for the whole pass: a player picking a crew while
+                # the pass runs must not have the role they were just given taken off again
+                membership = (
+                    await CrewMembership.objects.filter(player__discord_id=row.discord_id)
+                    .select_related("crew")
+                    .afirst()
+                )
+                crew = membership.crew if membership is not None else None
+                if await apply_to_member(guild, member, crew, every_role):
+                    changed += 1
+            await CrewRolePending.objects.filter(pk=row.pk).adelete()
+    return changed, max(waiting - len(rows), 0)
