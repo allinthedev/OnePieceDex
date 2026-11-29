@@ -20,7 +20,8 @@ from django.utils import timezone
 
 from bd_models.models import Player
 
-from ..models import BattleItem, BattleRecord, BattleSession, BattleSessionStatus, PlayerBattleItem
+from ..models import BattleItem, BattlePreset, BattleRecord, BattleSession, BattleSessionStatus, PlayerBattleItem
+from .presets import named
 
 OPEN = (BattleSessionStatus.PROPOSED, BattleSessionStatus.ACTIVE)
 # how long a battle can go without anybody touching it before it is taken for abandoned. A battle being
@@ -194,6 +195,46 @@ def spend_item(player_id: int, item_id: int) -> bool:
     return spent == 1
 
 
+class PresetLimit(Exception):
+    """The player already keeps as many presets as the settings allow."""
+
+
+def save_preset(
+    player_id: int, name: str, character_id: int, weapon_id: int | None, fruit_id: int | None, limit: int
+) -> tuple[BattlePreset, bool]:
+    """
+    Keep a preset under this name: the preset, and whether it took the place of one already there.
+
+    A name already taken by the player is saved over, whole: what the old preset held and the new one does
+    not name is not carried over. Raises `PresetLimit` for a new name once `limit` presets are kept.
+    Counting and creating are one transaction on the player's locked row, so two saves landing together
+    cannot both be the last one allowed.
+    """
+    with transaction.atomic():
+        Player.objects.select_for_update().filter(pk=player_id).first()
+        cards = {"character_id": character_id, "weapon_id": weapon_id, "fruit_id": fruit_id}
+        preset = named(player_id, name).first()
+        if preset is not None:
+            preset.name = name
+            for field, value in cards.items():
+                setattr(preset, field, value)
+            preset.save(update_fields=("name", *cards, "updated_at"))
+            return preset, True
+        if BattlePreset.objects.filter(player_id=player_id).count() >= limit:
+            raise PresetLimit
+        return BattlePreset.objects.create(player_id=player_id, name=name, **cards), False
+
+
+def delete_preset(player_id: int, name: str) -> str | None:
+    """Delete the player's preset of that name. Returns the name it was kept under, None when there is none."""
+    with transaction.atomic():
+        preset = named(player_id, name).select_for_update().first()
+        if preset is None:
+            return None
+        preset.delete()
+    return preset.name
+
+
 astart = sync_to_async(start)
 aadvance = sync_to_async(advance)
 aclose = sync_to_async(close)
@@ -201,3 +242,5 @@ acancel = sync_to_async(cancel)
 acancel_all = sync_to_async(cancel_all)
 abuy = sync_to_async(buy)
 aspend_item = sync_to_async(spend_item)
+asave_preset = sync_to_async(save_preset)
+adelete_preset = sync_to_async(delete_preset)

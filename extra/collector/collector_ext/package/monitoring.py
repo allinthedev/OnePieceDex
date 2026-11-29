@@ -18,7 +18,7 @@ from ballsdex.core.utils.notifications import notify_player
 from bd_models.models import BallInstance, Player
 from settings.models import settings
 
-from .requirements import RequirementStatus, collector_cards, evaluate_requirements, tier_requirements
+from .requirements import RequirementStatus, counting_rules, evaluate_requirements, tier_requirements
 
 if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
@@ -91,8 +91,8 @@ class CollectorMonitor:
                 return
 
             requirements = await sync_to_async(tier_requirements)(instance, include_consumed=False)
-            excluded = await sync_to_async(collector_cards)()
-            statuses = await sync_to_async(evaluate_requirements)(card.player_id, requirements, excluded)
+            rules = await sync_to_async(counting_rules)()
+            statuses = await sync_to_async(evaluate_requirements)(card.player_id, requirements, rules)
             missing = [status for status in statuses if not status.met]
             now = timezone.now()
 

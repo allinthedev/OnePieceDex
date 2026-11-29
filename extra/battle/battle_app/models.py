@@ -1,6 +1,7 @@
 from asgiref.sync import sync_to_async
 from django.db import models
 from django.db.models import F, Q
+from django.db.models.functions import Lower
 from django.forms import ValidationError
 
 from bd_models.models import Ball, BallGroup, BallInstance, Player, Special, balls, groups, specials
@@ -128,6 +129,9 @@ class Buff(models.Model):
 
 # the shortest turn the panel accepts: time to read the board and press a button
 MIN_TURN_SECONDS = 10
+# the most presets a player can be allowed: Discord lists 25 choices under an argument and no more, and a
+# preset that cannot be listed can hardly be picked
+MAX_PRESETS = 25
 
 
 def default_tier_bounds() -> list[int]:
@@ -172,6 +176,12 @@ class BattleSettings(models.Model):
         default=60, help_text="If the active player doesn't act in time, the turn auto-resolves as an Attack."
     )
     max_deck_size = models.PositiveIntegerField(default=4, help_text="Default deck size for /battle start.")
+    max_presets = models.PositiveIntegerField(
+        default=10,
+        help_text="How many presets (a character saved with a weapon and a devil fruit, for /battle add) one "
+        "player can keep. Between 1 and 25, which is as many as Discord lists under an argument. Lowering it "
+        "deletes nothing: a player over the new figure keeps their presets and cannot save a new one.",
+    )
 
     # Tier-based damage scaling. A tier is a BAND of rarities, cut by `tier_bounds`; since a LOWER rarity
     # number means a RARER card in this game, "enemy is a tier higher" means the enemy is rarer (harder
@@ -300,6 +310,8 @@ class BattleSettings(models.Model):
             raise ValidationError({"tier_bounds": "The bounds go up, with no rarity twice: rarest tier first."})
         if not 0.5 <= self.health_multiplier <= 10:
             raise ValidationError({"health_multiplier": "Between 0.5 and 10."})
+        if not 1 <= self.max_presets <= MAX_PRESETS:
+            raise ValidationError({"max_presets": f"Between 1 and {MAX_PRESETS}."})
         if self.turn_timeout_seconds < MIN_TURN_SECONDS:
             # there is no battle without a clock: 0 does not switch it off, it plays every turn at once
             raise ValidationError(
@@ -348,6 +360,10 @@ class BattleSettings(models.Model):
             models.CheckConstraint(
                 condition=Q(health_multiplier__gte=0.5) & Q(health_multiplier__lte=10),
                 name="battlesettings_health_multiplier_bounds",
+            ),
+            models.CheckConstraint(
+                condition=Q(max_presets__gte=1) & Q(max_presets__lte=MAX_PRESETS),
+                name="battlesettings_max_presets_bounds",
             ),
         ]
 
@@ -457,6 +473,20 @@ def role_of(ball_id: int, battle_settings: BattleSettings) -> str | None:
         if group is not None and ball_id in group._ball_ids:
             return role
     return None
+
+
+def retired(countryball: BallInstance) -> str | None:
+    """
+    Why this card cannot take part in a battle, when its treasure has been retired from the dex.
+
+    A retired treasure still sits in the collections of the players who got it while it was around, and
+    still belongs to its groups, so being a character or a weapon is not enough to be let in: nothing about
+    a retired treasure is balanced or even listed any more.
+    """
+    ball = countryball.countryball
+    if ball.enabled:
+        return None
+    return f"**{ball.country}** has been retired from the dex and sits battles out."
 
 
 def group_ids_of(ball_id: int) -> list[int]:
@@ -744,3 +774,70 @@ class BattleSession(models.Model):
 
     def __str__(self) -> str:
         return f"BattleSession #{self.pk} ({self.status})"
+
+
+class BattlePreset(models.Model):
+    """
+    A character a player has saved with what it holds, to be dropped into a deck in one `/battle add`.
+
+    Only the ids of the cards are kept. Stats, affinities and the health multiplier are read when the preset
+    is added, as for any card, so a preset never fights with figures from the day it was saved.
+
+    The three cards carry no foreign key in the database, on purpose. A card can be traded away, deleted
+    or retired after it was saved, and none of that may fail because of a preset, nor quietly take the
+    preset with it: the id stays, and the preset is shown as broken, with the reason, until its player
+    saves it again or deletes it. The player is a real foreign key, written by hand in the migration with
+    a cascade on the database side, so that a player's data can be deleted with this package switched off.
+    """
+
+    player = models.ForeignKey(
+        Player,
+        on_delete=models.CASCADE,
+        # no foreign key from Django: the migration writes one that cascades in the database itself
+        db_constraint=False,
+        related_name="+",
+        help_text="Whose preset this is. Nobody else can list it or use it.",
+    )
+    player_id: int
+    name = models.CharField(
+        max_length=32, help_text="What its player calls it. One name once per player, whatever the capitals."
+    )
+    character = models.ForeignKey(
+        BallInstance,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        related_name="+",
+        help_text="The character card that goes into the deck.",
+    )
+    character_id: int
+    weapon = models.ForeignKey(
+        BallInstance,
+        null=True,
+        blank=True,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        related_name="+",
+        help_text="The weapon card handed to the character, if any.",
+    )
+    weapon_id: int | None
+    fruit = models.ForeignKey(
+        BallInstance,
+        null=True,
+        blank=True,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        related_name="+",
+        help_text="The devil fruit card handed to the character, if any.",
+    )
+    fruit_id: int | None
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        managed = True
+        db_table = "battlepreset"
+        verbose_name = "preset"
+        constraints = [models.UniqueConstraint(Lower("name"), "player", name="battlepreset_player_name")]
+
+    def __str__(self) -> str:
+        return f"{self.name} (player {self.player_id})"

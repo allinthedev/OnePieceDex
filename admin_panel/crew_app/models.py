@@ -6,6 +6,7 @@ of crews — a hunt run as a race between them, a war scored over a season — r
 from here rather than keeping its own idea of who is on which side.
 """
 
+from asgiref.sync import sync_to_async
 from collector_app.models import Collector, CollectorTierLevel
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -90,6 +91,61 @@ class CrewMembership(models.Model):
         return f"{self.player_id} in {self.crew_id}"
 
 
+class CrewSettings(models.Model):
+    """
+    What holds for every crew at once. One row, read each time it is needed rather than kept in memory: the
+    bot and the panel are two processes, and a figure changed in the panel has to count on the very next pick.
+    """
+
+    max_members = models.PositiveIntegerField(
+        default=0,
+        verbose_name="Most members in a crew",
+        help_text="How many players one crew can hold, the same for every crew. 0 means no limit. A player "
+        "picking a crew that already holds this many is told it is full. Lowering it under the size of a crew "
+        "removes nobody: that crew simply takes no one until it is back under the figure. Raising it counts "
+        "at once, with nothing to restart.",
+    )
+
+    @classmethod
+    def load(cls) -> "CrewSettings":
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    @classmethod
+    async def aload(cls) -> "CrewSettings":
+        return await sync_to_async(cls.load)()
+
+    class Meta:
+        managed = True
+        db_table = "crewsettings"
+        verbose_name = "crew settings"
+        verbose_name_plural = "crew settings"
+
+    def __str__(self) -> str:
+        return "Crew settings"
+
+
+class CrewRolePending(models.Model):
+    """
+    A player whose crew role on the main server has yet to be put right.
+
+    Written in the same transaction that empties the crews when a war opens, because by the time the roles
+    are taken off the memberships are gone and nothing else says who was wearing one. The bot works through
+    these a few at a time and deletes each as it goes, so a restart in the middle picks up where it stopped.
+    """
+
+    discord_id = models.BigIntegerField(unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = True
+        db_table = "crewrolepending"
+        ordering = ("pk",)
+
+    def __str__(self) -> str:
+        return str(self.discord_id)
+
+
 class CrewWar(models.Model):
     """
     A season scored between crews.
@@ -135,16 +191,48 @@ class CrewWar(models.Model):
         "it to have the ladder handed out again — which pays nobody twice, so it is only ever useful after "
         "a ladder was fixed.",
     )
+    reset_crews = models.BooleanField(
+        default=True,
+        verbose_name="Empty the crews when this war starts",
+        help_text="Everybody is taken out of their crew the moment this war opens, so that every player picks "
+        "again, under the limit of the crew settings. It happens once, within a couple of minutes of the "
+        "start, and nothing scores for this war before it has. A war saved with a start already behind it, "
+        "or with none, opens at once. Points of earlier wars are kept. Hand the rewards of the previous war "
+        "out first: its crew rungs go to the players flying the flag when they are paid, and after this "
+        "nobody flies one.",
+    )
+    crews_reset_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Crews emptied at",
+        help_text="When this war emptied the crews. Written by the bot, once, and never done again while a "
+        "date stands here. Wars that had already started when this option arrived carry the date it arrived "
+        "and emptied nothing.",
+    )
     created_at = models.DateTimeField(auto_now_add=True, editable=False)
 
     rules: models.QuerySet["CrewWarRule"]
     rewards: models.QuerySet["CrewWarReward"]
 
-    def is_live(self, at=None) -> bool:
+    def in_window(self, at=None) -> bool:
+        """Whether this war is switched on and between its two dates, whatever else it is waiting for."""
         at = at or timezone.now()
         if not self.enabled:
             return False
         return (self.starts_at is None or self.starts_at <= at) and (self.ends_at is None or at <= self.ends_at)
+
+    @property
+    def awaits_reset(self) -> bool:
+        """Whether this war still has the crews to empty before it can open."""
+        return self.reset_crews and self.crews_reset_at is None
+
+    def is_live(self, at=None) -> bool:
+        # a war that empties the crews is not open until it has: a deed scored in the minute or two before
+        # would be counted for a crew its player is about to be taken out of, and the war would not start
+        # from nothing
+        if self.awaits_reset:
+            return False
+        return self.in_window(at)
 
     class Meta:
         managed = True

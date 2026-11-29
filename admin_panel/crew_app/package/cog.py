@@ -15,12 +15,14 @@ from ballsdex.core.utils.broadcast import announce_to_spawn_channels
 from ballsdex.core.utils.checks import app_check, has_permissions
 from ballsdex.core.utils.leaderboard import EXTRA_ROWS, LEADERBOARD_SIZE, send_leaderboard
 from bd_models.models import Player
+from crew_app.membership import aempty_crews, aseats, awars_to_open
 from crew_app.models import Crew, CrewMembership, CrewWar, CrewWarEntry, CrewWarPayout, CrewWarReward, CrewWarRule
 from crew_app.payouts import hand_out, ladder
-from crew_app.roles import apply_to_player, main_guild, sync_everyone
+from crew_app.roles import apply_to_player, main_guild, settle_pending, sync_everyone
 from crew_app.scoring import (
     award,
     discord_ranking,
+    invalidate,
     last_gain,
     name_of,
     place_of,
@@ -114,15 +116,22 @@ class CrewCog(commands.GroupCog, group_name="crew"):
         await interaction.response.defer(thinking=True, ephemeral=True)
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         membership = await CrewMembership.objects.filter(player=player).select_related("crew").afirst()
+        seats = await aseats()
         if membership is None:
-            await interaction.followup.send(
-                "You have not picked a crew yet. Choose one in `/player settings`.", ephemeral=True
-            )
+            # a player whose crew was emptied by the war did pick one, and telling them they never
+            # did would read as their choice having been lost
+            if seats.notice:
+                said = f"{seats.notice}. Pick the one you fight this war for in `/player settings`."
+            else:
+                said = "You have not picked a crew yet. Choose one in `/player settings`."
+            if seats.limit:
+                said += f"\n-# A crew holds up to {seats.limit} members."
+            await interaction.followup.send(said, ephemeral=True)
             return
 
         crew = membership.crew
         embed = discord.Embed(title=crew.label, colour=settings.embed_colour, description=crew.description or None)
-        embed.add_field(name="Members", value=str(await crew.members.acount()))
+        embed.add_field(name="Members", value=seats.count(crew.pk))
         embed.add_field(name="Flying since", value=discord.utils.format_dt(membership.joined_at, style="D"))
 
         war = await self.current_war()
@@ -567,11 +576,64 @@ class CrewCog(commands.GroupCog, group_name="crew"):
         in the step before: the ladder goes out, and the announcement that follows in the same
         pass then has something to speak about. A war without it waits for an admin to read the
         preview and hand the rewards out, exactly as before.
+
+        It is also where a war opens: the crews are emptied here for a war that asked for it.
         """
         now = timezone.now()
+        # a war that ends as the next one starts is paid before the crews are emptied: its crew rungs
+        # go by the flag a player flies at the payout, and the reset leaves none
         await self.finish_due_wars(now)
+        await self.open_due_wars(now)
         await self.announce_results(now)
         await self.tell_players(now)
+        await self.settle_roles()
+
+    async def open_due_wars(self, now) -> None:
+        """
+        Empty the crews for every war that asked for it and has just opened.
+
+        This loop is the only clock a war has: nothing else in the bot notices a start date passing, a war
+        is simply found live or not each time somebody scores. So the start is acted on here, within a
+        couple of minutes of it. Until then the war is not live at all, which is what keeps a deed done in
+        those minutes from being scored for a crew about to be emptied.
+
+        Nothing of this is held in memory. A bot restarted around the start finds the war still waiting on
+        its first pass, and one stopped in the middle finds either the stamp and empty crews, or neither.
+        """
+        try:
+            for war in await awars_to_open(now):
+                emptied = await aempty_crews(war.pk, now)
+                if emptied is None:
+                    continue
+                # the bot holds the running war for half a minute, and the copy it holds still says the
+                # crews are to be emptied: without this the war would open that much later
+                invalidate()
+                log.info(
+                    f"Crew war {war.name} has started and emptied the crews: {emptied.members} player(s) "
+                    f"taken out, {emptied.roles} crew role(s) to take off on the main server. Everyone "
+                    "picks again in /player settings.",
+                    extra={"webhook": True},
+                )
+                if emptied.unpaid:
+                    log.warning(
+                        f"The crews were emptied before the rewards of {', '.join(emptied.unpaid)} were "
+                        "handed out. The player rungs are untouched, but a crew rung goes to the players "
+                        "flying that crew's flag when it is paid, and they have all just been taken out.",
+                        extra={"webhook": True},
+                    )
+        except Exception:
+            # left for the next pass: the stamp and the removal are one transaction, so nothing is half done
+            log.exception("crew war: could not empty the crews for a war that has started")
+
+    async def settle_roles(self) -> None:
+        """Take the crew roles off the players a reset left without a crew, a batch at a time."""
+        try:
+            changed, waiting = await settle_pending(self.bot)
+        except Exception:
+            log.exception("crew roles: could not put the roles right after a reset")
+            return
+        if changed:
+            log.info(f"Crew roles after the reset: {changed} changed, {waiting} player(s) still to look at.")
 
     async def finish_due_wars(self, now) -> None:
         """

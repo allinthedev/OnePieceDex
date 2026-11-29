@@ -50,6 +50,9 @@ SPELLED_OUT = 5
 # how long the list of what goes may be: it sits in the description of an embed, which holds 4096
 # characters, and the line saying how much was left out has to fit after it
 LISTING_BUDGET = 3900
+# how long the list of special copies in the second question may be. It sits in the message itself,
+# which holds 2000 characters, with the question around it and the answer appended after it
+PRIZED_BUDGET = 1300
 
 
 def stone_icon(stone: Poneglyph, held: bool, at=None) -> str:
@@ -254,6 +257,11 @@ class HandInView(View):
     them swap the bot's pick for the ones they would rather part with. Left alone the pick
     stands, so somebody who does not care still answers with one click.
 
+    One click, unless a copy that goes wears a special or a frame the stone never asked for.
+    Those are the cards nobody means to lose to a line a plain copy would have met, and a list of
+    twenty copies is easy to tick without reading. So the tick then asks again, about those
+    copies alone, and only the answer to that second question hands anything in.
+
     Discord gives a menu 25 options and a message five rows, so the choice is made one line of
     the set at a time and one page of copies at a time.
     """
@@ -279,6 +287,8 @@ class HandInView(View):
         self.unlisted = len(choosable) - len(self.open)
         self.current = 0
         self.page = 0
+        # whether the second question is the one on screen: the tick was pressed over a special
+        self.asking_again = False
         self.answered = False
         self.value: bool | None = None
         self.interaction_response: discord.Interaction["BallsDexBot"]
@@ -297,8 +307,14 @@ class HandInView(View):
 
     # -- what the message says ------------------------------------------------------------------
 
+    def prized(self) -> list[BallInstance]:
+        """The copies about to go that wear a special or a frame their line did not ask for."""
+        return [card for line in self.lines for card in line.prized()]
+
     def content(self) -> str:
         """The question, and the small print that goes with it."""
+        if self.asking_again:
+            return self.second_question()
         text = [f"Hand the set in for **{self.poneglyph.name}**?"]
         if self.lines:
             text.append(
@@ -308,6 +324,44 @@ class HandInView(View):
         else:
             text.append(f"-# Nothing is consumed — you keep every {settings.collectible_name}.")
         text += self.notes()
+        # short of the 2000 a message holds: the answer to the question is appended to it
+        return "\n".join(text)[:1950]
+
+    def second_question(self) -> str:
+        """
+        The question asked again, about the special copies alone.
+
+        Each one is named, since "some of these are special" is no more of a warning than the
+        tick was. Past what a message holds the rest are counted: the embed under the question
+        still lists every copy that goes.
+        """
+        prized = self.prized()
+        # a special its line asked for is not what the question is about, the frame on that copy is
+        specials = any(card.special_id != line.requirement.special_id for line in self.lines for card in line.prized())
+        frames = any(card.framed for card in prized)
+        wearing = "a special or a frame" if specials and frames else "a frame" if frames else "a special"
+        text = [
+            f"\N{WARNING SIGN}\N{VARIATION SELECTOR-16} **{len(prized)} of the {settings.plural_collectible_name} "
+            f"you are about to hand in for {self.poneglyph.name} "
+            + (f"wears {wearing}" if len(prized) == 1 else f"wear {wearing}")
+            + ", and the stone does not ask for one:**"
+        ]
+        rows = [f"- {card_label(card)}" for card in prized]
+        used = 0
+        for index, row in enumerate(rows):
+            if used + len(row) + 1 > PRIZED_BUDGET:
+                text.append(f"- and {len(rows) - index} more")
+                break
+            text.append(row)
+            used += len(row) + 1
+        text.append(
+            ("It is" if len(prized) == 1 else "They are")
+            + " **destroyed with the rest of the set** and cannot be given back. Hand the set in anyway?"
+        )
+        if any(line.has_choice for line in self.lines):
+            text.append("-# Going back lets you choose other copies.")
+        if self.hunt.is_crew_hunt and self.crew is not None:
+            text.append(f"-# The stone goes to **{self.crew.name}**, not to you alone.")
         # short of the 2000 a message holds: the answer to the question is appended to it
         return "\n".join(text)[:1950]
 
@@ -398,6 +452,12 @@ class HandInView(View):
     def arrange(self):
         """Lay the components out for the line and the page being looked at."""
         self.clear_items()
+        if self.asking_again:
+            # nothing else is offered: the selection is the one being asked about, and changing
+            # it under the question would have the player agree to a list they are not reading
+            self.add_item(self.final_button)
+            self.add_item(self.back_button)
+            return
         if self.open:
             line = self.open[self.current]
             if len(self.open) > 1:
@@ -491,8 +551,9 @@ class HandInView(View):
         shown = {card.pk for card in self.shown()}
         picked = [int(value) for value in dict.fromkeys(select.values) if value.isdigit()]
         # a click can be older than the page it lands on. One that names a copy this page does
-        # not show was made on another page, or for another line, and changes nothing here
-        if all(pk in shown for pk in picked):
+        # not show was made on another page, or for another line, and changes nothing here. So
+        # does one that lands once the second question is up: what was asked about stays as it is
+        if not self.asking_again and all(pk in shown for pk in picked):
             elsewhere = [pk for pk in line.chosen if pk not in shown]
             # the copies just picked are the ones meant. When they are more than the line has room
             # left for, what gives way is what was chosen on the pages the player is not looking at
@@ -517,6 +578,12 @@ class HandInView(View):
 
     @discord.ui.button(style=discord.ButtonStyle.success, emoji="\N{HEAVY CHECK MARK}\N{VARIATION SELECTOR-16}", row=3)
     async def confirm_button(self, interaction: discord.Interaction["BallsDexBot"], button: discord.ui.Button):
+        # looked at when the tick is pressed, not before: a player who went back and swapped the
+        # special copies for plain ones has nothing left to be asked about, and hands in directly
+        if self.prized():
+            self.asking_again = True
+            await self.redraw(interaction)
+            return
         await self.answer(interaction, True, "Handing it in…")
 
     @discord.ui.button(
@@ -524,6 +591,23 @@ class HandInView(View):
     )
     async def cancel_button(self, interaction: discord.Interaction["BallsDexBot"], button: discord.ui.Button):
         await self.answer(interaction, False, "Nothing was handed in.")
+
+    # the two answers to the second question. On a row of their own: every button is given a place
+    # when the view is built, whether it is shown or not, and the other rows are taken
+    @discord.ui.button(label="Hand them in for good", style=discord.ButtonStyle.danger, row=4)
+    async def final_button(self, interaction: discord.Interaction["BallsDexBot"], button: discord.ui.Button):
+        if not self.asking_again:
+            # a click older than the choice it lands on: the player went back in the meantime, and
+            # what they may have chosen since has not been asked about
+            await self.redraw(interaction)
+            return
+        await self.answer(interaction, True, "Handing it in…")
+
+    @discord.ui.button(label="Back to the choice", style=discord.ButtonStyle.secondary, row=4)
+    async def back_button(self, interaction: discord.Interaction["BallsDexBot"], button: discord.ui.Button):
+        # the selection, the line and the page are left as they were: only the question changes
+        self.asking_again = False
+        await self.redraw(interaction)
 
     async def answer(self, interaction: discord.Interaction["BallsDexBot"], value: bool, said: str):
         # written before anything is awaited: a second click landing right behind this one finds

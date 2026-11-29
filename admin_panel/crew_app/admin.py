@@ -9,6 +9,7 @@ from bd_models.models import Player
 from .models import (
     Crew,
     CrewMembership,
+    CrewSettings,
     CrewWar,
     CrewWarEntry,
     CrewWarPayout,
@@ -64,14 +65,43 @@ class CrewAdmin(admin.ModelAdmin):
     search_fields = ("name", "description")
 
     @admin.display(description="Members")
-    def member_count(self, obj: Crew) -> int:
-        return obj.members.count()
+    def member_count(self, obj: Crew) -> str:
+        # against the limit when there is one, so a crew that is full, or over a limit that was lowered
+        # after it filled, can be told from the list
+        limit = CrewSettings.load().max_members
+        return f"{obj.members.count()} / {limit}" if limit else str(obj.members.count())
 
     @admin.display(description="Preview")
     def flag_preview(self, obj: Crew | None):
         if obj is None or not obj.image:
             return "Upload a flag and it shows up here once saved."
         return format_html('<img src="/media/{}" style="max-width: 320px" />', obj.image.name)
+
+
+@admin.register(CrewSettings)
+class CrewSettingsAdmin(admin.ModelAdmin):
+    """
+    What holds for every crew at once. There is one row and it cannot be deleted; the bot reads it on every
+    pick, so a change here needs nothing restarted.
+    """
+
+    fieldsets = [
+        (
+            "Size of a crew",
+            {
+                "description": "The limit is checked when a player picks a crew in <code>/player settings</code>. "
+                "Members added by hand from this panel are not checked against it: that is how one more player "
+                "is let into a full crew on purpose.",
+                "fields": ["max_members"],
+            },
+        ),
+    ]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return super().has_add_permission(request) and CrewSettings.objects.first() is None
+
+    def has_delete_permission(self, request: HttpRequest, obj: CrewSettings | None = None) -> bool:
+        return False
 
 
 @admin.register(CrewMembership)
@@ -216,7 +246,9 @@ class CrewWarAdmin(admin.ModelAdmin):
 
     save_on_top = True
     inlines = [CrewWarRuleInline, CrewWarRewardInline]
-    readonly_fields = ("standings_preview", "rewards_preview", "finished_at", "created_at")
+    # the date the crews were emptied is the one thing standing between a running war and emptying them a
+    # second time, so unlike the announcement date it is shown and never offered for clearing
+    readonly_fields = ("standings_preview", "rewards_preview", "finished_at", "crews_reset_at", "created_at")
     actions = ["hand_out_rewards"]
 
     def save_related(self, request, form, formsets, change):
@@ -244,6 +276,18 @@ class CrewWarAdmin(admin.ModelAdmin):
                 "description": "Nothing scores outside this window. Both can be left empty for a war with no "
                 "end in sight. Times are UTC.",
                 "fields": ["starts_at", "ends_at"],
+            },
+        ),
+        (
+            "Crews",
+            {
+                "description": "With the box ticked, every player is taken out of their crew when this war "
+                "opens and picks again in <code>/player settings</code>, under the limit set in <b>Crew "
+                "settings</b>. The bot does it once, within a couple of minutes of the start, and the war "
+                "scores nothing until it is done. Nothing announces it: tell the players beforehand. Ticking "
+                "the box on a war that is already running empties the crews within a couple of minutes, "
+                "unless a date already stands below.",
+                "fields": ["reset_crews", "crews_reset_at"],
             },
         ),
         ("Picture", {"fields": ["image"]}),

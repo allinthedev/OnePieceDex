@@ -45,9 +45,10 @@ class CollectorTierLevelAdmin(admin.ModelAdmin):
         "claimable",
         "repeatable",
         "monitored",
+        "count_every_copy",
         "collector_count",
     )
-    list_editable = ("position", "claimable", "repeatable", "monitored")
+    list_editable = ("position", "claimable", "repeatable", "monitored", "count_every_copy")
     autocomplete_fields = ("special",)
     search_fields = ("name",)
 
@@ -162,6 +163,24 @@ class CollectorAdmin(admin.ModelAdmin):
         if source is not None and source.pk == level.pk:
             self.message_user(request, "You can't copy the requirements of the tier you're adding.", messages.ERROR)
             return
+        if level.count_every_copy:
+            # the requirements below are written in bulk, past the check each of them gets when saved by hand
+            consuming = data["delete_balls"] or (
+                source is not None
+                and not specials
+                and CollectorRequirement.objects.filter(
+                    collector__in=queryset, level=source, delete_balls=True
+                ).exists()
+            )
+            if consuming:
+                self.message_user(
+                    request,
+                    f"{level.name} counts every copy the player owns, so it can never use treasures up. Leave "
+                    '"delete balls" unticked and copy from a tier whose requirements are not used up, or untick '
+                    f'"Count every copy" on {level.name} first.',
+                    messages.ERROR,
+                )
+                return
 
         added = skipped = copied = 0
         with transaction.atomic():

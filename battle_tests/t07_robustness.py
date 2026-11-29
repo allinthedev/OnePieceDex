@@ -393,7 +393,20 @@ async def vanishing(w: h.World):
     i = await w.cmd_card(43, "add", countryball=card)
     r.ok("deck commands survive a deleted proposal", i.said("Added"), i.first)
     names = sorted(command.name for command in w.cog.walk_app_commands())
-    r.check("the commands of the cog", names, ["add", "equip", "leaderboard", "leave", "remove", "start", "unequip"])
+    expected = [
+        "add",
+        "delete",
+        "equip",
+        "leaderboard",
+        "leave",
+        "list",
+        "preset",
+        "remove",
+        "save",
+        "start",
+        "unequip",
+    ]
+    r.check("the commands of the cog", names, expected)
     i = await w.cmd(44, "leave")
     left = (i.first, await fight.status())
     r.check(
