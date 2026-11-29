@@ -16,6 +16,7 @@ from django.utils import timezone
 from ballsdex.core.discord import LayoutView, View
 from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils.menus import ChunkedListSource, ItemFormatter, Menu
+from ballsdex.core.utils.short_numbers import ShortAmount
 from bd_models.models import BallInstance, Player
 from settings.models import settings
 
@@ -500,7 +501,7 @@ class Battle(commands.GroupCog):
         interaction: discord.Interaction["BallsDexBot"],
         opponent: discord.Member,
         max_size: Optional[int] = None,
-        wager: app_commands.Range[int, 0] = 0,
+        wager: app_commands.Transform[int, ShortAmount()] = 0,
     ):
         """
         Start a new battle with a chosen user.

@@ -86,7 +86,9 @@ class SetMoneyModal(Modal, title="Set money offering"):
         try:
             proposal_amount = parse_currency(self.proposal.value)
         except ValueError:
-            await interaction.response.send_message("This number could not be parsed.", ephemeral=True)
+            await interaction.response.send_message(
+                "That is not an amount. Write it in full or shortened: `15000`, `15k`, `1.5m`.", ephemeral=True
+            )
             return
         if proposal_amount < 0:
             await interaction.response.send_message("Amount cannot be negative.", ephemeral=True)
