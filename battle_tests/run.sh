@@ -10,7 +10,7 @@
 export MSYS_NO_PATHCONV=1
 ROOT="$(cd "$(dirname "$0")/.." && (pwd -W 2>/dev/null || pwd))"
 EXTRAS=""
-for d in balls_extension battle collectible collector merchant pack boss vote_topgg auction_house frames augment; do
+for d in balls_extension battle collectible collector merchant pack boss vote_topgg auction_house frames augment v2_completion; do
   EXTRAS="$EXTRAS:/work/extra/$d"
 done
 docker run --rm --network onepiecedex_internal --env-file "$ROOT/.env" \

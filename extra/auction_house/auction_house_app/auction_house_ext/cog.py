@@ -30,7 +30,7 @@ from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils.buttons import ConfirmChoiceView
 from ballsdex.core.utils.menus.old import FieldPageSource, Pages
 from ballsdex.core.utils.short_numbers import ShortAmount
-from ballsdex.core.utils.transformers import BallEnabledTransform, BallInstanceTransform
+from ballsdex.core.utils.transformers import BallInstanceTransform, BallObtainableTransform
 from ballsdex.core.utils.utils import can_mention
 from bd_models.models import BallInstance, GuildConfig, Player
 from settings.models import settings
@@ -420,7 +420,7 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
     async def browse(
         self,
         interaction: discord.Interaction["BallsDexBot"],
-        treasure: BallEnabledTransform | None = None,
+        treasure: BallObtainableTransform | None = None,
         sort: app_commands.Choice[str] | None = None,
     ):
         """
@@ -831,7 +831,7 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
     async def shop(
         self,
         interaction: discord.Interaction["BallsDexBot"],
-        treasure: BallEnabledTransform | None = None,
+        treasure: BallObtainableTransform | None = None,
         sort: app_commands.Choice[str] | None = None,
     ):
         """

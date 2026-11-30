@@ -14,7 +14,7 @@ import discord
 from currency_app.models import ItemBall
 from discord import app_commands
 from discord.ext import commands
-from django.db.models import Model, Q
+from django.db.models import Exists, Model, OuterRef, Q
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
 
@@ -302,13 +302,50 @@ class BallTransformer(TTLModelTransformer[Ball]):
     model = Ball
 
 
+def obtainable_balls() -> "QuerySet[Ball]":
+    """
+    Every countryball a player can own: the enabled ones, and the ones that never spawn but are handed out
+    some other way, by a pack, a craft or the staff.
+
+    A disabled countryball counts as soon as a pack sells it, a collector crafts it, or one player holds a
+    copy. The last one is what makes the rule hold whatever the way it was given; it also keeps a
+    countryball nobody has been given yet out of the lists, where its name would give it away.
+    """
+    # imported here: the collector models are not needed by anything else in this module
+    from collector_app.models import Collector
+
+    held = BallInstance.objects.filter(ball_id=OuterRef("pk"), deleted=False)
+    return Ball.objects.filter(
+        Q(enabled=True)
+        | Q(pk__in=ItemBall.objects.values("ball_id"))
+        | Q(pk__in=Collector.objects.exclude(ball=None).values("ball_id"))
+        | Exists(held)
+    )
+
+
+_obtainable: tuple[float, frozenset[int]] = (0.0, frozenset())
+
+
+async def obtainable_ball_ids() -> frozenset[int]:
+    """
+    The ids of `obtainable_balls`, held for a few minutes: commands ask on every use, and the answer only
+    changes when a countryball is given out for the first time.
+    """
+    global _obtainable
+    loaded_at, ids = _obtainable
+    if time.time() - loaded_at > TTLModelTransformer.ttl:
+        ids = frozenset([pk async for pk in obtainable_balls().values_list("pk", flat=True)])
+        _obtainable = (time.time(), ids)
+    return ids
+
+
 class BallObtainableTransformer(BallTransformer):
     """
-    Every countryball players can get: the enabled ones, and the ones only found in packs.
+    Every countryball players can own: the enabled ones, and the ones only found in packs or crafts.
     """
 
     def get_queryset(self) -> "QuerySet[Ball]":
-        return Ball.objects.filter(Q(enabled=True) | Q(pk__in=ItemBall.objects.values("ball_id")))
+        return obtainable_balls()
 
 
 class SpecialTransformer(TTLModelTransformer[Special]):

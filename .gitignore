@@ -67,6 +67,7 @@ extra/*
 !extra/auction_house
 !extra/frames
 !extra/boss
+!extra/v2_completion
 .gitmodules
 
 # Local-only: kept on the machine that runs the stack, never pushed

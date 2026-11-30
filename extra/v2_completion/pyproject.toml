@@ -1,0 +1,7 @@
+[project]
+name = "v2_completion"
+version = "0.0.3"
+description = "The completion command with the V2 layout. Vendored from https://github.com/cewlgruyere/V2-Completion at v0.0.3 (Apache-2.0, see LICENSE) so it can be edited here: it gained a group filter and a view of the treasures that never spawn."
+license = "Apache-2.0"
+
+dependencies = []

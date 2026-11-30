@@ -16,7 +16,6 @@ from ballsdex.core.utils.buttons import ConfirmChoiceView
 from ballsdex.core.utils.menus import ChunkedListSource, Menu, SelectFormatter, TextFormatter, TextSource
 from ballsdex.core.utils.sorting import FilteringChoices, SortingChoices, filter_balls, sort_balls
 from ballsdex.core.utils.transformers import (
-    BallEnabledTransform,
     BallGroupTransform,
     BallInstanceTransform,
     BallObtainableTransform,
@@ -24,12 +23,14 @@ from ballsdex.core.utils.transformers import (
     RegimeTransform,
     SpecialEnabledTransform,
     TradeCommandType,
+    obtainable_ball_ids,
 )
 from ballsdex.core.utils.utils import can_mention, inventory_privacy, is_staff
 from bd_models.enums import DonationPolicy
 from bd_models.models import (
     FRAME_EMOJI,
     FRAMED,
+    Ball,
     BallInstance,
     GuildConfig,
     Player,
@@ -51,6 +52,50 @@ if TYPE_CHECKING:
     from ballsdex.packages.countryballs.cog import CountryBallsSpawner
 
 log = logging.getLogger("ballsdex.packages.countryballs")
+
+
+async def dex_emojis(
+    pack_only: bool, *, special=None, regime=None, economy=None, group=None
+) -> tuple[dict[int, int], bool]:
+    """
+    The countryballs a completion or a comparison is about, as `{ball id: emoji id}`, and whether they turned
+    out to be the pack-only ones.
+
+    The main dex is the enabled countryballs. `pack_only` asks for the others instead: the ones that never
+    spawn and come from a pack, a craft or the staff. A filter whose countryballs are all of that kind (a
+    group of crews, which are only ever crafted) would otherwise answer that nothing is registered, so it
+    switches by itself.
+    """
+
+    def narrowed(pool: dict[int, "Ball"]) -> dict[int, int]:
+        found = pool
+        if special:
+            found = {
+                x: y
+                for x, y in found.items()
+                if special.end_date is None or y.created_at is None or y.created_at < special.end_date
+            }
+        if regime:
+            found = {x: y for x, y in found.items() if y.regime_id == regime.pk}
+        if economy:
+            found = {x: y for x, y in found.items() if y.economy_id == economy.pk}
+        if group:
+            members = {ball.pk for ball in groups[group.pk].balls} if group.pk in groups else set()
+            found = {x: y for x, y in found.items() if x in members}
+        return {x: y.emoji_id for x, y in found.items()}
+
+    async def off_dex() -> dict[int, "Ball"]:
+        obtainable = await obtainable_ball_ids()
+        return {x: y for x, y in balls.items() if not y.enabled and x in obtainable}
+
+    if pack_only:
+        return narrowed(await off_dex()), True
+    main = narrowed({x: y for x, y in balls.items() if y.enabled})
+    if not main and (regime or economy or group):
+        others = narrowed(await off_dex())
+        if others:
+            return others, True
+    return main, False
 
 
 class DuplicateType(enum.StrEnum):
@@ -83,7 +128,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         user: discord.User | None = None,
         sort: SortingChoices | None = None,
         reverse: bool = False,
-        countryball: BallEnabledTransform | None = None,
+        countryball: BallObtainableTransform | None = None,
         economy: EconomyTransform | None = None,
         regime: RegimeTransform | None = None,
         special: SpecialEnabledTransform | None = None,
@@ -212,6 +257,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         group: BallGroupTransform | None = None,
         duplicates: bool = False,
         ephemeral: bool = False,
+        pack_only: bool = False,
     ):
         """
         Show your current completion of the BallsDex.
@@ -234,6 +280,8 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
             Show the completion of duplicates.
         ephemeral: bool
             Whether or not to send the command ephemerally.
+        pack_only: bool
+            Show the ones that never spawn (packs, crafts) instead of the main dex.
         """
         user_obj = user or interaction.user
         await interaction.response.defer(thinking=True, ephemeral=ephemeral)
@@ -268,32 +316,17 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
 
             if await inventory_privacy(self.bot, interaction, player, user_obj) is False:
                 return
-        # Filter disabled balls, they do not count towards progression
-        # Only ID and emoji is interesting for us
-        bot_countryballs = {x: y.emoji_id for x, y in balls.items() if y.enabled}
+        # The main dex is the enabled balls; the others do not count towards its progression. They have a
+        # progression of their own, asked for with `pack_only`. Only ID and emoji is interesting for us
+        bot_countryballs, pack_only = await dex_emojis(
+            pack_only, special=special, regime=regime, economy=economy, group=group
+        )
 
         # Set of ball IDs owned by the player
-        filters = {"player__discord_id": user_obj.id, "ball__enabled": True}
+        filters = {"player__discord_id": user_obj.id, "ball_id__in": list(bot_countryballs)}
         special_q = special_filter(special) if special else Q()
-        if special:
-            bot_countryballs = {
-                x: y.emoji_id
-                for x, y in balls.items()
-                if y.enabled and (special.end_date is None or y.created_at is None or y.created_at < special.end_date)
-            }
-
-        if regime:
-            filters["ball__regime"] = regime
-            bot_countryballs = {x: y for x, y in bot_countryballs.items() if balls[x].regime_id == regime.pk}
-
-        if economy:
-            filters["ball__economy"] = economy
-            bot_countryballs = {x: y for x, y in bot_countryballs.items() if balls[x].economy_id == economy.pk}
-
-        if group:
-            filters["ball__groups"] = group
-            group_ball_ids = {ball.pk for ball in groups[group.pk].balls} if group.pk in groups else set()
-            bot_countryballs = {x: y for x, y in bot_countryballs.items() if x in group_ball_ids}
+        if pack_only:
+            extra_text += "pack-only "
 
         if filter:
             query = filter_balls(filter, BallInstance.objects.filter(special_q, **filters), interaction.guild_id)
@@ -325,10 +358,11 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         group_str = f" ({group.name})" if group else ""
         original_catcher_string = " " + filter.value.replace("_", " ") + " " if filter else ""
         duplicates_str = " duplicates" if duplicates else ""
+        pack_only_str = " (pack-only)" if pack_only else ""
         progression = round(len(owned_countryballs) / len(bot_countryballs) * 100, 1)
         text = (
             f"## {settings.bot_name}{original_catcher_string}"
-            f"{special_str}{regime_str}{economy_str}{group_str}{duplicates_str} progression: "
+            f"{special_str}{regime_str}{economy_str}{group_str}{pack_only_str}{duplicates_str} progression: "
             f"**{progression}%**\n"
         )
 
@@ -399,7 +433,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         self,
         interaction: discord.Interaction["BallsDexBot"],
         user: discord.User | None = None,
-        countryball: BallEnabledTransform | None = None,
+        countryball: BallObtainableTransform | None = None,
         special: SpecialEnabledTransform | None = None,
         filter: FilteringChoices | None = None,
         group: BallGroupTransform | None = None,
@@ -753,7 +787,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         self,
         interaction: discord.Interaction["BallsDexBot"],
         user: discord.User,
-        countryball: BallEnabledTransform | None = None,
+        countryball: BallObtainableTransform | None = None,
         sort: SortingChoices | None = None,
         special: SpecialEnabledTransform | None = None,
         filter: FilteringChoices | None = None,
@@ -826,7 +860,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
     async def count(
         self,
         interaction: discord.Interaction["BallsDexBot"],
-        countryball: BallEnabledTransform | None = None,
+        countryball: BallObtainableTransform | None = None,
         special: SpecialEnabledTransform | None = None,
         filter: FilteringChoices | None = None,
         group: BallGroupTransform | None = None,
@@ -1018,6 +1052,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         regime: RegimeTransform | None = None,
         economy: EconomyTransform | None = None,
         diff_only: bool = False,
+        pack_only: bool = False,
     ):
         """
         Compare your countryballs with another user.
@@ -1041,6 +1076,8 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         diff_only: bool
             Only show what's different between you and the other user, hiding "Both have" and
             "Neither have" - useful for large collections.
+        pack_only: bool
+            Compare the ones that never spawn (packs, crafts) instead of the main dex.
         """
         await interaction.response.defer(thinking=True)
         if interaction.user == user:
@@ -1063,20 +1100,9 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         if await inventory_privacy(self.bot, interaction, player, user) is False:
             return
 
-        bot_countryballs = {x: y.emoji_id for x, y in balls.items() if y.enabled}
-        if special:
-            bot_countryballs = {
-                x: y.emoji_id
-                for x, y in balls.items()
-                if y.enabled and (special.end_date is None or y.created_at is None or y.created_at < special.end_date)
-            }
-        if regime:
-            bot_countryballs = {x: y for x, y in bot_countryballs.items() if balls[x].regime_id == regime.pk}
-        if economy:
-            bot_countryballs = {x: y for x, y in bot_countryballs.items() if balls[x].economy_id == economy.pk}
-        if group:
-            group_ball_ids = {ball.pk for ball in groups[group.pk].balls} if group.pk in groups else set()
-            bot_countryballs = {x: y for x, y in bot_countryballs.items() if x in group_ball_ids}
+        bot_countryballs, pack_only = await dex_emojis(
+            pack_only, special=special, regime=regime, economy=economy, group=group
+        )
 
         player1, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         player2, _ = await Player.objects.aget_or_create(discord_id=user.id)
@@ -1090,7 +1116,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         if blocked and not staff:
             await interaction.followup.send("You cannot compare with a user that has you blocked.", ephemeral=True)
             return
-        queryset = BallInstance.objects.filter(ball__enabled=True).distinct()
+        queryset = BallInstance.objects.filter(ball_id__in=list(bot_countryballs)).distinct()
         if special:
             queryset = queryset.filter(special_filter(special))
         if group:
@@ -1111,6 +1137,8 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         )
 
         filters_str = "".join(f" ({x.name})" for x in (special, group, regime, economy) if x)
+        if pack_only:
+            filters_str += " (pack-only)"
         comparison_type = "Duplicates Comparison" if duplicates else "Comparison"
         text = (
             f"## {comparison_type} of {interaction.user.display_name} and {user.display_name}'s "
