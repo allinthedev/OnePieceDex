@@ -1,12 +1,13 @@
 from typing import TYPE_CHECKING
 
 from django.contrib import admin
+from django.urls import reverse
 from django.utils.html import format_html, format_html_join
 
 from bd_models.models import Ball
 
 from . import formulas
-from .models import AugmentedCard, AugmentSettings
+from .models import AugmentedCard, AugmentSettings, AugmentSpecialSurcharge
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -34,13 +35,21 @@ class AugmentSettingsAdmin(admin.ModelAdmin):
             {
                 "description": (
                     "The price follows the treasure's own attack and health, and climbs with every augment "
-                    "it has already taken. The table shows what the saved figures come to: save to refresh it."
+                    "it has already taken. The table shows what the saved figures come to: save to refresh it. "
+                    "A special can add a flat number of berries to every augment of the treasures that wear "
+                    "it: those surcharges are listed under the table and are not counted in it."
                 ),
-                "fields": ["cost_per_stat_point", "min_first_cost", "cost_growth_percent", "price_examples"],
+                "fields": [
+                    "cost_per_stat_point",
+                    "min_first_cost",
+                    "cost_growth_percent",
+                    "price_examples",
+                    "special_surcharges",
+                ],
             },
         ),
     ]
-    readonly_fields = ("price_examples",)
+    readonly_fields = ("price_examples", "special_surcharges")
 
     def has_add_permission(self, request: "HttpRequest") -> bool:
         return super().has_add_permission(request) and AugmentSettings.objects.first() is None
@@ -78,6 +87,33 @@ class AugmentSettingsAdmin(admin.ModelAdmin):
             obj.max_augments,
             rows,
         )
+
+    @admin.display(description="Surcharges per special")
+    def special_surcharges(self, obj: AugmentSettings) -> "SafeString":
+        """What each listed special adds to an augment, and the way to the page where that is edited."""
+        rows = AugmentSpecialSurcharge.objects.select_related("special").order_by("extra_berries", "special__name")
+        listed = format_html_join(", ", "{} +{}", ((row.special.name, f"{row.extra_berries:,}") for row in rows))
+        return format_html(
+            '{} <a href="{}">Edit the surcharges</a>',
+            format_html("{}.", listed) if listed else "No special adds anything to the price of an augment yet.",
+            reverse("admin:augment_app_augmentspecialsurcharge_changelist"),
+        )
+
+
+@admin.register(AugmentSpecialSurcharge)
+class AugmentSpecialSurchargeAdmin(admin.ModelAdmin):
+    """
+    The specials that make an augment dearer, and by how much. One line per special, added and removed
+    freely: /augment reads the table at every prompt and again at every confirmation, so a change is
+    live at once and a prompt left open across it is refused instead of charged.
+    """
+
+    autocomplete_fields = ("special",)
+    list_display = ("special", "extra_berries")
+    list_editable = ("extra_berries",)
+    list_select_related = ("special",)
+    ordering = ("extra_berries", "special__name")
+    search_fields = ("special__name",)
 
 
 @admin.register(AugmentedCard)

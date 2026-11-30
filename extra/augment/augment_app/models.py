@@ -3,7 +3,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q
 
-from bd_models.models import BallInstance
+from bd_models.models import BallInstance, Special
 
 # Bounds of the figures a price is multiplied out of: with at most 100 augments, each at most 11 times the
 # price of the one before, and a first price that stays a number somebody could mean, no price can leave
@@ -124,6 +124,45 @@ class AugmentSettings(models.Model):
 
     def __str__(self) -> str:
         return "Augment Settings"
+
+
+class AugmentSpecialSurcharge(models.Model):
+    """
+    Berries a special adds to the price of every augment of the treasures that wear it.
+
+    A special has no row until the panel gives it one, and a special with no row adds nothing. The amount
+    is flat: it is added to each augment's price once that price has been worked out, growth included, so
+    it weighs a lot on the first augments of a treasure and little on the last ones.
+    """
+
+    # No foreign key from Django, for the reason given on `AugmentedCard.instance`: with the package
+    # switched off, a row left here would stop its special from being deleted. The migration writes it.
+    special = models.OneToOneField(
+        Special,
+        on_delete=models.CASCADE,
+        related_name="+",
+        db_constraint=False,
+        help_text="The special that makes an augment dearer. One line per special; a special that is not "
+        "listed adds nothing.",
+    )
+    special_id: int
+    extra_berries = models.PositiveIntegerField(
+        help_text="Berries added to the price of EVERY augment of a treasure that wears this special. It is a "
+        "flat amount, added after the price has grown and never multiplied by the growth. For example 2,000 "
+        "for Haki, 4,000 for Shiny and 8,000 for Mythical: a treasure whose first two augments cost 5,040 "
+        "then 12,600 pays 7,040 then 14,600 as a Haki, 9,040 then 16,600 as a Shiny, and 13,040 then 20,600 "
+        "as a Mythical. The player is shown the price of the augment and this surcharge on two lines before "
+        "confirming. 0 is the same as not listing the special."
+    )
+
+    class Meta:
+        managed = True
+        db_table = "augmentspecialsurcharge"
+        verbose_name = "special surcharge"
+        verbose_name_plural = "special surcharges"
+
+    def __str__(self) -> str:
+        return f"{self.special}: +{self.extra_berries:,}"
 
 
 class AugmentedCard(models.Model):

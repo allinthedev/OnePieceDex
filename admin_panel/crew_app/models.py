@@ -13,7 +13,9 @@ from django.db import models
 from django.utils import timezone
 
 from bd_models.enums import AnnouncementScope
-from bd_models.models import Ball, Player, Special, balls, specials
+from bd_models.models import Ball, BallGroup, Player, Special, balls, groups, specials
+
+from .deck_conditions import DeckConditions, deck_matches, describe
 
 
 class Crew(models.Model):
@@ -259,6 +261,9 @@ class CrewWarRule(models.Model):
         # -- fighting
         BATTLE_PLAYED = "battle_played", "Took part in a battle"
         BATTLE_WIN = "battle_win", "Won a battle"
+        # a win with berries at stake is a win like any other and also this, the way a special catch is
+        # also a catch: a war prices the stake on its own line, with its own cap and its own minimum
+        BATTLE_WAGER_WIN = "battle_wager_win", "Won a battle with berries at stake"
         BOSS_PLAYED = "boss_played", "Took part in a boss fight"
         BOSS_WIN = "boss_win", "Won a boss fight"
 
@@ -297,18 +302,32 @@ class CrewWarRule(models.Model):
         AUCTION_CREATE = "auction_create", "Listed a treasure at the Hotel"
         AUCTION_BID = "auction_bid", "Placed a bid"
         AUCTION_WON = "auction_won", "Won a listing"
+        AUCTION_SOLD = "auction_sold", "Sold a listing"
         SELL = "sell", "Sold a treasure to Buggy"
         SHOP_BUY = "shop_buy", "Bought a treasure from Buggy's shop"
 
         # -- the shops
         PACK_BUY = "pack_buy", "Bought a pack"
         MERCHANT_BUY = "merchant_buy", "Bought from the merchant"
+        # paid in an event pass's own currency. The same purchase is a merchant purchase too, so a war
+        # holding both rules pays one purchase twice
+        EVENT_SHOP_BUY = "event_shop_buy", "Bought from an event shop"
+        AUGMENT = "augment", "Augmented a treasure"
+
+        # -- the advent calendar and the Secret Santa
+        ADVENT_OPEN = "advent_open", "Opened an advent door"
+        ADVENT_COMPLETE = "advent_complete", "Finished the advent calendar"
+        SANTA_JOIN = "santa_join", "Signed up for the Secret Santa"
+        SANTA_GIFT = "santa_gift", "Wrapped a Secret Santa parcel"
+        SANTA_OPEN = "santa_open", "Opened a Secret Santa parcel"
 
         # -- showing up
         DAILY_BERRIES = "daily_berries", "Claimed the daily berries"
         DAILY_PACK = "daily_pack", "Claimed the daily pack"
         WEEKLY_PACK = "weekly_pack", "Claimed the weekly pack"
         PLAYED = "played", "Played at all that day"
+        VOTE = "vote", "Voted for the bot"
+        ACHIEVEMENT_UNLOCK = "achievement_unlock", "Unlocked an achievement"
 
         # -- and the one nothing dispatches: what a line given by hand carries, so points an
         # admin awards for a tournament or a King of the Seas sit in the same ledger as the rest
@@ -328,9 +347,14 @@ class CrewWarRule(models.Model):
         Source.SHOP_BUY,
         Source.AUCTION_CREATE,
         Source.AUCTION_WON,
+        Source.AUCTION_SOLD,
+        Source.AUGMENT,
     )
     # and the ones that go through a collector
     COLLECTOR_SOURCES = (Source.CRAFT,)
+    # the deeds that carry the deck a player fought with. A treasure named on one of these is a character
+    # that has to be in the deck, and they are the only ones the deck conditions below mean anything for
+    BATTLE_SOURCES = (Source.BATTLE_PLAYED, Source.BATTLE_WIN, Source.BATTLE_WAGER_WIN)
 
     war = models.ForeignKey(CrewWar, on_delete=models.CASCADE, related_name="rules")
     war_id: int
@@ -345,7 +369,8 @@ class CrewWarRule(models.Model):
         default=0,
         help_text="Only count the deed when the berries it moves reach this. It is what stops a crew farming "
         "a sale or a listing worth one berry, over and over. 0 counts every one, and deeds that move no "
-        "berries ignore it.",
+        "berries ignore it. On a battle the berries are the wager each player staked: 5000 on 'Won a battle "
+        "with berries at stake' only pays for a win with at least 5,000 on the table.",
     )
 
     ball = models.ForeignKey(
@@ -355,7 +380,8 @@ class CrewWarRule(models.Model):
         blank=True,
         related_name="+",
         help_text="Only this treasure counts, so a war can pay 50 for catching Luffy and 1 for catching "
-        "anything. Leave empty for any treasure.",
+        "anything. Leave empty for any treasure. On a battle it is a character that has to be in the "
+        "player's deck: 'Won a battle' with Nami here pays for a win with Nami in the team.",
     )
     ball_id: int | None
     special = models.ForeignKey(
@@ -388,6 +414,45 @@ class CrewWarRule(models.Model):
     )
     tier_level_id: int | None
 
+    # -- battles only: what the deck the player fought with has to look like
+    deck_group = models.ForeignKey(
+        BallGroup,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="whole team from this group",
+        help_text="Battles only: every character of the player's deck has to belong to this group. 'Won a "
+        "battle' with Marines here pays for a win with a team of Marines and nothing else.",
+    )
+    deck_group_id: int | None
+    deck_min_rarity = models.FloatField(
+        null=True,
+        blank=True,
+        verbose_name="whole team at this rarity or above",
+        help_text="Battles only: every character of the deck has to have a rarity value at or above this. A "
+        "LOWER value is a RARER treasure, so this keeps the rare cards out: 20 pays for a team with nothing "
+        "rarer than T20.",
+    )
+    deck_max_rarity = models.FloatField(
+        null=True,
+        blank=True,
+        verbose_name="whole team at this rarity or below",
+        help_text="Battles only: every character of the deck has to have a rarity value at or below this. A "
+        "LOWER value is a RARER treasure, so this asks for rare cards only: 20 pays for a team of T20 or "
+        "rarer.",
+    )
+
+    @property
+    def deck_conditions(self) -> DeckConditions:
+        """
+        What this rule asks of the whole deck. The character it may name is not in here: `matches` already
+        looks for it among the treasures of the deed, together with the special, as it does for a catch.
+        """
+        return DeckConditions(
+            group_id=self.deck_group_id, min_rarity=self.deck_min_rarity, max_rarity=self.deck_max_rarity
+        )
+
     @property
     def named(self) -> int:
         """
@@ -397,7 +462,8 @@ class CrewWarRule(models.Model):
         and only that one scores. A war can therefore say "a catch is worth 1" and "a catch of
         Luffy is worth 50" without a Luffy paying 51.
         """
-        return sum(bool(x) for x in (self.ball_id, self.special_id, self.collector_id, self.tier_level_id))
+        named = sum(bool(x) for x in (self.ball_id, self.special_id, self.collector_id, self.tier_level_id))
+        return named + self.deck_conditions.named
 
     @property
     def is_targeted(self) -> bool:
@@ -424,7 +490,13 @@ class CrewWarRule(models.Model):
             parts.append(collector.name)
         if self.tier_level_id and (tier := loaded.get("tier_level")):
             parts.append(tier.name)
-        return " ".join(parts)
+        label = " ".join(parts)
+        conditions = self.deck_conditions
+        if not conditions:
+            return label
+        group = (groups.get(self.deck_group_id) or loaded.get("deck_group")) if self.deck_group_id else None
+        phrases = describe(conditions, group_name=group.name if group else "")
+        return ", ".join(([label] if label else []) + phrases)
 
     @property
     def label(self) -> str:
@@ -451,12 +523,13 @@ class CrewWarRule(models.Model):
         if self.ball_id or self.special_id:
             # one copy has to carry both, otherwise a trade of a plain Luffy and a special Zoro
             # would match a rule asking for a special Luffy
-            return any(
+            if not any(
                 (not self.ball_id or instance.ball_id == self.ball_id)
                 and (not self.special_id or instance.special_id == self.special_id)
                 for instance in context.instances
-            )
-        return True
+            ):
+                return False
+        return deck_matches(self.deck_conditions, context.instances, context.deck_size)
 
     class Meta:
         managed = True
@@ -466,7 +539,17 @@ class CrewWarRule(models.Model):
             # a source can hold several rules now, one per thing named, but only one of each —
             # and NULLs count as equal here, or two rules naming nothing would both be allowed
             models.UniqueConstraint(
-                fields=("war", "source", "ball", "special", "collector", "tier_level"),
+                fields=(
+                    "war",
+                    "source",
+                    "ball",
+                    "special",
+                    "collector",
+                    "tier_level",
+                    "deck_group",
+                    "deck_min_rarity",
+                    "deck_max_rarity",
+                ),
                 name="crewwarrule_one_per_target",
                 nulls_distinct=False,
             ),
@@ -492,7 +575,7 @@ class CrewWarRule(models.Model):
         # kind of silence that takes an evening to debug
         deed = self.get_source_display()
         errors = {}
-        if self.source not in self.BALL_SOURCES:
+        if self.source not in self.BALL_SOURCES + self.BATTLE_SOURCES:
             for field in ("ball", "special"):
                 if getattr(self, f"{field}_id"):
                     errors[field] = f"{deed} carries no treasure, so naming one here would stop it scoring."
@@ -500,6 +583,23 @@ class CrewWarRule(models.Model):
             for field in ("collector", "tier_level"):
                 if getattr(self, f"{field}_id"):
                     errors[field] = f"{deed} goes through no collector, so naming one here would stop it scoring."
+        if self.source not in self.BATTLE_SOURCES:
+            for field, value in (
+                ("deck_group", self.deck_group_id),
+                ("deck_min_rarity", self.deck_min_rarity),
+                ("deck_max_rarity", self.deck_max_rarity),
+            ):
+                if value is not None:
+                    errors[field] = f"{deed} carries no deck, so asking something of one here would stop it scoring."
+        elif (
+            self.deck_min_rarity is not None
+            and self.deck_max_rarity is not None
+            and self.deck_min_rarity > self.deck_max_rarity
+        ):
+            errors["deck_max_rarity"] = (
+                "No rarity is both at or above the first figure and at or below the second: the 'or below' "
+                "figure has to be the larger of the two."
+            )
         if errors:
             raise ValidationError(errors)
 

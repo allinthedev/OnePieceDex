@@ -2,6 +2,8 @@ from typing import TYPE_CHECKING
 
 from django.contrib import admin
 from django.db.models import OuterRef, QuerySet, Subquery
+from django.utils import timezone
+from django.utils.html import format_html
 
 from bd_models.models import BallInstance
 
@@ -9,8 +11,14 @@ from .models import (
     BattleItem,
     BattlePreset,
     BattleRecord,
+    BattleSeason,
+    BattleSeasonGroupBonus,
+    BattleSeasonMatchup,
+    BattleSeasonPage,
+    BattleSeasonSpecialBonus,
     BattleSession,
     BattleSettings,
+    BattleSpecialBonus,
     Buff,
     EquipAffinity,
     EquipResistance,
@@ -65,7 +73,9 @@ class BattleSettingsAdmin(admin.ModelAdmin):
                 "description": (
                     "How fast a battle goes is mostly the <b>health multiplier</b>: every treasure has "
                     "about as much attack as health, so without it a hit takes most of an equal "
-                    "opponent's health."
+                    "opponent's health. What a special card adds (Shiny, Haki Infused...) is no longer set "
+                    "here: each special has its line in <b>Special bonuses</b>, and a <b>Season</b> can add "
+                    "to it for a while."
                 ),
                 "fields": [
                     "health_multiplier",
@@ -104,13 +114,6 @@ class BattleSettingsAdmin(admin.ModelAdmin):
                     "tier_enemy_2plus_lower_multiplier",
                     "tier_enemy_2plus_lower_bonus_crit_chance",
                 ],
-            },
-        ),
-        (
-            "Special card bonuses",
-            {
-                "description": "Flat ATK/HP bonuses for special cards in battle, matching /boss fights.",
-                "fields": ["haki_special_bonus", "shiny_special_bonus", "mythical_special_bonus"],
             },
         ),
         (
@@ -153,6 +156,147 @@ class BattleSettingsAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request: "HttpRequest", obj: BattleSettings | None = None) -> bool:
         return False
+
+
+@admin.register(BattleSpecialBonus)
+class BattleSpecialBonusAdmin(admin.ModelAdmin):
+    """
+    What the cards of a special are worth in a battle, all year: one line per special. These figures used
+    to sit in the battle settings, for three specials only. A season can add to them for as long as it
+    runs: that is set on the season itself.
+    """
+
+    autocomplete_fields = ("special",)
+    list_display = ("special", "bonus", "note")
+    list_editable = ("bonus",)
+    list_select_related = ("special",)
+    search_fields = ("special__name", "note")
+    fieldsets = [
+        (
+            None,
+            {
+                "description": "A flat bonus for every character card of one special. It is added to the "
+                "attack and to the health alike, and the health is then multiplied like the rest of the "
+                "card's health. A special with no line here gives nothing in a battle. A change applies to "
+                "the characters added to a deck from then on.",
+                "fields": ["special", "bonus", "note"],
+            },
+        )
+    ]
+
+
+class BattleSeasonPageInline(admin.StackedInline):
+    model = BattleSeasonPage
+    extra = 0
+    fields = ("position", "title", "text", "image")
+    verbose_name = "page"
+    verbose_name_plural = (
+        "Pages: what players read in /battle info, one page at a time, lowest position first. The last "
+        "page, listing what the season changes, is written by the bot from the three tables below."
+    )
+
+
+class BattleSeasonSpecialBonusInline(admin.TabularInline):
+    model = BattleSeasonSpecialBonus
+    extra = 0
+    autocomplete_fields = ("special",)
+    verbose_name = "bonus for a special"
+    verbose_name_plural = (
+        "Bonuses for specials: flat ATK and HP for the character cards of a special while the season runs, "
+        "on top of what that special is worth all year. E.g. Shiny +500."
+    )
+
+
+class BattleSeasonGroupBonusInline(admin.TabularInline):
+    model = BattleSeasonGroupBonus
+    extra = 0
+    autocomplete_fields = ("group",)
+    verbose_name = "bonus for a group"
+    verbose_name_plural = (
+        "Bonuses for groups: flat ATK and HP for everything in a group while the season runs, characters "
+        "and items alike. A weapon or a devil fruit passes its bonus on to whoever holds it, at the percent "
+        "it is held at. E.g. Marines +200, Katanas +100."
+    )
+
+
+class BattleSeasonMatchupInline(admin.TabularInline):
+    model = BattleSeasonMatchup
+    extra = 0
+    autocomplete_fields = ("attacker", "attacker_group", "defender", "defender_group")
+    fields = ("attacker", "attacker_group", "defender", "defender_group", "damage_multiplier", "note")
+    verbose_name = "matchup"
+    verbose_name_plural = (
+        "Matchups: on each side one character OR one group, and what the attacking side's damage on the "
+        "defending side is multiplied by. One way only: add the reverse line for a rivalry. "
+        "E.g. Marines against Straw Hats at 1.5."
+    )
+
+
+@admin.register(BattleSeason)
+class BattleSeasonAdmin(admin.ModelAdmin):
+    """
+    A season and everything it changes, on one page: its card for players, its pages, and its modifiers.
+
+    Whatever is set here comes ON TOP of the permanent rules (special bonuses, matchups, group bonds), and
+    only for the battles whose fight begins while the season is running.
+    """
+
+    list_display = ("name", "enabled", "starts_at", "ends_at", "state")
+    list_editable = ("enabled",)
+    list_filter = ("enabled", "starts_at", "ends_at")
+    search_fields = ("name", "description")
+    ordering = ["-starts_at"]
+    readonly_fields = ("state", "banner_preview")
+    inlines = [
+        BattleSeasonPageInline,
+        BattleSeasonSpecialBonusInline,
+        BattleSeasonGroupBonusInline,
+        BattleSeasonMatchupInline,
+    ]
+    fieldsets = [
+        (
+            None,
+            {
+                "description": "What players see with <b>/battle info</b>: the name, the description and "
+                "the banner at the top, then the pages below one at a time.",
+                "fields": ["name", "description", "image", "banner_preview"],
+            },
+        ),
+        (
+            "When it runs",
+            {
+                "description": "A season runs while it is enabled and now is between its two dates. Only "
+                "one runs at a time: if two overlap, the one that <b>started last</b> does. A battle takes "
+                "the season running when both players have pressed Ready and keeps it until it is over, "
+                "so a season ending in the middle of a fight changes nothing for that fight. "
+                "<b>/battle leaderboard</b> shows the season's ranking by default while one runs: the "
+                "wins and losses of the battles finished between the two dates.",
+                "fields": ["enabled", "starts_at", "ends_at", "state"],
+            },
+        ),
+    ]
+
+    @admin.display(description="Right now")
+    def state(self, obj: BattleSeason | None) -> str:
+        if obj is None or obj.pk is None or obj.starts_at is None or obj.ends_at is None:
+            return "Not saved yet."
+        now = timezone.now()
+        if not obj.enabled:
+            return "Switched off"
+        if now < obj.starts_at:
+            return "Not started yet"
+        if now >= obj.ends_at:
+            return "Over"
+        running = BattleSeason.running(now)
+        if running is not None and running.pk != obj.pk:
+            return f"Outranked by “{running}”, which started later"
+        return "Running"
+
+    @admin.display(description="Preview")
+    def banner_preview(self, obj: BattleSeason | None):
+        if obj is None or not obj.image:
+            return "Upload a banner and it shows up here once saved."
+        return format_html('<img src="/media/{}" style="max-width: 480px" />', obj.image.name)
 
 
 @admin.register(EquipAffinity)

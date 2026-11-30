@@ -7,14 +7,15 @@ Each JSON file here describes a whole event pass (its tiers, quests and rewards)
 - `halloween_2026.json`: four weekly Thriller Bark tiers, October 1 to 31, 2026. The Halloween 2026
   special has a rarity of 0: raise it for the event, or no "catch a Halloween treasure" quest can be
   finished.
-- `christmas_2026.json`: six steps and close to a hundred quests from December 1 to 26, 2026, claims
+- `christmas_2026.json`: six steps and close to a hundred and twenty quests from December 1 to 26, 2026, claims
   open until January 5, and the pass that carries the **Snowflakes** the Secret Santa, the advent
   calendar, the sleigh and the Christmas shop all run on. The first step is a tour of the commands;
   the others use nearly every quest type there is (the calendar, the Secret Santa, the sleigh, crews
-  and their war, hunts, wanted posters, battles, chains, a crew-wide counter, a drawn target, a
-  reward to choose). What those quests lean on is created by `scripts/setup_christmas_2026.py`: the
-  shop, the calendar, the war, the posters and the hunt. The Christmas 2026 special needs a rarity
-  above 0 for the event, or no "catch a Christmas treasure" quest can be finished.
+  and their war, hunts, wanted posters, battles and what a battle quest can ask of them, chains, a
+  crew-wide counter, a drawn target, a reward to choose). What those quests lean on is created by
+  `scripts/setup_christmas_2026.py`: the shop, the calendar, the war, the posters and the hunt. The
+  Christmas 2026 special needs a rarity above 0 for the event, or no "catch a Christmas treasure"
+  quest can be finished.
 - `awakened_fruit_craft.json` + its two `.sql` scripts: not a pass, the Awakened Fruit recipes of the
   collectors, see the last section.
 
@@ -112,7 +113,7 @@ in UTC: `"2026-10-09T00:01:00Z"`.
 | `type` — Berries | `give_currency`, `receive_currency`, `catch_currency`, `spend_currency`, `own_currency`, `currency_streak`, `leaderboard_rank` |
 | `type` — Shops and crafting | `craft`, `pack_buy`, `pack_streak`, `pack_weekly`, `merchant_buy`, `event_shop_buy`, `shop_buy`, `sell`, `collectible_buy`, `augment` |
 | `type` — Auction house | `auction_create`, `auction_bid`, `auction_won`, `auction_sold` |
-| `type` — Fighting | `battle_win`, `battle_played`, `boss_played`, `boss_win` |
+| `type` — Fighting | `battle_win`, `battle_played`, `battle_opponents`, `battle_capacity`, `boss_played`, `boss_win` |
 | `type` — Grand Line Royale | `royale_played`, `royale_win`, `royale_kill`, `royale_chest`, `royale_bounty` |
 | `type` — Christmas | `advent_open`, `advent_complete`, `santa_join`, `santa_wish`, `santa_gift`, `santa_open`, `sleigh_give`, `sleigh_full` |
 | `type` — Crews, hunts and posters | `crew_join`, `in_crew`, `crew_points`, `crew_rank`, `crew_war_win`, `hunt_stone`, `hunt_complete`, `bounty_claim` |
@@ -125,7 +126,7 @@ in UTC: `"2026-10-09T00:01:00Z"`.
 | `reset` | `"none"` (default), `"daily"` or `"weekly"` |
 | `claim_required`, `announce`, `completion_message` | As in the admin |
 | `starts_at`, `ends_at`, `enabled`, `notes` | Optional |
-| filters | `ball`, `special`, `any_special`, `group`, `min_rarity`, `max_rarity`, `min_attack_bonus`, `min_health_bonus`, `hex_contains`, `max_catch_seconds`, `main_server_only`, `partner` (Discord ID), `min_currency`, `must_receive_treasure`, `in_one_trade`, `command` (`"pack shop"`), `item` (pack), `merchant_item`, `collector`, `craft_type`, `with_friend`, `only_if_it_worked`, `on_time` (advent), `for_crew` (hunts), `in_crew_war` (royale), `place` (a ranking, or a royale finish), `min_rounds` (royale), `max_lost` (battles), `unit` (`"days"`, `"months"`, `"years"`), `category` (an achievement category). Only the ones the type uses are accepted |
+| filters | `ball`, `special`, `any_special`, `group`, `min_rarity`, `max_rarity`, `min_attack_bonus`, `min_health_bonus`, `hex_contains`, `max_catch_seconds`, `main_server_only`, `partner` (Discord ID), `min_currency`, `must_receive_treasure`, `in_one_trade`, `command` (`"pack shop"`), `item` (pack), `merchant_item`, `collector`, `craft_type`, `with_friend`, `only_if_it_worked`, `on_time` (advent), `for_crew` (hunts), `in_crew_war` (royale), `place` (a ranking, or a royale finish), `min_rounds` (royale), `max_lost`, `min_deck_size`, `max_deck_size`, `rarer_opponent`, `max_heals`, `max_items`, `in_season`, `season`, `season_boosted` (battles, see **Battle quests** below), `unit` (`"days"`, `"months"`, `"years"`), `category` (an achievement category). Only the ones the type uses are accepted |
 | `reward` | See **A reward** below |
 
 Rarity is the value of the treasure, lower is rarer: `"max_rarity": 60` means T60 or rarer.
@@ -169,6 +170,38 @@ while the pool is big enough, and only repeats when it is smaller than `pick`.
 `"special": "Frame"` does not look for a special no treasure wears: like everywhere else in the bot, it picks out
 the **framed** treasures, whatever special they carry. So `{"type": "catch", "special": "Frame"}` is "catch a
 framed treasure" and `{"type": "own_treasures", "goal": 5, "special": "Frame"}` is "own five of them".
+
+### Battle quests
+
+`battle_win`, `battle_played`, `battle_opponents` (different players beaten, each counted once) and
+`battle_capacity` (Capacities used, added up over the battles played) take the same settings. They combine: a
+quest setting several only counts a battle that meets them all.
+
+| Key | Only counts a battle… |
+| --- | --- |
+| `ball` | fought with this character in the deck |
+| `group` | fought with a team made up **entirely** of this group |
+| `min_rarity` | where every character's rarity is at or above the figure: `100` is "T100 or more common" |
+| `max_rarity` | where every character's rarity is at or below the figure: `20` is "T20 or rarer" |
+| `min_deck_size`, `max_deck_size` | fought with at least / at most this many characters |
+| `rarer_opponent` | `true`: against a deck rarer than the player's own, comparing the **average** rarity of the two decks |
+| `max_lost` | where the player lost at most this many treasures (`0` is a flawless fight) |
+| `max_heals`, `max_items` | where the player healed, or used an item of the battle shop, at most this many times (`0` is "without") |
+| `min_currency` | with at least this many berries staked by each player |
+| `in_season` | `true`: fought while a battle season was running |
+| `season` | fought in this one battle season, by the ID shown in the panel |
+| `season_boosted` | `true`: one of the player's characters was touched by a modifier of the season |
+
+```json
+{ "name": "The Whole Crew Fights", "type": "battle_win", "goal": 2, "group": "Straw Hats" },
+{ "name": "Three Against the Storm", "type": "battle_win", "max_deck_size": 3, "max_heals": 0, "max_items": 0 }
+```
+
+On a battle quest `ball` is met by one character of the deck, while `group` and the two rarity bounds have to
+hold for **every** character of it; an empty deck never meets them. Rarity runs backwards, as everywhere: a
+lower number is rarer, so `min_rarity` keeps the rare cards out and `max_rarity` asks for rare cards only. The
+generated goal says so each time, and a description written by hand should as well. `--dry-run` refuses a
+value of the wrong kind, bounds the wrong way round and a `season` that does not exist.
 
 ### Chains, crews and drawn targets
 
@@ -227,9 +260,9 @@ nobody has a first catch and the quest never moves.
 
 ### Quests that count people
 
-`trade_partners` and `give_partners` count **different players**, each one only once however many times they do
-it together, which is the one shape of quest two friends cannot farm between them. The Discord IDs already
-counted are kept on the player's progress row.
+`trade_partners`, `give_partners` and `battle_opponents` count **different players**, each one only once however
+many times they do it together, which is the one shape of quest two friends cannot farm between them. The
+Discord IDs already counted are kept on the player's progress row.
 
 ### Grand Line Royale and crew wars
 

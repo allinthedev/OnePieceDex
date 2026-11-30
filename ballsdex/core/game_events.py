@@ -225,6 +225,21 @@ class EventContext:
     damage: int = 0
     # battles: how many treasures the player lost, so a flawless win can be told from a close one
     lost_count: int = 0
+    # battles, filled on BATTLE_WIN and BATTLE_PLAYED for each of the two players. `instances` holds the
+    # characters of the player's own deck (not their equipment), and `partner_discord_id` the opponent.
+    # how many characters the player's deck held, and the dex ids of the opponent's characters
+    deck_size: int = 0
+    opponent_ball_ids: tuple[int, ...] = ()
+    # the berries each player staked, 0 for a battle played for nothing
+    wager: int = 0
+    # what the player did during the fight: heals, items of the battle shop, Capacities
+    heals_used: int = 0
+    items_used: int = 0
+    capacities_used: int = 0
+    # the season the battle was fought in (battle_app.BattleSeason), None outside any season, and whether
+    # one of the player's characters was touched by a modifier of that season
+    season_id: int | None = None
+    season_boosted: bool = False
     # the achievement unlocked and the category it belongs to
     achievement_id: int | None = None
     category_id: int | None = None

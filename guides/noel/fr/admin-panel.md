@@ -61,7 +61,7 @@ numéro parmi ceux qui tournent.
 
 ### Le charger depuis le fichier
 
-Plutôt que de cliquer une centaine de quêtes, `eventexample/christmas_2026.json` les décrit toutes. Voir
+Plutôt que de cliquer près de cent vingt quêtes, `eventexample/christmas_2026.json` les décrit toutes. Voir
 `eventexample/README.md`. Le pass arrive en brouillon, et recharger le fichier met le brouillon à
 jour sans rien dupliquer. Un pass déjà `Active` est refusé par le chargeur : repasse-le en Draft
 d'abord.

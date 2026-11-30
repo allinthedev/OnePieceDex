@@ -18,15 +18,18 @@ from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils.menus import ChunkedListSource, ItemFormatter, Menu
 from ballsdex.core.utils.short_numbers import ShortAmount
 from bd_models.models import BallInstance, Player
+from bd_models.models import balls as dex_balls
 from settings.models import settings
 
 from ..models import (
     BattleItem,
     BattlePreset,
     BattleRecord,
+    BattleSeason,
     BattleSession,
     BattleSessionStatus,
     BattleSettings,
+    BattleSpecialBonus,
     Buff,
     EquipAffinity,
     EquipResistance,
@@ -38,7 +41,8 @@ from ..models import (
     retired,
     role_of,
 )
-from . import presets, sessions
+from . import battle_rules, presets, seasons, sessions
+from . import info as battle_info
 from .arguments import (
     CharacterTransform,
     DeckCharacterTransform,
@@ -46,9 +50,11 @@ from .arguments import (
     FruitTransform,
     ItemTransform,
     PresetTransform,
+    SavedCharacterTransform,
     WeaponTransform,
 )
 from .engine import BattleAction, BattleBall, hp_bar, resolve_action
+from .info import DexCharacterTransform
 from .loadout import (
     ROLE_CHARACTER,
     SLOTS,
@@ -74,27 +80,27 @@ MAX_LOG_LINES = 5
 MAX_DECK_SIZE = 10
 # what a click is told when its battle is finished or was called off
 BATTLE_OVER = "This battle is over."
+# the two rankings /battle leaderboard can show
+LEADERBOARD_SEASON = "season"
+LEADERBOARD_ALL_TIME = "all"
 ITEM_ACTION_FOR_EFFECT = {
     "extra_heal": BattleAction.HEAL,
     "attack_boost": BattleAction.ATTACK,
     "guaranteed_crit": BattleAction.CRIT,
 }
-# Same flat ATK/HP bonus per special as /boss fights (extra/... boss/cog.py's SPECIAL_BUFFS),
-# keyed by the special's emoji rather than a hardcoded name so it still matches if a special is
-# renamed. Field name on BattleSettings holding that bonus amount.
-SPECIAL_BONUS_SETTING = {
-    "⚡": "haki_special_bonus",
-    "✨": "shiny_special_bonus",
-    "🔮": "mythical_special_bonus",
-}
 
 
-def special_bonus(countryball: BallInstance, battle_settings: BattleSettings) -> int:
-    special = countryball.specialcard
-    if not special or not special.emoji:
+async def special_bonus(countryball: BallInstance) -> int:
+    """
+    The flat attack and health a card gets all year for the special it wears, from the table of the panel.
+
+    One row per special, whatever its emoji or its name: a special without a row is worth nothing. A
+    season can add to this for as long as it runs, see `seasons.stat_bonus`.
+    """
+    if countryball.special_id is None:
         return 0
-    field_name = SPECIAL_BONUS_SETTING.get(special.emoji)
-    return getattr(battle_settings, field_name) if field_name else 0
+    row = BattleSpecialBonus.objects.filter(special_id=countryball.special_id)
+    return await row.values_list("bonus", flat=True).afirst() or 0
 
 
 async def serialize_ball(
@@ -103,11 +109,16 @@ async def serialize_ball(
     buff = await Buff.aget_buff(countryball)
     ball = countryball.countryball
     emoji = bot.get_emoji(ball.emoji_id)
-    bonus = special_bonus(countryball, battle_settings)
+    bonus = await special_bonus(countryball)
+    # what the season running now adds, so that the Battle Plan shows the figures the fight will be played
+    # with. It is kept apart and settled again when the fight begins: the season may have changed by then
+    season_bonus = seasons.stat_bonus(await seasons.running_snapshot(), ball.pk, countryball.special_id)
+    season_health = round(season_bonus * battle_settings.health_multiplier)
     # multiplied here, once, with everything the card brings: attack and health are about the same number
     # on every treasure, and without this a hit takes most of an equal opponent's health
     health = round((countryball.health + (buff.health if buff else 0) + bonus) * battle_settings.health_multiplier)
-    attack = countryball.attack + (buff.attack if buff else 0) + bonus
+    health += season_health
+    attack = countryball.attack + (buff.attack if buff else 0) + bonus + season_bonus
     return BattleBall(
         instance_id=countryball.pk,
         ball_id=ball.pk,
@@ -126,30 +137,46 @@ async def serialize_ball(
         # frames, and reading it here is what used to make every Capacity a plain 1.5x attack
         capacity_effect=(buff.capacity_effect if buff else ""),
         capacity_value=(buff.capacity_value if buff else 0.0),
+        special_id=countryball.special_id,
+        season_bonus=season_bonus,
+        season_health=season_health,
     )
 
 
 def serialize_item(
-    countryball: BallInstance, slot: str, percent: int, bot: "BallsDexBot", health_multiplier: float = 1.0
+    countryball: BallInstance,
+    slot: str,
+    percent: int,
+    bot: "BallsDexBot",
+    health_multiplier: float = 1.0,
+    season_bonus: int = 0,
 ) -> dict:
     """
     A weapon or a devil fruit as it sits on a fighter: its own stats, already worked out for this very card,
     and the share of them its bearer gets. Plain values only, so it goes into the battle state as it is.
+
+    `season_bonus` is what the season running now gives the item for its groups (`seasons.item_bonus`). It
+    goes into the item's own stats, so its bearer gets it at the percent the item is held at.
     """
     ball = countryball.countryball
     emoji = bot.get_emoji(ball.emoji_id)
+    season_health = round(season_bonus * health_multiplier)
     return {
         "slot": slot,
         "instance_id": countryball.pk,
         "ball_id": ball.pk,
         "name": ball.country,
         "emoji": str(emoji) if emoji else "",
-        "attack": countryball.attack,
+        "attack": countryball.attack + season_bonus,
         # an item's health is multiplied like its bearer's own, or equipment would weigh on attack alone
-        "health": round(countryball.health * health_multiplier),
+        "health": round(countryball.health * health_multiplier) + season_health,
         "percent": percent,
         # kept with the item so a resistance about "any blunt weapon" needs no lookup in the middle of a turn
         "group_ids": group_ids_of(ball.pk),
+        # what the season gave, already inside the two stats above and kept apart like a fighter's: it is
+        # settled again when the fight begins, the season may have changed by then (see `seasons.enter`)
+        "season_bonus": season_bonus,
+        "season_health": season_health,
     }
 
 
@@ -502,6 +529,8 @@ class Battle(commands.GroupCog):
         opponent: discord.Member,
         max_size: Optional[int] = None,
         wager: app_commands.Transform[int, ShortAmount()] = 0,
+        min_rarity: Optional[app_commands.Range[int, 0]] = None,
+        max_rarity: Optional[app_commands.Range[int, 0]] = None,
     ):
         """
         Start a new battle with a chosen user.
@@ -514,9 +543,18 @@ class Battle(commands.GroupCog):
             Optional. How many characters each deck can hold.
         wager: int
             Optional. Berries both players stake — winner takes all. Leave it out to play for nothing.
+        min_rarity: int
+            Optional rule. The RAREST rarity allowed, items included. 1 is the rarest: lower = rarer.
+        max_rarity: int
+            Optional rule. The MOST COMMON rarity allowed, items included. Higher = more common.
         """
         if opponent.bot or opponent.id == interaction.user.id:
             await interaction.response.send_message("You must pick another player.", ephemeral=True)
+            return
+        # the rules of the battle, set here once and for both players: see battle_rules
+        rules = battle_rules.make(min_rarity, max_rarity)
+        if contradiction := battle_rules.contradiction(rules):
+            await interaction.response.send_message(contradiction, ephemeral=True)
             return
 
         battle_settings = await self.get_settings()
@@ -562,6 +600,9 @@ class Battle(commands.GroupCog):
                     status=BattleSessionStatus.PROPOSED,
                     state={
                         "deck_size": deck_size,
+                        # in the state rather than in a column: they follow the battle through a reload
+                        # as they are, and a rule added later needs no migration
+                        "rules": rules,
                         "p1_balls": [],
                         "p2_balls": [],
                         "p1_ready": False,
@@ -661,6 +702,9 @@ class Battle(commands.GroupCog):
         )
         if session.wager_amount:
             embed.description += f"\n**Wager:** {session.wager_amount} {settings.currency_display_plural(self.bot)}"
+        # shown for as long as the plan stands: pressing Ready is agreeing to them
+        for rule in battle_rules.summary(battle_rules.of(state)):
+            embed.description += f"\n**Rules:** {rule}"
         embed.add_field(name=f"{author_ready}{author_name}'s deck", value=deck_lines(state["p1_balls"]), inline=True)
         embed.add_field(
             name=f"{opponent_ready}{opponent_name}'s deck", value=deck_lines(state["p2_balls"]), inline=True
@@ -741,6 +785,8 @@ class Battle(commands.GroupCog):
         role = role_of(countryball.ball_id, battle_settings)
         if role != ROLE_CHARACTER:
             return False, self._not_a_fighter(role)
+        if reason := battle_rules.refusal(battle_rules.of(state), countryball.countryball):
+            return False, reason
 
         balls = side_balls(state, side)
         if len(balls) >= state["deck_size"]:
@@ -766,6 +812,9 @@ class Battle(commands.GroupCog):
         slot = role_of(item.ball_id, battle_settings)
         if slot not in SLOTS:
             return False, "Only a weapon or a devil fruit can be equipped."
+        # the rules of a battle are about everything in a deck, what a character holds included
+        if reason := battle_rules.refusal(battle_rules.of(state), item.countryball):
+            return False, reason
         balls = side_balls(state, side)
         bearer = next((b for b in balls if b["instance_id"] == character_id), None)
         if bearer is None:
@@ -776,7 +825,11 @@ class Battle(commands.GroupCog):
                 return False, f"That one is already on {where}. Take it off with `/battle unequip` to move it."
 
         percent = await equip_percent(bearer["ball_id"], item.ball_id, battle_settings)
-        entry = serialize_item(item, slot, percent, self.bot, battle_settings.health_multiplier)
+        # the season running now, as for a character entering the deck: the Battle Plan shows the figures
+        # the fight will be played with
+        season = await seasons.running_snapshot()
+        season_bonus = seasons.item_bonus(season, item.ball_id)
+        entry = serialize_item(item, slot, percent, self.bot, battle_settings.health_multiplier, season_bonus)
         fighter = BattleBall.from_dict(bearer)
         replaced = next((old for old in fighter.equipment if old.get("slot") == slot), None)
         # one weapon and one fruit each: a second one of a kind takes the place of the first
@@ -791,6 +844,11 @@ class Battle(commands.GroupCog):
             f"({percent}% of its stats)"
         )
         text = f"**{fighter.name}** now holds **{entry['name']}**: {gained}."
+        if season_bonus and season:
+            text += (
+                f"\n-# 🏆 {season['name']}: this item counts +{season_bonus} ATK and "
+                f"+{entry['season_health']} HP more this season, before that percent."
+            )
         if replaced is not None:
             text += f"\n-# {replaced['name']} was put back."
         if battle_settings.full_set_bonus_percent and has_full_set(fighter.equipment):
@@ -804,9 +862,10 @@ class Battle(commands.GroupCog):
         Put a preset into a deck: its character, then each item saved with it, through the two steps above.
 
         Without its character a preset is nothing, so whatever keeps the character out keeps the whole
-        preset out. An item that cannot follow (traded away since, retired, already in the hands of
-        another character of the deck) is left out on its own and named with the reason: the character
-        still goes in, as it would have had the player typed `/battle add` and then `/battle equip`.
+        preset out. An item that cannot follow (traded away since, retired, outside the rules of this
+        battle, already in the hands of another character of the deck) is left out on its own and named
+        with the reason: the character still goes in, as it would have had the player typed `/battle add`
+        and then `/battle equip`.
         """
         name = presets.clean_name(name)
         saved = await presets.named(player.pk, name).afirst()
@@ -1039,7 +1098,7 @@ class Battle(commands.GroupCog):
         self,
         interaction: discord.Interaction["BallsDexBot"],
         name: app_commands.Range[str, 1, 32],
-        character: CharacterTransform,
+        character: SavedCharacterTransform,
         weapon: Optional[WeaponTransform] = None,
         fruit: Optional[FruitTransform] = None,
     ):
@@ -1217,6 +1276,44 @@ class Battle(commands.GroupCog):
         state[f"{side}_balls"] = kept
         return gone
 
+    def _drop_outside_rules(self, session: BattleSession, side: str, battle_settings: BattleSettings) -> list[str]:
+        """
+        Take out of a deck what the rules of the battle do not allow, and return the names of what went.
+
+        `/battle add` and `/battle equip` already turn such a treasure away, so this finds nothing unless
+        something changed behind a deck: a rarity edited in the panel after the card went in, a state
+        written by an older version. It is the last look before a deck is called ready, so that a battle
+        never starts on a deck its own rules forbid. Read from the dex as it is now, not from the copy
+        in the deck: an item's copy does not carry its rarity.
+        """
+        state = session.state
+        rules = battle_rules.of(state)
+        if not rules:
+            return []
+
+        def outside(ball_id: int) -> bool:
+            treasure = dex_balls.get(ball_id)
+            return treasure is not None and battle_rules.refusal(rules, treasure) is not None
+
+        gone: list[str] = []
+        kept: list[dict] = []
+        for ball in side_balls(state, side):
+            if outside(ball["ball_id"]):
+                gone.append(ball["name"])
+                continue
+            worn = ball.get("equipment") or []
+            refused = [entry for entry in worn if outside(entry["ball_id"])]
+            if refused:
+                gone.extend(entry["name"] for entry in refused)
+                fighter = BattleBall.from_dict(ball)
+                fighter.equipment = [entry for entry in worn if not outside(entry["ball_id"])]
+                apply_equipment(fighter, battle_settings.full_set_bonus_percent)
+                ball = fighter.to_dict()
+            kept.append(ball)
+        if gone:
+            state[f"{side}_balls"] = kept
+        return gone
+
     async def on_ready_click(self, interaction: discord.Interaction["BallsDexBot"], view: BattleProposalView):
         async with self._lock(view.session_id):
             session = await self._fetch(view.session_id)
@@ -1253,6 +1350,16 @@ class Battle(commands.GroupCog):
                 )
                 await self._refresh_proposal_message(interaction, session, interaction.message)
                 return
+            gone = self._drop_outside_rules(session, side, battle_settings)
+            if gone:
+                await self._save(session)
+                await interaction.response.send_message(
+                    f"Outside the rules of this battle, so taken out of your deck: {', '.join(gone)}. "
+                    "Press Ready again once your deck is set.",
+                    ephemeral=True,
+                )
+                await self._refresh_proposal_message(interaction, session, interaction.message)
+                return
 
             other = other_side(side)
             state[f"{side}_ready"] = True
@@ -1274,14 +1381,34 @@ class Battle(commands.GroupCog):
                 )
                 await self._refresh_proposal_message(interaction, session, interaction.message)
                 return
+            gone = self._drop_outside_rules(session, other, battle_settings)
+            if gone:
+                state[f"{other}_ready"] = False
+                await self._save(session)
+                await interaction.response.send_message(
+                    f"The other player's deck broke the rules of this battle: {', '.join(gone)} was taken out "
+                    "of it, and they have to press Ready again.",
+                    ephemeral=True,
+                )
+                await self._refresh_proposal_message(interaction, session, interaction.message)
+                return
 
             await interaction.response.defer()
             state.update(turn=0, active="p1", log=[])
+            # the fight begins here, and so this is where the battle takes its season: the one running now,
+            # copied into the state so that nothing done to it in the panel reaches this fight
+            seasons.enter(
+                state,
+                await seasons.running_snapshot(),
+                battle_settings.health_multiplier,
+                battle_settings.full_set_bonus_percent,
+            )
             # the wager leaves both wallets and the plan becomes a battle in one transaction: a second
             # click landing here finds a battle already started, and charges nobody
             outcome = await sessions.astart(session.pk, state)
             if outcome == sessions.BROKE:
-                for key in ("turn", "active", "log"):
+                # the season goes too: the fight has not begun, and it is taken again when it does
+                for key in ("turn", "active", "log", "season"):
                     del state[key]
                 state["p1_ready"] = state["p2_ready"] = False
                 await self._save(session)
@@ -1369,6 +1496,8 @@ class Battle(commands.GroupCog):
         )
         embed.add_field(name=f"{p1_name}'s deck", value=deck_lines(state["p1_balls"]), inline=True)
         embed.add_field(name=f"{p2_name}'s deck", value=deck_lines(state["p2_balls"]), inline=True)
+        if season := state.get("season"):
+            embed.set_footer(text=f"Season: {season['name']}")
         return embed
 
     async def _board(self, session: BattleSession) -> discord.Message | None:
@@ -1654,13 +1783,27 @@ class Battle(commands.GroupCog):
             matchup = await get_matchup_multiplier(attacker.ball_id, defender.ball_id)
             # who the fighters are, then what they wear: the two multiply into the one figure the engine takes
             worn = await get_equipment_multiplier(attacker, defender, battle_settings)
+            # then the season this battle began in, read from the copy in its state: it comes on top of
+            # the permanent matchups, and a season that ended since still counts for this fight
+            season = state.get("season")
+            seasonal = seasons.matchup_multiplier(season, attacker.ball_id, defender.ball_id)
             result = resolve_action(
-                action, attacker, defender, battle_settings, matchup * worn, item_effect, lore=matchup > 1.0
+                action,
+                attacker,
+                defender,
+                battle_settings,
+                matchup * worn * seasonal,
+                item_effect,
+                lore=matchup > 1.0,
             )
             if result.damage and worn != 1.0:
                 hint = "🛡️ Resisted" if worn < 1.0 else "💢 Weak point"
                 result = result._replace(
                     text=f"{result.text}\n-# {hint}: what they wear changed this hit (x{worn:g})."
+                )
+            if result.damage and seasonal != 1.0 and season:
+                result = result._replace(
+                    text=f"{result.text}\n-# 🏆 {season['name']}: this matchup counts x{seasonal:g} this season."
                 )
 
             # write mutated dataclasses back into the raw dict lists
@@ -1672,6 +1815,11 @@ class Battle(commands.GroupCog):
                 defender.to_dict() if b["instance_id"] == defender.instance_id else b
                 for b in side_balls(state, defending)
             ]
+            if item_effect is not None:
+                # counted in the state for the events sent when the battle ends, so that it outlives a
+                # restart. Heals and Capacities need no counter of their own: each fighter keeps its own
+                # (`heal_uses`, `capacity_uses`), and those only move when the action really happened
+                state[f"{active}_items_used"] = state.get(f"{active}_items_used", 0) + 1
             state["turn"] = turn + 1
             log_lines = state.setdefault("log", [])
             log_lines.append(f"Turn {state['turn']}: {result.text}")
@@ -1737,6 +1885,8 @@ class Battle(commands.GroupCog):
         embed.description = summary
         embed.add_field(name=f"{p1_name}'s final deck", value=deck_lines(state["p1_balls"]), inline=True)
         embed.add_field(name=f"{p2_name}'s final deck", value=deck_lines(state["p2_balls"]), inline=True)
+        if season := state.get("season"):
+            embed.set_footer(text=f"Season: {season['name']}")
 
         shown = False
         if board is not None:
@@ -1758,21 +1908,41 @@ class Battle(commands.GroupCog):
             side: sum(1 for ball in side_balls(state, side) if ball["dead"]) or (1 if forfeited else 0)
             for side in (winner_side, loser_side)
         }
-        await bus.dispatch(
-            winner_player,
-            Event.BATTLE_WIN,
-            context=EventContext(lost_count=lost[winner_side]),
-            channel_id=channel_id,
-        )
+        # the cards themselves, for listeners asking about a rarity or a special. One query for both
+        # decks, and only the characters: what they hold fought through them. A card deleted since it
+        # entered the deck is not found, and is simply not in the list
+        wanted = [ball["instance_id"] for side in (winner_side, loser_side) for ball in side_balls(state, side)]
+        cards = {
+            card.pk: card
+            async for card in BallInstance.objects.filter(pk__in=wanted).select_related("ball", "special")
+        }
+        season = state.get("season")
+
+        def told(side: str) -> EventContext:
+            """What happened in this fight, from one player's side. A new one each time: listeners keep it."""
+            own = side_balls(state, side)
+            opposing = side_balls(state, other_side(side))
+            opponent = loser_player if side == winner_side else winner_player
+            return EventContext(
+                instances=[cards[ball["instance_id"]] for ball in own if ball["instance_id"] in cards],
+                partner_discord_id=opponent.discord_id,
+                lost_count=lost[side],
+                deck_size=len(own),
+                opponent_ball_ids=tuple(ball["ball_id"] for ball in opposing),
+                wager=session.wager_amount or 0,
+                # a turn played by the clock is a plain attack and moves none of the three
+                heals_used=sum(ball.get("heal_uses", 0) for ball in own),
+                items_used=state.get(f"{side}_items_used", 0),
+                capacities_used=sum(ball.get("capacity_uses", 0) for ball in own),
+                season_id=season.get("id") if season else None,
+                season_boosted=seasons.boosted(season, own, opposing),
+            )
+
+        await bus.dispatch(winner_player, Event.BATTLE_WIN, context=told(winner_side), channel_id=channel_id)
         # both sides get a participation event: a war scored on taking part should not only ever
         # reward the player who won
         for participant, side in ((winner_player, winner_side), (loser_player, loser_side)):
-            await bus.dispatch(
-                participant,
-                Event.BATTLE_PLAYED,
-                context=EventContext(lost_count=lost[side]),
-                channel_id=channel_id,
-            )
+            await bus.dispatch(participant, Event.BATTLE_PLAYED, context=told(side), channel_id=channel_id)
         return True
 
     async def _compute_earnings(
@@ -1802,15 +1972,41 @@ class Battle(commands.GroupCog):
     # -- Leaderboard ------------------------------------------------------------------------
 
     @app_commands.command()
-    async def leaderboard(self, interaction: discord.Interaction["BallsDexBot"]):
+    @app_commands.choices(
+        scope=[
+            app_commands.Choice(name="Current season", value=LEADERBOARD_SEASON),
+            app_commands.Choice(name="All time", value=LEADERBOARD_ALL_TIME),
+        ]
+    )
+    async def leaderboard(self, interaction: discord.Interaction["BallsDexBot"], scope: Optional[str] = None):
         """
         Show the top 10 players by battle wins, with their win-loss record.
+
+        Parameters
+        ----------
+        scope: str
+            Optional. The season running now, or all time. Left out: the season when one is running.
         """
+        season = None
+        if scope != LEADERBOARD_ALL_TIME:
+            season = await BattleSeason.arunning()
+            if season is None and scope == LEADERBOARD_SEASON:
+                await interaction.response.send_message(
+                    "No battle season is running right now. `/battle leaderboard scope:All time` shows the "
+                    "ranking since the beginning.",
+                    ephemeral=True,
+                )
+                return
         await interaction.response.defer(thinking=True)
 
+        records = BattleRecord.objects.all()
+        if season is not None:
+            # the battles finished between the season's two dates: a record is written when a battle
+            # ends, and carries no season of its own
+            records = records.filter(created_at__gte=season.starts_at, created_at__lt=season.ends_at)
         wins_by_player: dict[int, int] = {}
         losses_by_player: dict[int, int] = {}
-        async for record in BattleRecord.objects.all().only("player1_id", "player2_id", "winner_id"):
+        async for record in records.only("player1_id", "player2_id", "winner_id"):
             # a battle whose winner has since left the dex has nobody to credit, and so nobody to charge
             # with the loss either: the record of the player still around is left as it was
             if not record.winner_id:
@@ -1820,6 +2016,13 @@ class Battle(commands.GroupCog):
             losses_by_player[loser_id] = losses_by_player.get(loser_id, 0) + 1
 
         if not wins_by_player:
+            if season is not None:
+                await interaction.followup.send(
+                    f"No battles have been recorded in **{season.name}** yet. "
+                    "`/battle leaderboard scope:All time` shows the ranking since the beginning.",
+                    ephemeral=True,
+                )
+                return
             await interaction.followup.send("No battles have been recorded yet.", ephemeral=True)
             return
 
@@ -1851,10 +2054,49 @@ class Battle(commands.GroupCog):
 
         view = LayoutView()
         view.restrict_author(interaction.user.id)
-        container = Container(TextDisplay(f"# {settings.bot_name} Battle Leaderboard"), Separator())
+        heading = f"# {settings.bot_name} Battle Leaderboard"
+        if season is not None:
+            # in the heading itself, not in a block of its own: the position below counts the blocks
+            heading += (
+                f"\n-# Season: **{season.name}** · ends {discord.utils.format_dt(season.ends_at, 'R')} · "
+                "`scope:All time` for the ranking since the beginning"
+            )
+        elif scope == LEADERBOARD_ALL_TIME:
+            heading += "\n-# All time"
+        container = Container(TextDisplay(heading), Separator())
         # 1 is the separator: the formatter clears whatever comes after that position before writing a
         # page, so a higher number leaves the first entry of the previous page on every page
         view.add_item(container)
         menu = Menu(interaction.client, view, ChunkedListSource(entries, 3), ItemFormatter(container, 1))
         await menu.init()
         await interaction.followup.send(view=view, allowed_mentions=discord.AllowedMentions(users=False))
+
+    # -- Info -------------------------------------------------------------------------------
+
+    @app_commands.command()
+    async def info(
+        self, interaction: discord.Interaction["BallsDexBot"], character: Optional[DexCharacterTransform] = None
+    ):
+        """
+        What a character gets in a battle, or what the current battle season changes.
+
+        Parameters
+        ----------
+        character: Ball
+            A character of the dex, yours or not. Leave it out to read about the season running now.
+        """
+        battle_settings = await self.get_settings()
+        if character is None:
+            season = await BattleSeason.arunning()
+            if season is None:
+                view = await battle_info.no_season_view(battle_settings)
+            else:
+                view = await battle_info.season_view(self.bot, season, interaction.user.id, battle_settings)
+            await interaction.response.send_message(view=view, ephemeral=True)
+            return
+        refusal = battle_info.not_a_character(character, battle_settings)
+        if refusal is not None:
+            await interaction.response.send_message(refusal, ephemeral=True)
+            return
+        embed = await battle_info.character_embed(self.bot, character, battle_settings)
+        await interaction.response.send_message(embed=embed, ephemeral=True)

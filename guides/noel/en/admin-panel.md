@@ -60,7 +60,7 @@ among those running.
 
 ### Loading it from the file
 
-Rather than clicking close to a hundred quests together, `eventexample/christmas_2026.json`
+Rather than clicking close to a hundred and twenty quests together, `eventexample/christmas_2026.json`
 describes them all. See `eventexample/README.md`. The pass arrives as a draft, and reloading the file updates that
 draft without duplicating anything. A pass already `Active` is refused by the loader: move it back
 to draft first.

@@ -116,8 +116,20 @@ class CrewMembershipAdmin(admin.ModelAdmin):
 class CrewWarRuleInline(admin.TabularInline):
     model = CrewWarRule
     extra = 1
-    autocomplete_fields = ("ball", "special", "collector", "tier_level")
-    fields = ("source", "points", "daily_cap", "minimum_value", "ball", "special", "collector", "tier_level")
+    autocomplete_fields = ("ball", "special", "collector", "tier_level", "deck_group")
+    fields = (
+        "source",
+        "points",
+        "daily_cap",
+        "minimum_value",
+        "ball",
+        "special",
+        "collector",
+        "tier_level",
+        "deck_group",
+        "deck_min_rarity",
+        "deck_max_rarity",
+    )
     verbose_name = "scoring rule"
     verbose_name_plural = "What is worth points"
 

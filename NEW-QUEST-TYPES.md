@@ -5,6 +5,10 @@ mechanics**: quest chains, crew-wide counters and a target drawn for each player
 already carried and nothing listened to, everything the panel's own packages now say on the bus, and the quests
 that read a state instead of counting an action.
 
+Two more types came afterwards with the **battle conditions** of section 5 — `battle_opponents` and
+`battle_capacity`, 66 in all — together with eight settings that let a battle quest ask *how* the battle was
+won.
+
 Nothing existing changes meaning. The types below appear on their own in the **Event passes → Quests** admin,
 with their own settings and help, and in a `load_event_pass` JSON file as a `"type"` value. The format is in
 `eventexample/README.md`; `TREASURE_FILTERS` below means the usual `ball`, `special`, `any_special`, `group`,
@@ -58,7 +62,9 @@ kept on the player's own progress row, so the number and the list it comes from 
 
 | Type | What it asks for | Settings | Notes |
 | --- | --- | --- | --- |
-| `battle_played` | Take part in *N* battles | `max_lost` | Won or lost, so a small deck is not shut out of a pass. With `max_lost`, a battle given up counts as one loss for both players, so forfeiting is never a clean fight. |
+| `battle_played` | Take part in *N* battles | the battle conditions below | Won or lost, so a small deck is not shut out of a pass. With `max_lost`, a battle given up counts as one loss for both players, so forfeiting is never a clean fight. |
+| `battle_opponents` | Win against *N* **different** players | the battle conditions below | Each opponent counts once, however many times they are beaten: the battle quest two friends cannot farm between them. Kept on the progress row like `trade_partners`. |
+| `battle_capacity` | Use a Capacity *N* times | the battle conditions below | Added up over the battles played, won or lost: a battle with three Capacities used moves the quest by three. |
 | `boss_played` | Fight *N* bosses, or deal *N* damage | — | `"measure": "amount"` switches the goal to the damage dealt over the fight. Counts anyone who picked at least once, even if the boss killed them. |
 | `boss_win` | Win *N* boss fights, or deal *N* damage | — | One player wins a boss, so this belongs on a hidden quest or on a tier nobody is expected to finish. |
 
@@ -68,6 +74,61 @@ always counts as one loss, so a fight that never reached its end is never a flaw
 ```json
 { "name": "Not a Scratch", "type": "battle_win", "max_lost": 0, "reward": { "berries": 5000 } }
 ```
+
+### Battles with conditions
+
+`battle_win`, `battle_played`, `battle_opponents` and `battle_capacity` all take the same settings, and **they
+combine**: a quest setting three of them only counts a battle that meets all three. A quest setting none counts
+every battle, exactly as before.
+
+| Setting | Only counts a battle… | Example |
+| --- | --- | --- |
+| `ball` | fought with this character **in the deck** | `"ball": "Nami"` |
+| `group` | fought with a team made up **entirely** of this group | `"group": "Straw Hats"` |
+| `min_rarity` | where **every** character's rarity is at or above the figure: T*N* or more common | `"min_rarity": 100` — nothing rarer than T100 |
+| `max_rarity` | where **every** character's rarity is at or below the figure: T*N* or rarer | `"max_rarity": 20` — T20 or rarer only |
+| `min_deck_size`, `max_deck_size` | fought with at least / at most this many characters | `"max_deck_size": 3` |
+| `rarer_opponent` | against a deck **rarer than the player's own**, on average | `"rarer_opponent": true` |
+| `max_lost` | where the player lost at most this many treasures | `"max_lost": 0` — flawless |
+| `max_heals` | where the player healed at most this many times | `"max_heals": 0` — without healing |
+| `max_items` | where the player used at most this many items of the battle shop | `"max_items": 0` |
+| `min_currency` | with at least this many berries **staked** by each player | `"min_currency": 5000` |
+| `in_season` | fought while a battle season was running, whichever | `"in_season": true` |
+| `season` | fought in this one battle season, by its ID in the panel | `"season": 3` |
+| `season_boosted` | where one of the player's characters was touched by a modifier of the season | `"season_boosted": true` |
+
+**Rarity runs backwards: a lower number is a rarer treasure.** `min_rarity` therefore keeps the rare cards
+*out* of the team and `max_rarity` asks for rare cards *only*. The goal generated for players spells it out
+every time — "every character of your team T20 or rarer (rarity 20 or below; the lower the rarity number, the
+rarer)" — and a description written by hand should too.
+
+Three things are worth knowing before writing one:
+
+- **On a battle quest `ball`, `group` and the rarity bounds do not mean what they mean on a catch.** `ball` is
+  met by one character of the deck; `group`, `min_rarity` and `max_rarity` have to hold for *every* character.
+  A team with one outsider is not a team of the group.
+- **An empty deck never meets a condition on the whole team.** "All of nothing" would be true in logic and
+  wrong in a game. A deck with a card missing since the fight (deleted, say) fails them too: the missing card
+  cannot be vouched for.
+- **`rarer_opponent` compares averages**: the mean rarity value of the opponent's characters has to be strictly
+  lower than the mean of the player's own. The average and not the rarest card, because one legend carried by
+  four commons is not a rare deck; and it compares decks of different sizes fairly. Two decks of the same
+  average are equals, and that does not count.
+
+```json
+{ "name": "The Whole Crew Fights", "type": "battle_win", "goal": 2, "group": "Straw Hats" },
+{ "name": "Three Against the Storm", "type": "battle_win", "max_deck_size": 3, "max_heals": 0, "max_items": 0 },
+{ "name": "Different Snowmen", "type": "battle_opponents", "goal": 3, "min_currency": 5000 },
+{ "name": "Capacity Crowd", "type": "battle_capacity", "goal": 25, "in_season": true }
+```
+
+The loader checks every one of them: a number where a number is expected (`"max_heals": "none"` is refused),
+true or false for the three switches, bounds the right way round, and a `season` that exists when the battle
+package is installed. A season is named by its ID because the battle package is optional and a pass has to
+load without it; the goal generated for players then reads "during battle season #3", so a quest about one
+season in particular deserves a description written by hand.
+
+A crew war can ask the same of a deck: see **Crew wars** below.
 
 ## 6. Grand Line Royale
 
@@ -228,6 +289,48 @@ types, and the pass's own currency for `event_shop_buy`. Each type's goal label 
 or a collection the player simply *has* — is exempt from it. Before this, such a quest on a main-server pass
 could never progress and nothing said why. This also fixes `battle_win`, whose event never carried a server
 either.
+
+## Crew wars: more deeds, and battle rules with conditions
+
+Not quest types, but the same events read by the other system that listens to the bus.
+
+**Eleven more deeds can be given a rule** (`Crews → Crew wars`, "What is worth points"): an advent door opened
+(`advent_open`), the calendar finished (`advent_complete`), the three steps of the Secret Santa (`santa_join`,
+`santa_gift`, `santa_open`), a listing sold at the Hotel (`auction_sold`), an augment (`augment`), a purchase
+in an event pass's own shop (`event_shop_buy`), a vote (`vote`), an achievement unlocked
+(`achievement_unlock`), and a battle won with berries at stake (`battle_wager_win`). As always, a deed with no
+rule scores nothing.
+
+- **`battle_wager_win` is scored on top of `battle_win`**, the way a special catch is scored on top of the
+  catch: a win with berries staked is a win, and it is also this. The rule's **minimum value is the wager**, so
+  5000 only pays for a win with at least 5,000 berries on the table. It is a deed of its own rather than a
+  condition on the win because a rule's minimum does not fall back on a cheaper rule: a minimum on "won a
+  battle" would stop every win played for nothing from scoring.
+- **`event_shop_buy` and `merchant_buy` are the same purchase said twice**: a war holding both rules pays a
+  purchase made in an event currency on both lines.
+- **Stones, hunts and posters are not new sources.** `poneglyph_claimed`, `hunt_completed` and
+  `bounty_claimed` are scored where the deed happens, one line before the bus is told, so mapping the events
+  too would pay each of them twice.
+- **Points never set off more points.** A crew scoring is itself an event, and an achievement can be unlocked
+  by it. Whatever that announcement sets off is not scored, so an achievement for reaching 100 war points
+  brings none of its own.
+
+**A rule on a battle can ask something of the deck**, with the logic and the words of the battle quests above
+(one module, `crew_app/deck_conditions.py`, is read by both):
+
+| On the rule | Only pays for a battle… |
+| --- | --- |
+| the treasure | fought with this character in the deck |
+| whole team from this group | fought with a team made up entirely of this group |
+| whole team at this rarity or above | where every character's rarity is at or above the figure (T*N* or more common) |
+| whole team at this rarity or below | where every character's rarity is at or below the figure (T*N* or rarer) |
+
+They are accepted on `battle_win`, `battle_played` and `battle_wager_win`, and refused on every other deed,
+which carries no deck. **The most specific rule wins, and only it pays**, as it already did for a catch: of the
+rules a battle fits, the one naming the most things scores, and between two that name as many, the one worth
+more. A war saying "a win is worth 5", "a win with Nami is worth 20" and "a win with Nami in a team of Straw
+Hats is worth 60" pays 60, 20 or 5, never a sum. Each rule keeps its own daily cap. A rule that asks nothing of
+the deck behaves exactly as it always did.
 
 ## What each type needs installed
 
