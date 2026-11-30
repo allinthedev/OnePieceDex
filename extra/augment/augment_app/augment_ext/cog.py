@@ -108,9 +108,17 @@ class Augment(commands.Cog):
                     f"augment can take them (ATK {config.attack_ceiling:+d}%, HP {config.health_ceiling:+d}%)."
                 )
             case Refusal.CANNOT_AFFORD:
+                offer = refused.offer
+                made_of = ""
+                if offer is not None and offer.surcharge:
+                    # a player who has the price of the augment itself has to be told what the rest is
+                    made_of = (
+                        f" ({format_currency(offer.base_price, False, self.bot)} for the augment + "
+                        f"{format_currency(offer.surcharge, False, self.bot)} {offer.surcharge_special} surcharge)"
+                    )
                 return (
                     f"You don't have enough {settings.currency_display_plural(self.bot)} to augment this {name}.\n"
-                    f"Cost: **{format_currency(refused.price, False, self.bot)}**\n"
+                    f"Cost: **{format_currency(refused.price, False, self.bot)}**{made_of}\n"
                     f"Your balance: **{format_currency(refused.balance, False, self.bot)}**"
                 )
             case _:
@@ -128,10 +136,22 @@ class Augment(commands.Cog):
 
     def _build_prompt_embed(self, countryball: "BallInstance", offer: purchase.Offer, balance: int) -> discord.Embed:
         price = format_currency(offer.price, False, self.bot)
+        if offer.surcharge:
+            # the two parts of the price on their own lines, then their sum: a total alone would not say
+            # why this card pays more than the same one without its special
+            cost = (
+                f"**Augment:** {format_currency(offer.base_price, False, self.bot)}\n"
+                f"**{offer.surcharge_special} surcharge:** +{format_currency(offer.surcharge, False, self.bot)}\n"
+                f"**Cost:** {price}"
+            )
+            included = f", {offer.surcharge_special} surcharge included"
+        else:
+            cost = f"**Cost:** {price}"
+            included = ""
         if offer.next_price is None:
             following = f"It is the last augment this {settings.collectible_name} can take."
         else:
-            following = f"The one after would cost {format_currency(offer.next_price, False, self.bot)}."
+            following = f"The one after would cost {format_currency(offer.next_price, False, self.bot)}{included}."
         return discord.Embed(
             title=f"Augment {countryball.countryball.country}",
             description=(
@@ -139,7 +159,7 @@ class Augment(commands.Cog):
                 f"**Augment {offer.level + 1} of {offer.max_level}**\n"
                 f"{self._stat_line('ATK', offer.attack_before, offer.attack_after)}\n"
                 f"{self._stat_line('HP', offer.health_before, offer.health_after)}\n\n"
-                f"**Cost:** {price}\n"
+                f"{cost}\n"
                 f"**Your balance:** {format_currency(balance, False, self.bot)}\n"
                 f"{following}\n\n"
                 f"An augment always works and is permanent: it stays on the {settings.collectible_name} "

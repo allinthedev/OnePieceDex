@@ -78,3 +78,9 @@ location = "/code/extra/frames"
 path = "frames"
 enabled = true
 editable = false
+
+[[ballsdex.packages]]
+location = "/code/extra/augment"
+path = "augment_app"
+enabled = true
+editable = false
