@@ -49,6 +49,13 @@ class BattleBall:
     # card stays JSON: slot, instance_id, ball_id, name, emoji, attack, health, percent, group_ids. See
     # `loadout.py` for what they mean and how they add up.
     equipment: list = field(default_factory=list)
+    # the special the card wears, kept so that a season's bonus for it can be settled when the fight begins
+    special_id: int | None = None
+    # what the season gave this fighter, already inside `base_attack` and `base_health`: the flat figure,
+    # and what it became on the health side once multiplied. Kept apart so it can be taken back exactly
+    # should the season have changed between the deck and the fight (see `seasons.enter`)
+    season_bonus: int = 0
+    season_health: int = 0
     dead: bool = False
     heal_uses: int = 0
     capacity_uses: int = 0

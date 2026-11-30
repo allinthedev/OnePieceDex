@@ -20,7 +20,7 @@ from ballsdex.core.utils.transformers import BallInstanceTransformer
 from bd_models.models import BallInstance, groups
 
 from ..models import BattlePreset, BattleSession, BattleSessionStatus, BattleSettings, role_group_ids
-from . import presets
+from . import battle_rules, presets
 
 if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
@@ -36,13 +36,33 @@ async def cached_settings(interaction: discord.Interaction["BallsDexBot"]) -> Ba
     return await cog.get_settings(refresh=False) if cog else await BattleSettings.aload()  # type: ignore
 
 
+async def plan_rules(user_id: int) -> dict:
+    """The rules of the battle this player is putting a deck together for. Empty when there is none."""
+    state = (
+        await BattleSession.objects.filter(
+            Q(player1__discord_id=user_id) | Q(player2__discord_id=user_id), status=BattleSessionStatus.PROPOSED
+        )
+        .values_list("state", flat=True)
+        .afirst()
+    )
+    return battle_rules.of(state) if state else {}
+
+
 class RoleTransformer(BallInstanceTransformer):
     """
     Lists the treasures of the player that play one of `roles` in a battle, the rarest first, and leaves
     out the ones retired from the dex, which battles turn away.
+
+    With `for_deck`, the list is for something about to go into a deck, and also leaves out what the rules
+    of the player's battle plan forbid. The arguments of `/battle preset save` are not: a preset belongs to
+    no battle, and saving one while a plan with rules is open must still offer the whole collection.
     """
 
     roles: tuple[str, ...] = ()
+
+    def __init__(self, for_deck: bool = False, **filters):
+        super().__init__(**filters)
+        self.for_deck = for_deck
 
     async def get_options(
         self, interaction: discord.Interaction["BallsDexBot"], value: str
@@ -59,6 +79,9 @@ class RoleTransformer(BallInstanceTransformer):
             .filter(player__discord_id=interaction.user.id, ball_id__in=wanted, ball__enabled=True)
             .select_related("ball")
         )
+        if self.for_deck:
+            # nothing to narrow without a plan, or with a plan that has no rules: the filters are empty
+            queryset = queryset.filter(**battle_rules.lookups(await plan_rules(interaction.user.id)))
         if value.startswith("="):
             queryset = queryset.filter(ball__country__iexact=value[1:])
         else:
@@ -173,8 +196,11 @@ class PresetTransformer(app_commands.Transformer):
         return presets.clean_name(value)
 
 
-CharacterTransform = app_commands.Transform[BallInstance, CharacterTransformer]
-ItemTransform = app_commands.Transform[BallInstance, ItemTransformer]
+# the two that put something into a deck (`/battle add`, `/battle equip`) follow the rules of the plan
+CharacterTransform = app_commands.Transform[BallInstance, CharacterTransformer(for_deck=True)]
+ItemTransform = app_commands.Transform[BallInstance, ItemTransformer(for_deck=True)]
+# the character of `/battle preset save`: the same list, whatever battle is being set up
+SavedCharacterTransform = app_commands.Transform[BallInstance, CharacterTransformer()]
 DeckCharacterTransform = app_commands.Transform[BallInstance, DeckCharacterTransformer]
 DeckItemTransform = app_commands.Transform[BallInstance, DeckItemTransformer]
 WeaponTransform = app_commands.Transform[BallInstance, WeaponTransformer]

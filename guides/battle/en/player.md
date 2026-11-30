@@ -24,11 +24,23 @@ and fight turn by turn until one deck is down.
 /battle start opponent:@someone
 ```
 
-A **Battle Plan** appears, showing both decks. That is all you need. Two extras, both optional:
+A **Battle Plan** appears, showing both decks. That is all you need. The extras are all optional:
 
 - `max_size` — how many characters each deck holds (4 by default, 10 at most).
 - `wager` — berries you both put on the table. Winner takes all. They leave both wallets the moment the
   fight begins. Leave it out and you play for nothing but the win.
+- `min_rarity` and `max_rarity` — the **rules** of the battle: which rarities may be played. Give one,
+  both, or neither.
+
+**Rarity rules.** A treasure's rarity is a number, and **the lower the number, the rarer the treasure**:
+1 is the rarest there is. So `min_rarity` is the *rarest* treasure allowed and `max_rarity` the *most
+common* one. `max_rarity:50` keeps the common treasures out; `min_rarity:50` keeps the rare ones out, for a
+battle between modest decks; `min_rarity:20 max_rarity:100` allows only what sits in between.
+
+- The rules cover **everything in a deck**: the characters, and the weapons and devil fruits they hold.
+- They bind **both players**, the one who set them included, and cannot be changed once the plan is posted.
+- They are written on the Battle Plan: pressing **✔ Ready** is agreeing to them.
+- `/battle add` and `/battle equip` only list what the rules allow, and refuse the rest with its rarity.
 
 You can only be in one battle at a time. **✖ Cancel** closes the plan, and so does `/battle leave`.
 Invited to a battle you do not want? Press Cancel, or just start your own: that turns the invitation down.
@@ -90,6 +102,9 @@ Then, in any Battle Plan, one command puts the character in **and** hands them t
 - A preset remembers *which cards*, not their stats: it always fights with what the cards are worth today.
 - It follows the same rules as adding and equipping by hand. If an item is already held by another
   character of your deck, the character still goes in and you are told what was left out.
+- The same goes for a battle with **rarity rules**: if the character is allowed but its weapon or its
+  fruit is not, the character goes in with what is allowed, and you are told which item was left out and
+  why. If the character itself is outside the rules, nothing is added.
 - Traded a card away? The preset is not deleted: `/battle preset list` marks it ⚠️ **broken** and says
   why. Save it again under the same name to repair it.
 - Your presets are yours alone, and they stay from one battle to the next.
@@ -128,6 +143,54 @@ has not started, and forfeits one that has.
   Hancock can hardly bring herself to strike Luffy.
 - **What they hold** — equipment changes what hurts you. Whoever holds the Gomu Gomu shrugs off lightning
   and blunt weapons. Fire loses to magma.
+- **The special on the card** — some specials add attack and health in battle: a ✨ Shiny character is worth
+  far more than a plain one. Only the character's own special counts, not the one of what it holds.
+- **The season** — while a battle season runs, it adds bonuses and matchups of its own. See below.
+
+---
+
+## Know your characters
+
+```
+/battle info character:<a character>
+```
+
+Any character of the dex, yours or not. It tells you what that character gets in a battle:
+
+- its **rarity band**, and what it does to its hits;
+- its **attack and health**, and the health it really enters a fight with;
+- what its **Capacity** does;
+- the **items that are its own**, the kinds it masters, and what it cannot really use, each with its percent;
+- what its equipment makes it **shrug off**;
+- its **matchups**: who it hits harder, who it holds back against, who has the edge on it;
+- what a **special** adds to a card of that character;
+- and whatever the **current season** changes for it.
+
+Only you see the answer.
+
+---
+
+## Seasons
+
+From time to time a **battle season** runs, with rules of its own for as long as it lasts:
+
+- a bonus for the cards of a **special**, on top of the one they have all year;
+- a bonus for every character of a **group** (a crew, a faction...);
+- **matchups**: one character or group hitting another harder, or holding back.
+
+All of it comes **on top of** the usual rules, never instead of them.
+
+```
+/battle info
+```
+
+With no character, `/battle info` shows the season running now: its dates, its story page by page, and on
+the last page what it changes, in plain words. When no season is running it says so, and reminds you of the
+rules that always apply.
+
+A battle belongs to the season running when the fight **begins** (both players ready), and keeps it to the
+end: a season that closes in the middle of your fight changes nothing for that fight. The board shows the
+season under the decks.
 
 ---
 
@@ -139,6 +202,9 @@ has not started, and forfeits one that has.
 
 ```
 /battle leaderboard
+/battle leaderboard scope:All time
 ```
 
-The top 10, with everybody's wins and losses.
+The top 10, with everybody's wins and losses. While a season runs you get the **season's** ranking: the
+battles finished between its two dates. `scope:All time` shows the ranking since the beginning, and is what
+you get anyway when no season is running.

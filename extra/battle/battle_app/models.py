@@ -3,6 +3,7 @@ from django.db import models
 from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.forms import ValidationError
+from django.utils import timezone
 
 from bd_models.models import Ball, BallGroup, BallInstance, Player, Special, balls, groups, specials
 
@@ -215,17 +216,6 @@ class BattleSettings(models.Model):
         default=0.0,
         help_text="Extra critical-strike chance (0-1) added to ANY damaging action vs. an enemy 2+ tiers lower. "
         "Left at 0 so that a gap in rarity is worth exactly what the multipliers above say and nothing more.",
-    )
-
-    # Special-card flat stat bonuses in battle, matching the existing /boss fight boosts exactly.
-    haki_special_bonus = models.PositiveIntegerField(
-        default=500, help_text="Flat ATK and HP bonus for Haki Infused (⚡) special cards, same as /boss."
-    )
-    shiny_special_bonus = models.PositiveIntegerField(
-        default=1000, help_text="Flat ATK and HP bonus for Shiny (✨) special cards, same as /boss."
-    )
-    mythical_special_bonus = models.PositiveIntegerField(
-        default=1500, help_text="Flat ATK and HP bonus for Mythical (🔮) special cards, same as /boss."
     )
 
     # Equipment. Only characters fight: a weapon and a devil fruit are attached to one, and add a share of
@@ -441,6 +431,302 @@ class GroupMatchup(models.Model):
 
     def __str__(self) -> str:
         return f"{self.group} among themselves (x{self.damage_multiplier:g})"
+
+
+class BattleSpecialBonus(models.Model):
+    """
+    What the cards of one special are worth in a battle on top of their own stats: a flat bonus to attack
+    and to health.
+
+    One row per special, entered in the panel. These used to be three columns of the settings, one per
+    emoji (Haki Infused, Shiny, Mythical), which meant a new special could only be given a bonus by
+    changing the code. A special with no row here gives nothing.
+    """
+
+    special = models.OneToOneField(
+        Special,
+        on_delete=models.CASCADE,
+        related_name="battle_bonus",
+        help_text="The special whose cards get the bonus. One line per special.",
+    )
+    special_id: int
+    bonus = models.PositiveIntegerField(
+        default=500,
+        help_text="Added to the attack AND to the health of every character card of this special, before the "
+        "health multiplier of the battle settings. Example: 1000 on Shiny turns a 300 ATK / 300 HP character "
+        "into 1300 ATK / 1300 HP, and with a health multiplier of 3 it enters a battle with 3900 HP. A "
+        "weapon or a devil fruit gets nothing for its own special.",
+    )
+    note = models.CharField(max_length=200, blank=True, default="", help_text="Why, for whoever reads this next.")
+
+    class Meta:
+        managed = True
+        db_table = "battlespecialbonus"
+        verbose_name = "special bonus"
+        verbose_name_plural = "special bonuses"
+
+    def __str__(self) -> str:
+        return f"{self.special}: +{self.bonus}"
+
+
+class BattleSeason(models.Model):
+    """
+    A stretch of time with rules of its own: extra bonuses for a special or a group, and matchups that
+    only hold while it lasts. Everything a season changes comes on top of the permanent rules.
+
+    At most one season is running at a time: switched on, and now between its two dates. When two overlap,
+    the one that started last is the one running. A battle takes the season running when its fight begins
+    and keeps it to its end (see `battle_ext.seasons`), so a season that closes mid-fight changes nothing
+    for that fight.
+    """
+
+    name = models.CharField(max_length=64, unique=True, help_text="Shown to players, e.g. 'Season 1: Marineford'.")
+    description = models.TextField(
+        blank=True,
+        default="",
+        max_length=1000,
+        help_text="A few lines about the season, shown under its name by /battle info. 1000 characters at most.",
+    )
+    image = models.ImageField(
+        max_length=200,
+        null=True,
+        blank=True,
+        help_text="Banner shown by /battle info. An animated GIF works here and plays in Discord.",
+    )
+    starts_at = models.DateTimeField(
+        help_text="The season runs from this moment. A battle whose fight begins before it is not part of it."
+    )
+    ends_at = models.DateTimeField(
+        help_text="And stops at this one. A battle that began before the end keeps the season's rules until "
+        "it is over. The season leaderboard counts the battles FINISHED between the two dates."
+    )
+    enabled = models.BooleanField(
+        default=True,
+        help_text="Turn this off to keep a season from running without deleting it. While two enabled "
+        "seasons overlap, only the one that started last runs.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True, editable=False)
+
+    pages: "models.QuerySet[BattleSeasonPage]"
+    special_bonuses: "models.QuerySet[BattleSeasonSpecialBonus]"
+    group_bonuses: "models.QuerySet[BattleSeasonGroupBonus]"
+    matchups: "models.QuerySet[BattleSeasonMatchup]"
+
+    def clean(self):
+        super().clean()
+        if self.starts_at and self.ends_at and self.starts_at >= self.ends_at:
+            raise ValidationError({"ends_at": "A season ends after it starts."})
+
+    def in_window(self, at=None) -> bool:
+        """Whether this season is switched on and between its two dates. Another one may still outrank it."""
+        at = at or timezone.now()
+        return self.enabled and self.starts_at <= at < self.ends_at
+
+    @classmethod
+    def candidates(cls, at=None) -> "models.QuerySet[BattleSeason]":
+        """The seasons that could be running at that moment, the one that actually is coming first."""
+        at = at or timezone.now()
+        return cls.objects.filter(enabled=True, starts_at__lte=at, ends_at__gt=at).order_by("-starts_at", "-pk")
+
+    @classmethod
+    def running(cls, at=None) -> "BattleSeason | None":
+        return cls.candidates(at).first()
+
+    @classmethod
+    async def arunning(cls, at=None) -> "BattleSeason | None":
+        return await cls.candidates(at).afirst()
+
+    class Meta:
+        managed = True
+        db_table = "battleseason"
+        verbose_name = "season"
+        constraints = [
+            models.CheckConstraint(condition=Q(starts_at__lt=F("ends_at")), name="battleseason_starts_before_end")
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class BattleSeasonPage(models.Model):
+    """One page of text of a season, read by players in `/battle info`, in the order of `position`."""
+
+    season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="pages")
+    season_id: int
+    position = models.PositiveIntegerField(
+        default=0,
+        help_text="Pages are shown lowest first: 0, then 1, then 2. Two pages on the same number keep the "
+        "order they were added in.",
+    )
+    title = models.CharField(max_length=100, help_text="The heading of the page, e.g. 'The story so far'.")
+    text = models.TextField(
+        max_length=2500,
+        help_text="What the page says. Discord formatting works (**bold**, lists, links). 2500 characters at "
+        "most: a longer text is better cut into two pages.",
+    )
+    image = models.ImageField(
+        max_length=200, null=True, blank=True, help_text="Optional picture shown under the text. A GIF works."
+    )
+
+    class Meta:
+        managed = True
+        db_table = "battleseasonpage"
+        verbose_name = "season page"
+        ordering = ("position", "pk")
+
+    def __str__(self) -> str:
+        return self.title
+
+
+class BattleSeasonSpecialBonus(models.Model):
+    """A bonus the cards of one special get while the season runs, on top of their permanent one."""
+
+    season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="special_bonuses")
+    season_id: int
+    special = models.ForeignKey(Special, on_delete=models.CASCADE, related_name="+")
+    special_id: int
+    bonus = models.PositiveIntegerField(
+        default=250,
+        help_text="Added to the attack AND to the health of every character card of this special, on top of "
+        "its permanent special bonus. Example: Shiny is worth 1000 all year; 500 here makes a Shiny worth "
+        "1500 ATK and 1500 HP (before the health multiplier) while the season runs.",
+    )
+
+    class Meta:
+        managed = True
+        db_table = "battleseasonspecialbonus"
+        verbose_name = "season bonus for a special"
+        verbose_name_plural = "season bonuses for specials"
+        constraints = [
+            models.UniqueConstraint(fields=["season", "special"], name="battleseasonspecialbonus_season_special")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.special}: +{self.bonus}"
+
+
+class BattleSeasonGroupBonus(models.Model):
+    """A bonus the characters of one group get while the season runs."""
+
+    season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="group_bonuses")
+    season_id: int
+    group = models.ForeignKey(BallGroup, on_delete=models.CASCADE, related_name="+")
+    group_id: int
+    bonus = models.PositiveIntegerField(
+        default=100,
+        help_text="Added to the attack AND to the health of every character of this group, before the health "
+        "multiplier. Example: 200 on 'Marines' turns a 150 ATK / 150 HP marine into 350 / 350. A character "
+        "in two boosted groups gets both. Only characters fight: a group of weapons or of devil fruits "
+        "gives nothing here.",
+    )
+
+    class Meta:
+        managed = True
+        db_table = "battleseasongroupbonus"
+        verbose_name = "season bonus for a group"
+        verbose_name_plural = "season bonuses for groups"
+        constraints = [
+            models.UniqueConstraint(fields=["season", "group"], name="battleseasongroupbonus_season_group")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.group}: +{self.bonus}"
+
+
+class BattleSeasonMatchup(models.Model):
+    """
+    A matchup that only holds while the season runs: one side against another, each side being either a
+    single character or every character of a group.
+
+    Read like `Matchup`: it scales the damage the attacking side deals to the defending side, and it is not
+    symmetric, so the reverse line has to be added for a rivalry that cuts both ways. It multiplies with
+    whatever the permanent tables (`Matchup`, `GroupMatchup`) already say about the pair. When several lines
+    of a season fit the same two fighters, the most precise one applies alone: a named character beats a
+    group, then the smaller group beats the larger.
+    """
+
+    season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="matchups")
+    season_id: int
+    attacker = models.ForeignKey(
+        Ball,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="The character dealing the damage. Set this or the attacking group, never both.",
+    )
+    attacker_id: int | None
+    attacker_group = models.ForeignKey(
+        BallGroup,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="Every character of this group, when dealing the damage. Set this or one attacker.",
+    )
+    attacker_group_id: int | None
+    defender = models.ForeignKey(
+        Ball,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="The character taking the damage. Set this or the defending group, never both.",
+    )
+    defender_id: int | None
+    defender_group = models.ForeignKey(
+        BallGroup,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="Every character of this group, when taking the damage. Set this or one defender.",
+    )
+    defender_group_id: int | None
+    damage_multiplier = models.FloatField(
+        default=1.25,
+        help_text="Applied to the damage the attacking side deals to the defending side. Above 1 it hits "
+        "harder, below 1 it holds back. Example: 'Marines' against 'Straw Hats' at 1.5 makes every marine "
+        "deal 50% more damage to a Straw Hat; it says nothing of a Straw Hat hitting a marine, add that "
+        "line too if you want it. It multiplies with the permanent matchups: 1.5 here on a pair already at "
+        "1.2 gives 1.8. Between 0.1 and 5.",
+    )
+    note = models.CharField(max_length=200, blank=True, default="", help_text="Why, for whoever reads this next.")
+
+    def clean(self):
+        super().clean()
+        if bool(self.attacker_id) == bool(self.attacker_group_id):
+            raise ValidationError("Set either one attacker or an attacking group, and only one of the two.")
+        if bool(self.defender_id) == bool(self.defender_group_id):
+            raise ValidationError("Set either one defender or a defending group, and only one of the two.")
+        if self.attacker_id and self.attacker_id == self.defender_id:
+            raise ValidationError("A character has no matchup against itself.")
+
+    def __str__(self) -> str:
+        attacker = self.attacker.country if self.attacker_id and self.attacker else f"any of {self.attacker_group}"
+        defender = self.defender.country if self.defender_id and self.defender else f"any of {self.defender_group}"
+        return f"{attacker} > {defender} (x{self.damage_multiplier:g})"
+
+    class Meta:
+        managed = True
+        db_table = "battleseasonmatchup"
+        verbose_name = "season matchup"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(attacker__isnull=False, attacker_group__isnull=True)
+                | Q(attacker__isnull=True, attacker_group__isnull=False),
+                name="battleseasonmatchup_attacker_xor_group",
+            ),
+            models.CheckConstraint(
+                condition=Q(defender__isnull=False, defender_group__isnull=True)
+                | Q(defender__isnull=True, defender_group__isnull=False),
+                name="battleseasonmatchup_defender_xor_group",
+            ),
+            models.CheckConstraint(
+                condition=Q(damage_multiplier__gte=0.1) & Q(damage_multiplier__lte=5),
+                name="battleseasonmatchup_multiplier_bounds",
+            ),
+        ]
 
 
 # the groups a treasure's part in a battle is read from when the settings name none

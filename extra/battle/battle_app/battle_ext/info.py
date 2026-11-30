@@ -1,0 +1,581 @@
+"""
+`/battle info`: what a character gets in a battle, and the season running now.
+
+Nothing here decides anything. Every figure shown is read from where the battle itself reads it (the
+settings, the affinity, resistance and matchup tables, the treasure's Buff, the season), so that what a
+player is told is what the fight will do. A boost that is not listed here does not exist: when one is added
+to the engine or to the equipment rules, it has to be added here too.
+"""
+
+from typing import TYPE_CHECKING
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+from discord.ui import Container, MediaGallery, Separator, TextDisplay
+from django.db.models import Q
+from django.utils import timezone
+
+from ballsdex.core.discord import LayoutView
+from ballsdex.core.utils.menus import ItemFormatter, ListSource, Menu
+from bd_models.models import Ball, BallGroup, balls, groups
+from settings.models import settings
+
+from ..models import (
+    BattleCapacityEffect,
+    BattleSeason,
+    BattleSeasonGroupBonus,
+    BattleSeasonMatchup,
+    BattleSeasonSpecialBonus,
+    BattleSettings,
+    BattleSpecialBonus,
+    Buff,
+    EquipAffinity,
+    EquipResistance,
+    GroupMatchup,
+    Matchup,
+    group_ids_of,
+    role_group_ids,
+    role_of,
+)
+from .arguments import MAX_CHOICES, MAX_LABEL, cached_settings
+from .engine import DEFAULT_TIER_BOUNDS, tier_of
+from .loadout import ROLE_CHARACTER
+
+if TYPE_CHECKING:
+    from ballsdex.core.bot import BallsDexBot
+
+# an embed field holds 1024 characters, a text block of a layout a little under 4000 for the whole message
+FIELD_LIMIT = 1024
+PAGE_LIMIT = 2500
+NOT_FOUND = "That character could not be found. Pick one from the list."
+
+
+def number(value: float) -> str:
+    """A figure as a player reads it: 1.5, 2, 0.925, never 2.0."""
+    return f"{value:g}"
+
+
+def percent(share: float) -> str:
+    return f"{number(round(share * 100, 2))}%"
+
+
+def clip(lines: list[str], limit: int = FIELD_LIMIT) -> str:
+    """Lines joined into one block that fits, the ones left out being counted rather than cut mid-word."""
+    kept: list[str] = []
+    used = 0
+    for index, line in enumerate(lines):
+        if used + len(line) + 1 > limit - 24:
+            kept.append(f"…and {len(lines) - index} more.")
+            break
+        kept.append(line)
+        used += len(line) + 1
+    return "\n".join(kept)
+
+
+def media_url(field) -> str | None:
+    """Where Discord can fetch a picture uploaded in the panel, None when there is none."""
+    return f"{settings.site_base_url}/media/{field.name}" if field else None
+
+
+def flat(bonus: int) -> str:
+    return f"**+{bonus} ATK and +{bonus} HP**"
+
+
+# -- the character argument -------------------------------------------------------------------------------
+
+
+class DexCharacterTransformer(app_commands.Transformer):
+    """
+    A character of the dex, not one of the player's cards: `/battle info` answers for a treasure whether
+    the player owns it or not.
+
+    Lists the characters still in the dex, the rarest first, straight from the caches the bot keeps. What
+    is picked is handed over as the treasure itself; a treasure that is no character still gets through, so
+    that the command explains why in its own words instead of a "not found".
+    """
+
+    @staticmethod
+    def _searchable(ball: Ball) -> str:
+        # the dots go from both sides, as in the other battle arguments: "Monkey D. Luffy" typed in full
+        # has to find Monkey D. Luffy
+        text = f"{ball.country} {ball.catch_names or ''} {ball.translations or ''}"
+        return text.casefold().replace(".", "")
+
+    async def autocomplete(  # type: ignore[override]
+        self, interaction: discord.Interaction["BallsDexBot"], value: str
+    ) -> list[app_commands.Choice[str]]:
+        battle_settings = await cached_settings(interaction)
+        group_id = role_group_ids(battle_settings)[ROLE_CHARACTER]
+        group = groups.get(group_id) if group_id else None
+        if group is None:
+            return []
+        needle = value.casefold().replace(".", "").strip()
+        characters = [balls[pk] for pk in group._ball_ids if pk in balls and balls[pk].enabled]
+        characters.sort(key=lambda ball: (ball.rarity, ball.country))
+        return [
+            app_commands.Choice(name=ball.country[:MAX_LABEL], value=str(ball.pk))
+            for ball in characters
+            if needle in self._searchable(ball)
+        ][:MAX_CHOICES]
+
+    async def transform(self, interaction: discord.Interaction["BallsDexBot"], value: str) -> Ball:
+        value = value.strip()
+        if value.isdigit() and int(value) in balls:
+            return balls[int(value)]
+        # a name typed by hand past the list
+        wanted = value.casefold()
+        for ball in balls.values():
+            if ball.country.casefold() == wanted:
+                return ball
+        raise commands.BadArgument(NOT_FOUND)
+
+
+DexCharacterTransform = app_commands.Transform[Ball, DexCharacterTransformer]
+
+
+def not_a_character(ball: Ball, battle_settings: BattleSettings) -> str | None:
+    """Why `/battle info` has nothing to say about this treasure, None when it is a character that fights."""
+    role = role_of(ball.pk, battle_settings)
+    if role in ("weapon", "fruit"):
+        kind = "devil fruit" if role == "fruit" else "weapon"
+        return (
+            f"**{ball.country}** is a {kind}, not a character: it does not fight on its own. Hand it to a "
+            "character with `/battle equip` and the Battle Plan shows what they get out of it."
+        )
+    if role != ROLE_CHARACTER:
+        return "Only characters can fight: ships, crews and the like sit battles out for now."
+    if not ball.enabled:
+        return f"**{ball.country}** has been retired from the dex and sits battles out."
+    return None
+
+
+# -- wording shared by the two forms ----------------------------------------------------------------------
+
+
+def band_label(index: int, bounds: list) -> str:
+    """The rarities of one band, as the settings describe them: T1 to T15, T16 to T35, past T180."""
+    if index >= len(bounds):
+        return f"past T{number(bounds[-1])}"
+    low = 1 if index == 0 else bounds[index - 1] + 1
+    return f"T{number(low)} to T{number(bounds[index])}"
+
+
+def capacity_text(effect: str, value: float, battle_settings: BattleSettings) -> str:
+    """What a Capacity does, from the same two values the engine branches on."""
+    if effect == BattleCapacityEffect.HEAL_PERCENT and value > 0:
+        return f"heals **{number(value)}%** of its own max health"
+    if effect == BattleCapacityEffect.FLAT_DAMAGE and value > 0:
+        return f"deals **{number(value)}** damage whatever its attack (rarity and matchups still count)"
+    if effect == BattleCapacityEffect.DAMAGE_MULTIPLIER and value > 0:
+        return f"an attack at **x{number(value)}**"
+    return f"a special attack at **x{number(battle_settings.default_capacity_multiplier)}**"
+
+
+def uses(count: int) -> str:
+    return "once" if count == 1 else f"{count} times"
+
+
+def matchup_line(attacker: str, defender: str, multiplier: float) -> str:
+    if multiplier > 1:
+        return f"{attacker} hits {defender} harder: **x{number(multiplier)}** damage."
+    return f"{attacker} holds back against {defender}: **x{number(multiplier)}** damage."
+
+
+def side(ball: Ball | None, group: BallGroup | None, start: bool = False) -> str:
+    """One side of a season matchup: a character by name, or a whole group."""
+    if ball is not None:
+        return f"**{ball.country}**"
+    return f"{'The' if start else 'the'} **{group}** group"
+
+
+def special_name(special) -> str:
+    return f"{special.emoji} **{special.name}**" if special.emoji else f"**{special.name}**"
+
+
+# -- one character ----------------------------------------------------------------------------------------
+
+
+def _rarity_field(ball: Ball, battle_settings: BattleSettings) -> str:
+    bounds = sorted(battle_settings.tier_bounds or DEFAULT_TIER_BOUNDS)
+    index = tier_of(ball.rarity, bounds)
+    lines = [
+        f"**T{number(ball.rarity)}**, in the band {band_label(index, bounds)} (band {index + 1} of "
+        f"{len(bounds) + 1}, the rarest first). Its hits are scaled by the band of whoever takes them:",
+        f"- same band: **x{number(battle_settings.tier_same_multiplier)}**",
+    ]
+    # a band that does not exist for this character is not listed: the rarest have nobody above them
+    if index + 1 <= len(bounds):
+        lines.append(f"- one band more common: **x{number(battle_settings.tier_enemy_1_lower_multiplier)}**")
+    if index + 2 <= len(bounds):
+        text = f"- two bands or more: **x{number(battle_settings.tier_enemy_2plus_lower_multiplier)}**"
+        if battle_settings.tier_enemy_2plus_lower_bonus_crit_chance > 0:
+            chance = percent(battle_settings.tier_enemy_2plus_lower_bonus_crit_chance)
+            text += f", and {chance} more chance of a critical hit"
+        lines.append(text)
+    if index >= 1:
+        lines.append(f"- one band rarer: **x{number(battle_settings.tier_enemy_1_higher_multiplier)}**")
+    if index >= 2:
+        lines.append(f"- two bands rarer or more: **x{number(battle_settings.tier_enemy_2plus_higher_multiplier)}**")
+    return "\n".join(lines)
+
+
+def _stats_field(ball: Ball, buff: Buff | None, battle_settings: BattleSettings) -> str:
+    attack = ball.attack + (buff.attack if buff else 0)
+    health = ball.health + (buff.health if buff else 0)
+    lines = [f"**{ball.attack} ATK** and **{ball.health} HP** on its card."]
+    if buff is not None and (buff.attack or buff.health):
+        lines.append(f"Its battle buff adds **{buff.attack:+d} ATK** and **{buff.health:+d} HP**.")
+    lines.append(
+        f"Health counts **x{number(battle_settings.health_multiplier)}** in a battle: it enters the fight "
+        f"with **{attack} ATK** and **{round(health * battle_settings.health_multiplier)} HP**."
+    )
+    lines.append("-# Before the % bonuses of your own card, its special and what it holds.")
+    return "\n".join(lines)
+
+
+def _capacity_field(buff: Buff | None, battle_settings: BattleSettings) -> str:
+    effect = buff.capacity_effect if buff else ""
+    value = buff.capacity_value if buff else 0.0
+    text = capacity_text(effect, value, battle_settings)
+    return f"{text[0].upper()}{text[1:]}. Usable {uses(battle_settings.capacity_uses_per_battle)} per battle."
+
+
+async def _equipment_field(ball: Ball, battle_settings: BattleSettings) -> str:
+    default = battle_settings.default_equip_percent
+    rows = EquipAffinity.objects.filter(character_id=ball.pk).select_related("item", "item_group")
+    own: list[tuple[int, str]] = []
+    mastered: list[tuple[int, str]] = []
+    poor: list[tuple[int, str]] = []
+    async for row in rows.order_by("-percent", "pk"):
+        if row.item_id is not None:
+            if not row.item.enabled:
+                continue
+            name = f"**{row.item.country}**"
+        else:
+            name = f"any of **{row.item_group}**"
+        entry = (row.percent, f"- {name}: **{row.percent}%**")
+        if row.percent < default:
+            poor.append(entry)
+        elif row.item_id is not None:
+            own.append(entry)
+        else:
+            mastered.append(entry)
+
+    lines: list[str] = []
+    for title, entries in (("Its own items", own), ("Kinds it masters", mastered), ("What it cannot really use", poor)):
+        if entries:
+            lines.append(f"**{title}**")
+            lines += [text for _, text in entries]
+    if not lines:
+        lines.append("No item of its own and no kind it masters.")
+    closing = f"-# Anything else: {default}% of the item's stats, unless that kind of item has a rate of its own."
+    if battle_settings.full_set_bonus_percent:
+        closing += f" A weapon and a devil fruit together: +{battle_settings.full_set_bonus_percent}% on top."
+    return clip(lines, FIELD_LIMIT - len(closing) - 1) + "\n" + closing
+
+
+async def _resistance_lines(ball: Ball, battle_settings: BattleSettings) -> list[str]:
+    """
+    What equipment does to the damage this character takes: the lines written for it, and the ones that
+    hold for anybody wearing one of its own items, since those are the items it is meant to wear.
+    """
+    own_items = EquipAffinity.objects.filter(
+        character_id=ball.pk, item__isnull=False, percent__gte=battle_settings.default_equip_percent
+    ).values_list("item_id", flat=True)
+    rows = EquipResistance.objects.filter(
+        Q(character_id=ball.pk) | Q(character__isnull=True, equipped_item_id__in=[pk async for pk in own_items])
+    ).select_related("equipped_item", "against_item", "against_group")
+    lines = []
+    async for row in rows.order_by("multiplier", "pk"):
+        if row.multiplier == 1:
+            continue
+        worn = f"Holding **{row.equipped_item.country}**" if row.equipped_item_id else "Whatever it holds"
+        against = f"**{row.against_item.country}**" if row.against_item_id else f"any of **{row.against_group}**"
+        lines.append(f"- {worn}: takes **x{number(row.multiplier)}** damage from whoever wields {against}")
+    return lines
+
+
+async def _matchup_field(ball: Ball) -> str:
+    harder: list[str] = []
+    softer: list[str] = []
+    hit_by: list[str] = []
+    spared_by: list[str] = []
+    rows = Matchup.objects.filter(Q(attacker_id=ball.pk) | Q(defender_id=ball.pk)).select_related(
+        "attacker", "defender"
+    )
+    async for row in rows.order_by("-damage_multiplier", "pk"):
+        if row.damage_multiplier == 1:
+            continue
+        mine = row.attacker_id == ball.pk
+        other = row.defender if mine else row.attacker
+        entry = f"**{other.country}** (x{number(row.damage_multiplier)})"
+        if mine:
+            (harder if row.damage_multiplier > 1 else softer).append(entry)
+        else:
+            (hit_by if row.damage_multiplier > 1 else spared_by).append(entry)
+
+    lines = []
+    for title, entries in (
+        ("Hits harder", harder),
+        ("Holds back against", softer),
+        ("Is hit harder by", hit_by),
+        ("Is spared by", spared_by),
+    ):
+        if entries:
+            lines.append(f"**{title}:** {', '.join(entries)}")
+    bonds = GroupMatchup.objects.filter(group_id__in=group_ids_of(ball.pk)).select_related("group")
+    async for bond in bonds.order_by("pk"):
+        if bond.damage_multiplier == 1:
+            continue
+        how = "they hold back" if bond.damage_multiplier < 1 else "they go at each other harder"
+        lines.append(
+            f"**Among the {bond.group}:** {how}, x{number(bond.damage_multiplier)} both ways "
+            "(a line naming the exact pair wins over this)"
+        )
+    if not lines:
+        lines.append("None on record: it fights everybody as they come.")
+    return clip(lines)
+
+
+async def _special_lines(buff: Buff | None, battle_settings: BattleSettings) -> list[str]:
+    """What a card of this character gets for the special it wears, all year."""
+    bonuses = {row.special_id: row async for row in BattleSpecialBonus.objects.select_related("special").order_by("pk")}
+    special_buffs: dict[int, Buff] = {}
+    if buff is None:
+        # a Buff on a special only reaches the treasures that have no Buff of their own
+        rows = Buff.objects.filter(special__isnull=False).select_related("special")
+        special_buffs = {row.special_id: row async for row in rows}
+
+    entries: list[tuple[int, str]] = []
+    for special_id in bonuses.keys() | special_buffs.keys():
+        bonus = bonuses.get(special_id)
+        extra = special_buffs.get(special_id)
+        special = bonus.special if bonus else extra.special
+        if special.hidden:
+            continue
+        attack = (bonus.bonus if bonus else 0) + (extra.attack if extra else 0)
+        health = (bonus.bonus if bonus else 0) + (extra.health if extra else 0)
+        parts = []
+        if attack or health:
+            parts.append(f"**{attack:+d} ATK and {health:+d} HP**")
+        if extra is not None and extra.capacity_effect:
+            effect = capacity_text(extra.capacity_effect, extra.capacity_value, battle_settings)
+            parts.append(f"a Capacity of its own ({effect})")
+        if parts:
+            entries.append((attack + health, f"- {special_name(special)}: {' and '.join(parts)}"))
+    entries.sort(key=lambda entry: -entry[0])
+    return [text for _, text in entries]
+
+
+async def _season_field(ball: Ball, season: BattleSeason) -> str:
+    """Every modifier of the running season that touches this character."""
+    mine = group_ids_of(ball.pk)
+    lines: list[str] = []
+    group_rows = BattleSeasonGroupBonus.objects.filter(season=season, group_id__in=mine).select_related("group")
+    async for row in group_rows.order_by("pk"):
+        if row.bonus:
+            lines.append(f"- As one of the **{row.group}**: {flat(row.bonus)}.")
+    special_rows = BattleSeasonSpecialBonus.objects.filter(season=season).select_related("special")
+    async for row in special_rows.order_by("-bonus", "pk"):
+        if row.bonus and not row.special.hidden:
+            lines.append(f"- A card of this character wearing {special_name(row.special)}: {flat(row.bonus)} more.")
+    touching = (
+        Q(attacker_id=ball.pk) | Q(defender_id=ball.pk) | Q(attacker_group_id__in=mine) | Q(defender_group_id__in=mine)
+    )
+    matchups = BattleSeasonMatchup.objects.filter(touching, season=season).select_related(
+        "attacker", "attacker_group", "defender", "defender_group"
+    )
+    async for row in matchups.order_by("pk"):
+        if row.damage_multiplier == 1:
+            continue
+        attacking = row.attacker_id == ball.pk or row.attacker_group_id in mine
+        defending = row.defender_id == ball.pk or row.defender_group_id in mine
+        if attacking:
+            who = side(row.defender, row.defender_group)
+            verb = "Hits" if row.damage_multiplier > 1 else "Holds back against"
+            tail = " harder" if row.damage_multiplier > 1 else ""
+            lines.append(f"- {verb} {who}{tail}: **x{number(row.damage_multiplier)}** damage.")
+        if defending:
+            who = side(row.attacker, row.attacker_group, start=True)
+            verb = "hits it harder" if row.damage_multiplier > 1 else "holds back against it"
+            lines.append(f"- {who} {verb}: **x{number(row.damage_multiplier)}** damage.")
+    if not lines:
+        lines.append("Nothing in this season touches this character.")
+    closing = "-# On top of everything above, for battles started while the season runs."
+    return clip(lines, FIELD_LIMIT - len(closing) - 1) + "\n" + closing
+
+
+async def character_embed(bot: "BallsDexBot", ball: Ball, battle_settings: BattleSettings) -> discord.Embed:
+    """Everything a character brings to a battle, on one card."""
+    emoji = bot.get_emoji(ball.emoji_id)
+    buff = await Buff.objects.filter(ball_id=ball.pk).afirst()
+    embed = discord.Embed(
+        title=f"{emoji} {ball.country}" if emoji else ball.country,
+        description="What this character gets in a battle, whoever plays it.",
+        color=settings.embed_colour,
+    )
+    embed.add_field(name="Rarity", value=_rarity_field(ball, battle_settings), inline=False)
+    embed.add_field(name="Attack and health", value=_stats_field(ball, buff, battle_settings), inline=False)
+    embed.add_field(
+        name=f"Capacity: {ball.capacity_name or 'Capacity'}"[:256],
+        value=_capacity_field(buff, battle_settings),
+        inline=False,
+    )
+    embed.add_field(name="Equipment", value=await _equipment_field(ball, battle_settings), inline=False)
+    resistances = await _resistance_lines(ball, battle_settings)
+    if resistances:
+        embed.add_field(name="What its equipment changes", value=clip(resistances), inline=False)
+    embed.add_field(name="Matchups", value=await _matchup_field(ball), inline=False)
+    specials = await _special_lines(buff, battle_settings)
+    if specials:
+        intro = "A card of this character wearing a special gets, on its attack and its health:"
+        embed.add_field(name="Special cards", value=clip([intro, *specials]), inline=False)
+
+    season = await BattleSeason.arunning()
+    if season is not None:
+        embed.add_field(name=f"Season: {season.name}"[:256], value=await _season_field(ball, season), inline=False)
+        embed.set_footer(text="/battle info with no character tells about the season.")
+    else:
+        embed.set_footer(text="No battle season is running right now.")
+    return embed
+
+
+# -- the season -------------------------------------------------------------------------------------------
+
+
+async def season_modifiers(season: BattleSeason) -> str:
+    """What a season changes, in plain words: the text of the last page of `/battle info`."""
+    blocks: list[str] = []
+    special_rows = BattleSeasonSpecialBonus.objects.filter(season=season).select_related("special")
+    lines = [
+        f"- {special_name(row.special)} cards: {flat(row.bonus)}, on top of what that special gives all year."
+        async for row in special_rows.order_by("-bonus", "pk")
+        if row.bonus
+    ]
+    if lines:
+        blocks.append("**Special cards**\n" + "\n".join(lines))
+    group_rows = BattleSeasonGroupBonus.objects.filter(season=season).select_related("group")
+    lines = [
+        f"- Every character of **{row.group}**: {flat(row.bonus)}."
+        async for row in group_rows.order_by("-bonus", "pk")
+        if row.bonus
+    ]
+    if lines:
+        blocks.append("**Groups**\n" + "\n".join(lines))
+    matchups = BattleSeasonMatchup.objects.filter(season=season).select_related(
+        "attacker", "attacker_group", "defender", "defender_group"
+    )
+    lines = [
+        "- "
+        + matchup_line(
+            side(row.attacker, row.attacker_group, start=True),
+            side(row.defender, row.defender_group),
+            row.damage_multiplier,
+        )
+        async for row in matchups.order_by("pk")
+        if row.damage_multiplier != 1
+    ]
+    if lines:
+        blocks.append("**Matchups**\n" + "\n".join(lines))
+
+    if not blocks:
+        return "This season changes nothing in the fights themselves: battles are played by the usual rules."
+    closing = (
+        "-# All of it comes on top of the usual rules. A battle keeps the season it started in until it is over.\n"
+        "-# `/battle info character:` shows what touches one character."
+    )
+    return clip("\n\n".join(blocks).split("\n"), PAGE_LIMIT - len(closing)) + "\n" + closing
+
+
+async def season_view(bot: "BallsDexBot", season: BattleSeason, author_id: int) -> LayoutView:
+    """The season's card: its name, dates and banner, then its pages one at a time, the modifiers last."""
+    header = f"# {season.name}"
+    if season.description:
+        header += f"\n{season.description[:1000]}"
+    header += (
+        f"\n-# From {discord.utils.format_dt(season.starts_at, 'D')} to "
+        f"{discord.utils.format_dt(season.ends_at, 'D')} · ends {discord.utils.format_dt(season.ends_at, 'R')}"
+    )
+    view = LayoutView()
+    view.restrict_author(author_id)
+    container = Container(TextDisplay(header))
+    if url := media_url(season.image):
+        container.add_item(MediaGallery(discord.MediaGalleryItem(url)))
+    container.add_item(Separator())
+    view.add_item(container)
+
+    pages: list[list[discord.ui.Item]] = []
+    async for page in season.pages.all():
+        items: list[discord.ui.Item] = [TextDisplay(f"## {page.title}\n{page.text[:PAGE_LIMIT]}")]
+        if url := media_url(page.image):
+            items.append(MediaGallery(discord.MediaGalleryItem(url)))
+        pages.append(items)
+    pages.append([TextDisplay(f"## What this season changes\n{await season_modifiers(season)}")])
+
+    # the separator is the last thing every page keeps: the formatter clears whatever comes after it
+    menu = Menu(bot, view, ListSource(pages), ItemFormatter(container, len(container.children) - 1))
+    await menu.init()
+    return view
+
+
+async def permanent_special_lines() -> list[str]:
+    rows = BattleSpecialBonus.objects.select_related("special").order_by("-bonus", "pk")
+    return [
+        f"- {special_name(row.special)} cards: {flat(row.bonus)}."
+        async for row in rows
+        if row.bonus and not row.special.hidden
+    ]
+
+
+async def general_rules(battle_settings: BattleSettings) -> list[str]:
+    """The rules every battle is played by, with the figures of the settings as they are now."""
+    s = battle_settings
+    bounds = sorted(s.tier_bounds or DEFAULT_TIER_BOUNDS)
+    bands = ", ".join(band_label(index, bounds) for index in range(len(bounds) + 1))
+    lines = [
+        f"- Health counts **x{number(s.health_multiplier)}** in a battle, what a character holds included.",
+        f"- A hit deals **{percent(s.attack_variance_min)} to {percent(s.attack_variance_max)}** of the attack, "
+        f"and is dodged {percent(s.dodge_chance)} of the time.",
+        f"- 🎲 Crit Gamble: {percent(s.crit_chance)} of the time **x{number(s.crit_multiplier)}**, otherwise "
+        f"x{number(s.crit_fail_multiplier)}.",
+        f"- ❤ Heal: {number(s.heal_percent_min)}% to {number(s.heal_percent_max)}% of max health, "
+        f"{uses(s.heal_uses_per_battle)} per character.",
+        f"- Capacity: {uses(s.capacity_uses_per_battle)} per character, a special attack at "
+        f"x{number(s.default_capacity_multiplier)} unless the character has an effect of its own.",
+        f"- Rarity bands: {bands}. A hit on the same band counts x{number(s.tier_same_multiplier)}, on a more "
+        f"common band x{number(s.tier_enemy_1_lower_multiplier)} to x{number(s.tier_enemy_2plus_lower_multiplier)}, "
+        f"on a rarer one x{number(s.tier_enemy_1_higher_multiplier)} to "
+        f"x{number(s.tier_enemy_2plus_higher_multiplier)}.",
+        f"- Equipment: one weapon and one devil fruit each. A character gets {s.default_equip_percent}% of an "
+        "item's stats, more when the item is theirs or of a kind they master, less when they cannot use it"
+        + (f"; both together add +{s.full_set_bonus_percent}%." if s.full_set_bonus_percent else "."),
+    ]
+    rivalries = await Matchup.objects.acount()
+    bonds = await GroupMatchup.objects.acount()
+    if rivalries or bonds:
+        lines.append(
+            f"- Who fights whom: {rivalries} rivalries and {bonds} group bonds change the damage between "
+            "the characters they name."
+        )
+    lines.append(f"- A turn lasts {s.turn_timeout_seconds} seconds, after which it is played as a plain attack.")
+    return lines
+
+
+async def no_season_view(battle_settings: BattleSettings) -> LayoutView:
+    """What `/battle info` shows between two seasons: that none is running, and what always applies."""
+    intro = "# Battles\nNo battle season is running right now: battles are played by the usual rules."
+    upcoming = (
+        await BattleSeason.objects.filter(enabled=True, starts_at__gt=timezone.now()).order_by("starts_at").afirst()
+    )
+    if upcoming is not None:
+        intro += f"\n-# Next: **{upcoming.name}**, starting {discord.utils.format_dt(upcoming.starts_at, 'R')}."
+    specials = await permanent_special_lines()
+    special_text = "## Special cards\n" + (
+        clip(specials, 1500) if specials else "No special gives a bonus in battle right now."
+    )
+    rules = "## The rules\n" + "\n".join(await general_rules(battle_settings))
+    rules += "\n-# `/battle info character:` shows what one character gets."
+    view = LayoutView()
+    view.add_item(Container(TextDisplay(intro), Separator(), TextDisplay(special_text), TextDisplay(rules)))
+    return view

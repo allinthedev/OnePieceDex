@@ -397,6 +397,7 @@ async def vanishing(w: h.World):
         "add",
         "delete",
         "equip",
+        "info",
         "leaderboard",
         "leave",
         "list",
