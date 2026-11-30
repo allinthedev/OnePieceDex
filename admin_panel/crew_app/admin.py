@@ -151,7 +151,7 @@ class CrewWarRewardInline(admin.TabularInline):
 
     model = CrewWarReward
     extra = 1
-    fields = ("scope", "threshold", "name", "money", "cumulative", "message", "card_count")
+    fields = ("scope", "threshold", "name", "money", "tokens", "event_pass", "cumulative", "message", "card_count")
     readonly_fields = ("card_count",)
     ordering = ("scope", "threshold")
     show_change_link = True
@@ -162,7 +162,7 @@ class CrewWarRewardInline(admin.TabularInline):
     def card_count(self, obj: CrewWarReward) -> str:
         if obj.pk is None:
             return "Save the rung, then open it to add cards."
-        return ", ".join(card.label for card in obj.cards.all()) or "No cards, berries only."
+        return ", ".join(card.label for card in obj.cards.all()) or "No cards."
 
 
 class CrewWarRewardCardInline(admin.TabularInline):
@@ -177,7 +177,8 @@ class CrewWarRewardCardInline(admin.TabularInline):
 @admin.register(CrewWarReward)
 class CrewWarRewardAdmin(admin.ModelAdmin):
     """
-    One rung of a war's reward ladder: the berries and the cards it pays, and what earns it.
+    One rung of a war's reward ladder: the berries, the pass currency and the cards it pays, and what
+    earns it.
 
     A player rung is earned with points, a crew rung with a finishing place. Add the cards below
     — as many as the rung should hand over, with or without a special or a frame.
@@ -197,6 +198,19 @@ class CrewWarRewardAdmin(admin.ModelAdmin):
             },
         ),
         (
+            "Pass currency",
+            {
+                "description": "A rung can also pay the currency of an event pass, like the Snowflakes of a "
+                "Christmas pass: the amount, and the pass it belongs to. Each player gets it in their own "
+                "wallet for that pass, on a crew rung as on a player rung — exactly who gets the berries. It "
+                "is credited when the war is paid out, <b>even if the pass is over or archived by then</b>. "
+                "The shop of a pass closes when its claims do (<i>claim until</i>, or its end date), so date "
+                "the war to be paid out before that, or the players receive a currency they can no longer "
+                "spend.",
+                "fields": ["tokens", "event_pass"],
+            },
+        ),
+        (
             "Stacking",
             {
                 "description": "On a player rung, leave <b>cumulative</b> on for a ladder that piles up: a "
@@ -206,10 +220,24 @@ class CrewWarRewardAdmin(admin.ModelAdmin):
             },
         ),
     ]
-    list_display = ("name", "war", "scope", "threshold", "money", "cumulative", "card_count", "paid_count")
+    list_display = (
+        "name",
+        "war",
+        "scope",
+        "threshold",
+        "money",
+        "tokens_text",
+        "cumulative",
+        "card_count",
+        "paid_count",
+    )
     list_filter = ("war", "scope")
     search_fields = ("name",)
-    list_select_related = ("war",)
+    list_select_related = ("war", "event_pass")
+
+    @admin.display(description="Pass currency", ordering="tokens")
+    def tokens_text(self, obj: CrewWarReward) -> str:
+        return obj.tokens_label or "—"
 
     @admin.display(description="Cards")
     def card_count(self, obj: CrewWarReward) -> int:

@@ -334,6 +334,8 @@ class CrewCog(commands.GroupCog, group_name="crew"):
         rungs = [
             rung
             async for rung in CrewWarReward.objects.filter(war=war)
+            # the pass is what names the currency a rung pays, and a lazy fetch would raise here
+            .select_related("event_pass")
             .prefetch_related("cards__ball", "cards__special")
             .order_by("scope", "threshold")
         ]
@@ -448,6 +450,8 @@ class CrewCog(commands.GroupCog, group_name="crew"):
             pays = []
             if rung.money:
                 pays.append(format_currency(rung.money, False, self.bot))
+            if rung.tokens:
+                pays.append(rung.tokens_label)
             pays += [card.label for card in rung.cards.all()]
             if rung.is_crew_reward:
                 asked = self.place_text(rung.threshold)
