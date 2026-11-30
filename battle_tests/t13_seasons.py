@@ -34,6 +34,7 @@ LUFFY = "Monkey D. Luffy"
 ZORO = "Roronoa Zoro"
 SANJI = "Vinsmoke Sanji"
 GOMU = "Gomu Gomu no Mi (Gum Gum)"
+WADO = "Wado Ichimonji"
 PLAIN_SPECIAL = "Christmas 2025"
 NO_SEASON = (
     "No battle season is running right now. `/battle leaderboard scope:All time` shows the ranking since the beginning."
@@ -428,21 +429,25 @@ async def stat_modifiers(w: h.World):
     )
     w.restore_settings()
 
-    # a group of weapons gives nothing: only characters fight
+    # a group of weapons is boosted like any other: the bonus goes into the weapon's own stats
     _, fight = await w.propose(1, 2)
     swordsman = await w.give(1, ZORO)
-    blade = await w.give(1, "Wado Ichimonji")
+    blade = await w.give(1, WADO)
     await w.cmd_card(1, "add", countryball=swordsman)
     await w.cmd_card(1, "equip", item=blade, character=swordsman)
     state = await fight.state()
     held = state["p1_balls"][0]["equipment"][0]
-    wado = ball("Wado Ichimonji")
+    wado = ball(WADO)
     r.check(
-        "a boosted group of weapons leaves the weapon as it is",
-        (held["attack"], held["health"]),
-        (wado.attack, wado.health),
+        "a boosted group of weapons adds its bonus to the weapon's own stats",
+        (held["attack"], held["health"], held["season_bonus"]),
+        (wado.attack + 1000, wado.health + 1000, 1000),
     )
-    r.check("while its bearer has the bonus of the characters", state["p1_balls"][0]["base_attack"], zoro.attack + 250)
+    r.check(
+        "its bearer's own stats only carry the bonus of the characters",
+        state["p1_balls"][0]["base_attack"],
+        zoro.attack + 250,
+    )
     await w.close_everything()
 
     # and the numbers of a fight move with it
@@ -524,6 +529,317 @@ async def matchup_modifiers(w: h.World):
         damage,
         round(attacker.attack * relation * worn * 1.5 * tier),
     )
+
+
+# -- 4b. a boosted group of items --------------------------------------------------------------------------
+
+
+class MixedGroup:
+    """A group holding a character and a weapon, put in the bot's cache for the time of one check."""
+
+    pk = -13
+    name = "ZZTEST Mixed"
+
+    def __init__(self, ball_ids):
+        self._ball_ids = frozenset(ball_ids)
+
+    def __str__(self):
+        return self.name
+
+
+async def item_modifiers(w: h.World):
+    h.script_random()
+    contribution = h.loadout.contribution
+    zoro, kaido, wado, gomu = ball(ZORO), ball("Kaido"), ball(WADO), ball(GOMU)
+    weapons, katanas = h.GROUP["Weapons"], h.GROUP["Katanas"]
+    r.ok("the blade is a weapon and a katana", {weapons, katanas} <= set(bm.group_ids_of(wado.pk)))
+
+    async def armed(character: str, item: str, n: int = 1) -> tuple[h.Fight, h.FakeInteraction]:
+        """A plan in which player `n` has added one character and handed it one item."""
+        _, fight = await w.propose(1, 2)
+        bearer = await w.give(n, character)
+        await w.cmd_card(n, "add", countryball=bearer)
+        told = await w.cmd_card(n, "equip", item=await w.give(n, item), character=bearer)
+        return fight, told
+
+    def shape(state: dict, side: str = "p1") -> tuple:
+        card = state[f"{side}_balls"][0]
+        held = card["equipment"][0]
+        return card["attack"], card["max_health"], card["health"], held["attack"], held["health"]
+
+    def given(state: dict, side: str = "p1") -> tuple:
+        held = state[f"{side}_balls"][0]["equipment"][0]
+        return held.get("season_bonus"), held.get("season_health")
+
+    fight, told = await armed(ZORO, WADO)
+    state = await fight.state()
+    without = shape(state)
+    own = state["p1_balls"][0]["equipment"][0]["percent"]
+    r.check(
+        "no season: the blade as its card says, and nothing given",
+        (without[3:], given(state)),
+        ((wado.attack, wado.health), (0, 0)),
+    )
+    r.ok("and no word of a season when it is handed over", not told.said("🏆"), told.texts())
+    await w.close_everything()
+    fight, _ = await armed("Kaido", WADO)
+    state = await fight.state()
+    plain_other = shape(state)
+    default = state["p1_balls"][0]["equipment"][0]["percent"]
+    r.ok(f"Zoro holds his blade at {own}%, Kaido at {default}%", own > default > 0, (own, default))
+    await w.close_everything()
+
+    season = await make_season("items")
+    await bm.BattleSeasonGroupBonus.objects.acreate(season=season, group_id=weapons, bonus=100)
+    fight, told = await armed(ZORO, WADO)
+    state = await fight.state()
+    within = shape(state)
+    r.check(
+        "in season the bonus is in the blade's own stats, and remembered",
+        (within[3:], given(state)),
+        ((wado.attack + 100, wado.health + 100), (100, 100)),
+    )
+    gain = contribution(wado.attack + 100, own) - contribution(wado.attack, own)
+    r.check(
+        f"its rightful owner gets it at {own}%: +{gain} on attack and on health",
+        (within[0] - without[0], within[1] - without[1], within[2] - without[2]),
+        (gain, gain, gain),
+    )
+    r.check("which is the bonus times the percent", gain, 100 * own // 100)
+    line = f"-# 🏆 {season.name}: this item counts +100 ATK and +100 HP more this season, before that percent."
+    r.ok("/battle equip says what the season adds", told.said(line), told.texts())
+    r.ok(
+        "and counts it in what the character gains",
+        told.said(f"+{contribution(wado.attack + 100, own)} ATK, +{contribution(wado.health + 100, own)} HP"),
+        told.texts(),
+    )
+    r.check(
+        "the bearer's own stats are left alone: no character group is boosted",
+        state["p1_balls"][0]["season_bonus"],
+        0,
+    )
+    await w.close_everything()
+
+    fight, _ = await armed("Kaido", WADO)
+    other = shape(await fight.state())
+    less = contribution(wado.attack + 100, default) - contribution(wado.attack, default)
+    r.check(
+        f"somebody holding it at {default}% gets the same bonus at {default}%: +{less}",
+        (other[0] - plain_other[0], other[1] - plain_other[1]),
+        (less, less),
+    )
+    r.ok("less than its owner does", less < gain, (less, gain))
+    await w.close_everything()
+
+    fight, told = await armed(LUFFY, GOMU)
+    state = await fight.state()
+    held = state["p1_balls"][0]["equipment"][0]
+    r.check(
+        "an item outside the boosted group gets nothing",
+        (held["attack"], held["health"], held["season_bonus"], told.said("🏆")),
+        (gomu.attack, gomu.health, 0, False),
+    )
+    await w.close_everything()
+
+    await bm.BattleSeasonGroupBonus.objects.acreate(season=season, group_id=katanas, bonus=30)
+    fight, _ = await armed(ZORO, WADO)
+    r.check("an item in two boosted groups gets both (+100 +30)", given(await fight.state()), (130, 130))
+    await w.close_everything()
+    await bm.BattleSeasonGroupBonus.objects.filter(season=season, group_id=katanas).adelete()
+
+    await bm.BattleSeasonSpecialBonus.objects.acreate(season=season, special_id=h.SPECIAL["Shiny"], bonus=300)
+    _, fight = await w.propose(1, 2)
+    bearer = await w.give(1, ZORO)
+    await w.cmd_card(1, "add", countryball=bearer)
+    await w.cmd_card(1, "equip", item=await w.give(1, WADO, special="Shiny"), character=bearer)
+    r.check(
+        "the special an item wears still counts for nothing, in season as all year",
+        given(await fight.state()),
+        (100, 100),
+    )
+    await w.close_everything()
+    await bm.BattleSeasonSpecialBonus.objects.filter(season=season).adelete()
+
+    w.override_settings(health_multiplier=2.0)
+    fight, _ = await armed(ZORO, WADO)
+    state = await fight.state()
+    held = state["p1_balls"][0]["equipment"][0]
+    r.check(
+        "the item's season bonus is multiplied on the health side like the item's own health",
+        (held["attack"], held["health"], held["season_health"]),
+        (wado.attack + 100, wado.health * 2 + 200, 200),
+    )
+    await w.close_everything()
+    w.restore_settings()
+
+    # handed over before the season, fought in it, and the other way round: settled when the fight begins
+    await bm.BattleSeason.objects.filter(pk=season.pk).aupdate(enabled=False)
+    fight, _ = await armed(ZORO, WADO)
+    await w.cmd_card(2, "add", countryball=await w.give(2, "Kaido"))
+    r.check("handed over out of season", shape(await fight.state()), without)
+    await bm.BattleSeason.objects.filter(pk=season.pk).aupdate(enabled=True)
+    await fight.ready(1)
+    await fight.ready(2)
+    state = await fight.state()
+    r.check(
+        "begun in season: the item and its bearer are what they would be had it been handed over in season",
+        (shape(state), given(state), state["season"]["id"]),
+        (within, (100, 100), season.pk),
+    )
+    await w.close_everything()
+
+    fight, _ = await armed(ZORO, WADO)
+    await w.cmd_card(2, "add", countryball=await w.give(2, "Kaido"))
+    r.check("handed over in season", shape(await fight.state()), within)
+    await bm.BattleSeason.objects.filter(pk=season.pk).aupdate(enabled=False)
+    await fight.ready(1)
+    await fight.ready(2)
+    state = await fight.state()
+    r.check(
+        "begun out of season: the bonus is taken back, to the figure",
+        (shape(state), given(state), state["season"]),
+        (without, (0, 0), None),
+    )
+    await w.close_everything()
+
+    # the same when the figure of the season changed in between, and for the other player's deck
+    await bm.BattleSeason.objects.filter(pk=season.pk).aupdate(enabled=True)
+    _, fight = await w.propose(1, 2)
+    await w.cmd_card(1, "add", countryball=await w.give(1, "Kaido"))
+    bearer = await w.give(2, ZORO)
+    await w.cmd_card(2, "add", countryball=bearer)
+    await w.cmd_card(2, "equip", item=await w.give(2, WADO), character=bearer)
+    await bm.BattleSeasonGroupBonus.objects.filter(season=season).aupdate(bonus=40)
+    await fight.ready(1)
+    await fight.ready(2)
+    state = await fight.state()
+    edited = contribution(wado.attack + 40, own) - contribution(wado.attack, own)
+    r.check(
+        "a bonus edited between the hand-over and the fight is replaced by the one of the fight",
+        (given(state, "p2"), shape(state, "p2")[0] - without[0]),
+        ((40, 40), edited),
+    )
+    await w.close_everything()
+    await bm.BattleSeasonGroupBonus.objects.filter(season=season).aupdate(bonus=100)
+
+    # an item written into a plan before seasons reached equipment remembers nothing
+    fight, _ = await armed(ZORO, WADO)
+    state = await fight.state()
+    old = state["p1_balls"][0]
+    for key in ("season_bonus", "season_health"):
+        del old["equipment"][0][key]
+    old["equipment"][0].update(attack=wado.attack, health=wado.health)
+    old.update(attack=without[0], max_health=without[1], health=without[2])
+    s = await w.cog.get_settings()
+    seasons.enter(state, await seasons.running_snapshot(), s.health_multiplier, s.full_set_bonus_percent)
+    r.check(
+        "an item of an older plan is given the bonus when its fight begins",
+        (shape(state), given(state)),
+        (within, (100, 100)),
+    )
+    await w.close_everything()
+
+    # a weapon and a fruit together: the full set bonus counts on the boosted figures
+    _, fight = await w.propose(1, 2)
+    captain = await w.give(1, LUFFY)
+    await w.cmd_card(1, "add", countryball=captain)
+    for item in (GOMU, WADO):
+        await w.cmd_card(1, "equip", item=await w.give(1, item), character=captain)
+    card = (await fight.state())["p1_balls"][0]
+    parts = {entry["slot"]: entry for entry in card["equipment"]}
+    attack = card["base_attack"] + sum(contribution(entry["attack"], entry["percent"]) for entry in parts.values())
+    r.check(
+        "the full set bonus is taken on figures that hold the item's season bonus",
+        (card["attack"], parts["weapon"]["attack"], parts["fruit"]["season_bonus"]),
+        (round(attack * (1 + s.full_set_bonus_percent / 100)), wado.attack + 100, 0),
+    )
+    await w.close_everything()
+
+    # a season ending in the middle of a fight changes nothing for the items either
+    w.override_settings(health_multiplier=8.0)
+    fight = await w.fight(1, 2, [(ZORO, [WADO])], ["Kaido"])
+    before = (await fight.state())["p1_balls"][0]
+    first, _ = await hit(fight, 1)
+    await bm.BattleSeason.objects.filter(pk=season.pk).aupdate(ends_at=now() - timedelta(seconds=1))
+    await bm.BattleSeasonGroupBonus.objects.filter(season=season).aupdate(bonus=999)
+    r.check("the season is over", await bm.BattleSeason.arunning(), None)
+    await hit(fight, 2)
+    third, _ = await hit(fight, 1)
+    after = (await fight.state())["p1_balls"][0]
+    r.check(
+        "the blade keeps the bonus of the season the battle began in, and hits the same",
+        (after["attack"], after["equipment"][0]["attack"], after["equipment"][0]["season_bonus"], third),
+        (before["attack"], wado.attack + 100, 100, first),
+    )
+    r.ok(
+        "which is more than the blade gives out of season",
+        before["attack"] - before["base_attack"] > without[0] - zoro.attack,
+    )
+    await w.close_everything()
+    w.restore_settings()
+
+    # what the panel and /battle info say of it
+    help_text = bm.BattleSeasonGroupBonus._meta.get_field("bonus").help_text
+    r.ok(
+        "the panel says a group bonus reaches items, and at what percent",
+        "weapon or a devil fruit" in help_text and "percent" in help_text and "gives nothing" not in help_text,
+        help_text,
+    )
+    inline = next(
+        i
+        for i in admin.site._registry[bm.BattleSeason].get_inline_instances(admin_request())
+        if i.model is bm.BattleSeasonGroupBonus
+    )
+    r.ok("and so does the heading of its table", "characters and items alike" in inline.verbose_name_plural, "")
+
+    await bm.BattleSeason.objects.filter(name__startswith=PREFIX).adelete()
+    season = await make_season("told")
+    await bm.BattleSeasonGroupBonus.objects.acreate(season=season, group_id=h.GROUP["Straw Hats"], bonus=200)
+    text = await battle_info.season_modifiers(season, s)
+    r.ok(
+        "the season page: a group of characters is told as before, with no word of items",
+        "- Every character of **Straw Hats**: **+200 ATK and +200 HP**." in text and "item" not in text,
+        text,
+    )
+    await bm.BattleSeasonGroupBonus.objects.acreate(season=season, group_id=weapons, bonus=100)
+    text = await battle_info.season_modifiers(season, s)
+    wanted = (
+        "**Groups**\n"
+        "- Every character of **Straw Hats**: **+200 ATK and +200 HP**.\n"
+        "- Every item of **Weapons**: **+100 ATK and +100 HP**, for whoever holds it.\n"
+        "-# An item's bonus is added to its own stats: whoever holds it gets it at the percent they hold "
+        "that item at."
+    )
+    r.ok("a group of items is told as reaching whoever holds one, at their percent", wanted in text, text)
+    mixed = MixedGroup({zoro.pk, wado.pk})
+    h.bd.groups[mixed.pk] = mixed
+    try:
+        r.check(
+            "a group holding both is told as both",
+            battle_info.group_bonus_line(mixed, 50, s),
+            "- Everything in **ZZTEST Mixed**, characters and items: **+50 ATK and +50 HP**.",
+        )
+    finally:
+        del h.bd.groups[mixed.pk]
+    await w.player(31)
+    i = await w.cmd(31, "info", character=zoro)
+    field = fields_of(i.sent[0].embed)[f"Season: {season.name}"]
+    wanted = (
+        "- As one of the **Straw Hats**: **+200 ATK and +200 HP**.\n"
+        "- Holding an item of **Weapons**: the item counts **+100 ATK and +100 HP** more, which it gets at the "
+        "percent it holds that item at.\n"
+        "-# On top of everything above, for battles started while the season runs."
+    )
+    r.check("/battle info character: its own group, then what a boosted item brings it", field, wanted)
+    i = await w.cmd(31, "info", character=kaido)
+    field = fields_of(i.sent[0].embed)[f"Season: {season.name}"]
+    r.ok(
+        "a character outside every boosted group is still told of the items",
+        field.startswith("- Holding an item of **Weapons**") and "As one of" not in field,
+        field,
+    )
+    i = await w.cmd(31, "info", character=wado)
+    r.ok("and the command still answers for characters only", i.first.startswith(f"**{WADO}** is a weapon"), i.first)
 
 
 # -- 5. a battle keeps the season it began in ----------------------------------------------------------------
@@ -1262,6 +1578,7 @@ async def main(w: h.World):
         ("which season is running", selection),
         ("a season's bonuses change the figures of a fight", stat_modifiers),
         ("a season's matchups stack on the permanent ones", matchup_modifiers),
+        ("a season's group bonus reaches the items of the group", item_modifiers),
         ("a battle keeps the season it began in", mid_battle),
         ("the leaderboard: season and all time", leaderboard),
         ("/battle info character", info_character),

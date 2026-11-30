@@ -213,8 +213,9 @@ class BattleSeasonGroupBonusInline(admin.TabularInline):
     autocomplete_fields = ("group",)
     verbose_name = "bonus for a group"
     verbose_name_plural = (
-        "Bonuses for groups: flat ATK and HP for every character of a group while the season runs. "
-        "E.g. Marines +200."
+        "Bonuses for groups: flat ATK and HP for everything in a group while the season runs, characters "
+        "and items alike. A weapon or a devil fruit passes its bonus on to whoever holds it, at the percent "
+        "it is held at. E.g. Marines +200, Katanas +100."
     )
 
 

@@ -606,7 +606,10 @@ class BattleSeasonSpecialBonus(models.Model):
 
 
 class BattleSeasonGroupBonus(models.Model):
-    """A bonus the characters of one group get while the season runs."""
+    """
+    A bonus everything in one group gets while the season runs: its characters, and its weapons and devil
+    fruits, whose bonus goes to whoever holds them.
+    """
 
     season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="group_bonuses")
     season_id: int
@@ -614,10 +617,11 @@ class BattleSeasonGroupBonus(models.Model):
     group_id: int
     bonus = models.PositiveIntegerField(
         default=100,
-        help_text="Added to the attack AND to the health of every character of this group, before the health "
+        help_text="Added to the attack AND to the health of everything in this group, before the health "
         "multiplier. Example: 200 on 'Marines' turns a 150 ATK / 150 HP marine into 350 / 350. A character "
-        "in two boosted groups gets both. Only characters fight: a group of weapons or of devil fruits "
-        "gives nothing here.",
+        "in two boosted groups gets both. A weapon or a devil fruit of the group gets it too, on its own "
+        "stats, so whoever holds it receives it at the percent they hold it at: 100 on 'Katanas' gives "
+        "+200 to a character holding their own katana at 200%, and +50 to one holding it at 50%.",
     )
 
     class Meta:

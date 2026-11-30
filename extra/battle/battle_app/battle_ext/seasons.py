@@ -4,7 +4,8 @@ Battle seasons: which one is running, and what it changes in a fight.
 A season adds three kinds of modifiers to the permanent rules, and never replaces any of them:
 
 - a flat bonus for the cards of a special, added to the permanent one of `BattleSpecialBonus`;
-- a flat bonus for the characters of a group;
+- a flat bonus for everything in a group: its characters, and its weapons and devil fruits too, whose
+  bonus reaches whoever holds them (see `item_bonus`);
 - matchups between a character or a group and another character or group, whose multiplier is applied on
   top of what `Matchup` and `GroupMatchup` already say about the two fighters.
 
@@ -14,9 +15,10 @@ values, and every turn reads that copy. A season that ends, is switched off or i
 a battle is being played changes nothing for that battle.
 
 The two flat bonuses are part of a fighter's attack and health, which the Battle Plan shows while a deck is
-being built. They are therefore given when a character enters a deck, from the season running at that
-moment, and settled again when the fight begins (`enter`) in case the season changed in between: each
-fighter remembers what it was given, so it can be taken back or replaced exactly.
+being built. They are therefore given when a character enters a deck or an item is handed over, from the
+season running at that moment, and settled again when the fight begins (`enter`) in case the season changed
+in between: each fighter and each item remembers what it was given, so it can be taken back or replaced
+exactly.
 """
 
 from dataclasses import dataclass
@@ -144,6 +146,71 @@ def stat_bonus(season: dict | None, ball_id: int, special_id: int | None) -> int
     return bonus
 
 
+def item_bonus(season: dict | None, ball_id: int) -> int:
+    """
+    The flat attack and health a season adds to a weapon or a devil fruit: the bonus of every boosted group
+    it belongs to.
+
+    It is added to the item's OWN stats, before the percent at which its bearer holds it. So +100 on the
+    katanas is worth +200 to Zoro with his own blade at 200% and +50 to somebody holding one at the default
+    50%. Added after the percent, the same figure would go to whoever picks up any item of the group, and
+    a boosted group of items would be a second bonus for characters that ignores affinity, the one rule
+    equipment is built on. Inside the item's stats it behaves like the rest of the item everywhere they are
+    read: the percent, the full set bonus, what `/battle equip` announces.
+
+    The special an item wears is left out, as it is all year: only its bearer's own special counts.
+    """
+    return stat_bonus(season, ball_id, None)
+
+
+def settle_item(entry: dict, season: dict | None, health_multiplier: float) -> bool:
+    """
+    Bring an item of a deck to what this season gives it, in place. True when its figures moved.
+
+    The item remembers what it was given, like a fighter does, so that it is taken back to the figure. An
+    item written before seasons reached equipment remembers nothing and is read as having been given
+    nothing, which is what happened.
+    """
+    wanted = item_bonus(season, entry["ball_id"])
+    given = entry.get("season_bonus", 0)
+    if wanted == given:
+        return False
+    health = round(wanted * health_multiplier)
+    entry["attack"] += wanted - given
+    entry["health"] += health - entry.get("season_health", 0)
+    entry["season_bonus"], entry["season_health"] = wanted, health
+    return True
+
+
+def boosted(season: dict | None, own: list[dict], opposing: list[dict]) -> bool:
+    """
+    Whether this season touched one side of a battle, for the events sent when it ends.
+
+    True when a character of the deck or an item it holds was given a flat bonus by the season (read from
+    what each remembers, so it is what the fight was really played with), or when a character of the deck
+    is on the favoured side of a season matchup against a character of the opposing deck: it hits that
+    one harder, or that one holds back against it. The matchup is read the way a turn reads it, the most
+    precise line alone, and over the two decks as they were built rather than over the hits that were
+    thrown: a bonus counts for a character that never stepped in, and so does a matchup.
+    """
+    if not season:
+        return False
+    for fighter in own:
+        if fighter.get("season_bonus", 0) > 0:
+            return True
+        if any(entry.get("season_bonus", 0) > 0 for entry in fighter.get("equipment") or []):
+            return True
+    if not season.get("matchups"):
+        return False
+    for fighter in own:
+        for opponent in opposing:
+            if matchup_multiplier(season, fighter["ball_id"], opponent["ball_id"]) > 1.0:
+                return True
+            if matchup_multiplier(season, opponent["ball_id"], fighter["ball_id"]) < 1.0:
+                return True
+    return False
+
+
 def matchup_multiplier(season: dict | None, attacker_ball_id: int, defender_ball_id: int) -> float:
     """What the season a battle was started in does to a hit, read from the copy kept in its state."""
     if not season or not season.get("matchups"):
@@ -176,14 +243,17 @@ def enter(state: dict, season: dict | None, health_multiplier: float, full_set_p
     Most of the time nothing moves: a character was given the bonus of that same season when it entered
     the deck. It does when the season started, ended or was edited between the two: what the fighter was
     given is taken back and what the season of the fight gives is put in its place, health multiplier
-    included, before its equipment is counted again on the new figures.
+    included, before its equipment is counted again on the new figures. What it holds is settled the same
+    way first: an item of a boosted group was handed over with the bonus of the season running then.
     """
     state["season"] = season
     for side in ("p1", "p2"):
         settled = []
         for raw in state.get(f"{side}_balls", []):
             wanted = stat_bonus(season, raw["ball_id"], raw.get("special_id"))
-            if wanted == raw.get("season_bonus", 0):
+            # every item is settled, none skipped once one has moved: hence the list, not a generator
+            moved = [settle_item(entry, season, health_multiplier) for entry in raw.get("equipment") or []]
+            if wanted == raw.get("season_bonus", 0) and not any(moved):
                 settled.append(raw)
                 continue
             fighter = BattleBall.from_dict(raw)

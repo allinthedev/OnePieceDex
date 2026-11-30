@@ -144,26 +144,39 @@ async def serialize_ball(
 
 
 def serialize_item(
-    countryball: BallInstance, slot: str, percent: int, bot: "BallsDexBot", health_multiplier: float = 1.0
+    countryball: BallInstance,
+    slot: str,
+    percent: int,
+    bot: "BallsDexBot",
+    health_multiplier: float = 1.0,
+    season_bonus: int = 0,
 ) -> dict:
     """
     A weapon or a devil fruit as it sits on a fighter: its own stats, already worked out for this very card,
     and the share of them its bearer gets. Plain values only, so it goes into the battle state as it is.
+
+    `season_bonus` is what the season running now gives the item for its groups (`seasons.item_bonus`). It
+    goes into the item's own stats, so its bearer gets it at the percent the item is held at.
     """
     ball = countryball.countryball
     emoji = bot.get_emoji(ball.emoji_id)
+    season_health = round(season_bonus * health_multiplier)
     return {
         "slot": slot,
         "instance_id": countryball.pk,
         "ball_id": ball.pk,
         "name": ball.country,
         "emoji": str(emoji) if emoji else "",
-        "attack": countryball.attack,
+        "attack": countryball.attack + season_bonus,
         # an item's health is multiplied like its bearer's own, or equipment would weigh on attack alone
-        "health": round(countryball.health * health_multiplier),
+        "health": round(countryball.health * health_multiplier) + season_health,
         "percent": percent,
         # kept with the item so a resistance about "any blunt weapon" needs no lookup in the middle of a turn
         "group_ids": group_ids_of(ball.pk),
+        # what the season gave, already inside the two stats above and kept apart like a fighter's: it is
+        # settled again when the fight begins, the season may have changed by then (see `seasons.enter`)
+        "season_bonus": season_bonus,
+        "season_health": season_health,
     }
 
 
@@ -812,7 +825,11 @@ class Battle(commands.GroupCog):
                 return False, f"That one is already on {where}. Take it off with `/battle unequip` to move it."
 
         percent = await equip_percent(bearer["ball_id"], item.ball_id, battle_settings)
-        entry = serialize_item(item, slot, percent, self.bot, battle_settings.health_multiplier)
+        # the season running now, as for a character entering the deck: the Battle Plan shows the figures
+        # the fight will be played with
+        season = await seasons.running_snapshot()
+        season_bonus = seasons.item_bonus(season, item.ball_id)
+        entry = serialize_item(item, slot, percent, self.bot, battle_settings.health_multiplier, season_bonus)
         fighter = BattleBall.from_dict(bearer)
         replaced = next((old for old in fighter.equipment if old.get("slot") == slot), None)
         # one weapon and one fruit each: a second one of a kind takes the place of the first
@@ -827,6 +844,11 @@ class Battle(commands.GroupCog):
             f"({percent}% of its stats)"
         )
         text = f"**{fighter.name}** now holds **{entry['name']}**: {gained}."
+        if season_bonus and season:
+            text += (
+                f"\n-# 🏆 {season['name']}: this item counts +{season_bonus} ATK and "
+                f"+{entry['season_health']} HP more this season, before that percent."
+            )
         if replaced is not None:
             text += f"\n-# {replaced['name']} was put back."
         if battle_settings.full_set_bonus_percent and has_full_set(fighter.equipment):
@@ -1793,6 +1815,11 @@ class Battle(commands.GroupCog):
                 defender.to_dict() if b["instance_id"] == defender.instance_id else b
                 for b in side_balls(state, defending)
             ]
+            if item_effect is not None:
+                # counted in the state for the events sent when the battle ends, so that it outlives a
+                # restart. Heals and Capacities need no counter of their own: each fighter keeps its own
+                # (`heal_uses`, `capacity_uses`), and those only move when the action really happened
+                state[f"{active}_items_used"] = state.get(f"{active}_items_used", 0) + 1
             state["turn"] = turn + 1
             log_lines = state.setdefault("log", [])
             log_lines.append(f"Turn {state['turn']}: {result.text}")
@@ -1881,21 +1908,41 @@ class Battle(commands.GroupCog):
             side: sum(1 for ball in side_balls(state, side) if ball["dead"]) or (1 if forfeited else 0)
             for side in (winner_side, loser_side)
         }
-        await bus.dispatch(
-            winner_player,
-            Event.BATTLE_WIN,
-            context=EventContext(lost_count=lost[winner_side]),
-            channel_id=channel_id,
-        )
+        # the cards themselves, for listeners asking about a rarity or a special. One query for both
+        # decks, and only the characters: what they hold fought through them. A card deleted since it
+        # entered the deck is not found, and is simply not in the list
+        wanted = [ball["instance_id"] for side in (winner_side, loser_side) for ball in side_balls(state, side)]
+        cards = {
+            card.pk: card
+            async for card in BallInstance.objects.filter(pk__in=wanted).select_related("ball", "special")
+        }
+        season = state.get("season")
+
+        def told(side: str) -> EventContext:
+            """What happened in this fight, from one player's side. A new one each time: listeners keep it."""
+            own = side_balls(state, side)
+            opposing = side_balls(state, other_side(side))
+            opponent = loser_player if side == winner_side else winner_player
+            return EventContext(
+                instances=[cards[ball["instance_id"]] for ball in own if ball["instance_id"] in cards],
+                partner_discord_id=opponent.discord_id,
+                lost_count=lost[side],
+                deck_size=len(own),
+                opponent_ball_ids=tuple(ball["ball_id"] for ball in opposing),
+                wager=session.wager_amount or 0,
+                # a turn played by the clock is a plain attack and moves none of the three
+                heals_used=sum(ball.get("heal_uses", 0) for ball in own),
+                items_used=state.get(f"{side}_items_used", 0),
+                capacities_used=sum(ball.get("capacity_uses", 0) for ball in own),
+                season_id=season.get("id") if season else None,
+                season_boosted=seasons.boosted(season, own, opposing),
+            )
+
+        await bus.dispatch(winner_player, Event.BATTLE_WIN, context=told(winner_side), channel_id=channel_id)
         # both sides get a participation event: a war scored on taking part should not only ever
         # reward the player who won
         for participant, side in ((winner_player, winner_side), (loser_player, loser_side)):
-            await bus.dispatch(
-                participant,
-                Event.BATTLE_PLAYED,
-                context=EventContext(lost_count=lost[side]),
-                channel_id=channel_id,
-            )
+            await bus.dispatch(participant, Event.BATTLE_PLAYED, context=told(side), channel_id=channel_id)
         return True
 
     async def _compute_earnings(
@@ -2044,7 +2091,7 @@ class Battle(commands.GroupCog):
             if season is None:
                 view = await battle_info.no_season_view(battle_settings)
             else:
-                view = await battle_info.season_view(self.bot, season, interaction.user.id)
+                view = await battle_info.season_view(self.bot, season, interaction.user.id, battle_settings)
             await interaction.response.send_message(view=view, ephemeral=True)
             return
         refusal = battle_info.not_a_character(character, battle_settings)

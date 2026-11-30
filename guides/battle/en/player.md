@@ -175,10 +175,16 @@ Only you see the answer.
 From time to time a **battle season** runs, with rules of its own for as long as it lasts:
 
 - a bonus for the cards of a **special**, on top of the one they have all year;
-- a bonus for every character of a **group** (a crew, a faction...);
+- a bonus for everything in a **group**: every character of a crew or a faction, and every weapon or devil
+  fruit of a kind;
 - **matchups**: one character or group hitting another harder, or holding back.
 
 All of it comes **on top of** the usual rules, never instead of them.
+
+A boosted **item** passes its bonus on to whoever holds it. The bonus is added to the item's own stats, so
+you get it at the percent you hold the item at: with +100 on the katanas, Zoro gets **+200** out of his own
+blade (200%), and somebody who merely carries one gets **+50** (50%). One more reason to put items back in
+the right hands.
 
 ```
 /battle info

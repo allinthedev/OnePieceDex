@@ -193,6 +193,19 @@ def special_name(special) -> str:
     return f"{special.emoji} **{special.name}**" if special.emoji else f"**{special.name}**"
 
 
+def group_holds(group_id: int, battle_settings: BattleSettings) -> tuple[bool, bool]:
+    """
+    Whether a group holds characters, and whether it holds weapons or devil fruits, among the treasures
+    still in the dex. A season's bonus for a group reaches both, and is worded for what the group really
+    holds: nobody is told of items about a crew, nor of characters about the katanas.
+    """
+    group = groups.get(group_id)
+    if group is None:
+        return False, False
+    roles = {role_of(pk, battle_settings) for pk in group._ball_ids if pk in balls and balls[pk].enabled}
+    return ROLE_CHARACTER in roles, bool(roles & {"weapon", "fruit"})
+
+
 # -- one character ----------------------------------------------------------------------------------------
 
 
@@ -368,14 +381,24 @@ async def _special_lines(buff: Buff | None, battle_settings: BattleSettings) -> 
     return [text for _, text in entries]
 
 
-async def _season_field(ball: Ball, season: BattleSeason) -> str:
+async def _season_field(ball: Ball, season: BattleSeason, battle_settings: BattleSettings) -> str:
     """Every modifier of the running season that touches this character."""
     mine = group_ids_of(ball.pk)
     lines: list[str] = []
-    group_rows = BattleSeasonGroupBonus.objects.filter(season=season, group_id__in=mine).select_related("group")
+    held: list[str] = []
+    group_rows = BattleSeasonGroupBonus.objects.filter(season=season).select_related("group")
     async for row in group_rows.order_by("pk"):
-        if row.bonus:
+        if not row.bonus:
+            continue
+        if row.group_id in mine:
             lines.append(f"- As one of the **{row.group}**: {flat(row.bonus)}.")
+        # true of any character: the bonus of a group of items goes to whoever holds one of them
+        if group_holds(row.group_id, battle_settings)[1]:
+            held.append(
+                f"- Holding an item of **{row.group}**: the item counts {flat(row.bonus)} more, which it "
+                "gets at the percent it holds that item at."
+            )
+    lines += held
     special_rows = BattleSeasonSpecialBonus.objects.filter(season=season).select_related("special")
     async for row in special_rows.order_by("-bonus", "pk"):
         if row.bonus and not row.special.hidden:
@@ -434,7 +457,8 @@ async def character_embed(bot: "BallsDexBot", ball: Ball, battle_settings: Battl
 
     season = await BattleSeason.arunning()
     if season is not None:
-        embed.add_field(name=f"Season: {season.name}"[:256], value=await _season_field(ball, season), inline=False)
+        field = await _season_field(ball, season, battle_settings)
+        embed.add_field(name=f"Season: {season.name}"[:256], value=field, inline=False)
         embed.set_footer(text="/battle info with no character tells about the season.")
     else:
         embed.set_footer(text="No battle season is running right now.")
@@ -444,7 +468,17 @@ async def character_embed(bot: "BallsDexBot", ball: Ball, battle_settings: Battl
 # -- the season -------------------------------------------------------------------------------------------
 
 
-async def season_modifiers(season: BattleSeason) -> str:
+def group_bonus_line(group: BallGroup, bonus: int, battle_settings: BattleSettings) -> str:
+    """A season's bonus for a group, said of what the group holds: its characters, its items, or both."""
+    characters, items = group_holds(group.pk, battle_settings)
+    if items and characters:
+        return f"- Everything in **{group}**, characters and items: {flat(bonus)}."
+    if items:
+        return f"- Every item of **{group}**: {flat(bonus)}, for whoever holds it."
+    return f"- Every character of **{group}**: {flat(bonus)}."
+
+
+async def season_modifiers(season: BattleSeason, battle_settings: BattleSettings) -> str:
     """What a season changes, in plain words: the text of the last page of `/battle info`."""
     blocks: list[str] = []
     special_rows = BattleSeasonSpecialBonus.objects.filter(season=season).select_related("special")
@@ -456,11 +490,13 @@ async def season_modifiers(season: BattleSeason) -> str:
     if lines:
         blocks.append("**Special cards**\n" + "\n".join(lines))
     group_rows = BattleSeasonGroupBonus.objects.filter(season=season).select_related("group")
-    lines = [
-        f"- Every character of **{row.group}**: {flat(row.bonus)}."
-        async for row in group_rows.order_by("-bonus", "pk")
-        if row.bonus
-    ]
+    boosted = [row async for row in group_rows.order_by("-bonus", "pk") if row.bonus]
+    lines = [group_bonus_line(row.group, row.bonus, battle_settings) for row in boosted]
+    if any(group_holds(row.group_id, battle_settings)[1] for row in boosted):
+        lines.append(
+            "-# An item's bonus is added to its own stats: whoever holds it gets it at the percent they "
+            "hold that item at."
+        )
     if lines:
         blocks.append("**Groups**\n" + "\n".join(lines))
     matchups = BattleSeasonMatchup.objects.filter(season=season).select_related(
@@ -488,7 +524,9 @@ async def season_modifiers(season: BattleSeason) -> str:
     return clip("\n\n".join(blocks).split("\n"), PAGE_LIMIT - len(closing)) + "\n" + closing
 
 
-async def season_view(bot: "BallsDexBot", season: BattleSeason, author_id: int) -> LayoutView:
+async def season_view(
+    bot: "BallsDexBot", season: BattleSeason, author_id: int, battle_settings: BattleSettings
+) -> LayoutView:
     """The season's card: its name, dates and banner, then its pages one at a time, the modifiers last."""
     header = f"# {season.name}"
     if season.description:
@@ -511,7 +549,8 @@ async def season_view(bot: "BallsDexBot", season: BattleSeason, author_id: int) 
         if url := media_url(page.image):
             items.append(MediaGallery(discord.MediaGalleryItem(url)))
         pages.append(items)
-    pages.append([TextDisplay(f"## What this season changes\n{await season_modifiers(season)}")])
+    changes = await season_modifiers(season, battle_settings)
+    pages.append([TextDisplay(f"## What this season changes\n{changes}")])
 
     # the separator is the last thing every page keeps: the formatter clears whatever comes after it
     menu = Menu(bot, view, ListSource(pages), ItemFormatter(container, len(container.children) - 1))
