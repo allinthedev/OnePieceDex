@@ -35,9 +35,11 @@ enabled = true
 editable = false
 
 [[ballsdex.packages]]
-location = "git+https://github.com/cewlgruyere/V2-Completion@v0.0.3"
+# vendored from git+https://github.com/cewlgruyere/V2-Completion@v0.0.3 so it can be edited here
+location = "/code/extra/v2_completion"
 path = "v2_completion"
 enabled = true
+editable = false
 
 [[ballsdex.packages]]
 # vendored from git+https://github.com/allinthedev/BossPackageBD@8da0901 so it can be edited here
