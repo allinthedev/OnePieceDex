@@ -13,6 +13,7 @@ from ballsdex.core.bot import BallsDexBot
 from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils import checks
 from ballsdex.core.utils.buttons import ConfirmChoiceView
+from ballsdex.core.utils.short_numbers import ShortAmountConverter
 from bd_models.models import Player
 from settings.models import settings
 from settings.utils import format_currency
@@ -52,7 +53,7 @@ async def balance(ctx: commands.Context[BallsDexBot], user: discord.User):
 
 @money.command()
 @checks.has_permissions("bd_models.change_player")
-async def add(ctx: commands.Context[BallsDexBot], user: discord.User, amount: int):
+async def add(ctx: commands.Context[BallsDexBot], user: discord.User, amount: ShortAmountConverter):
     """
     Add coins to the user provided
 
@@ -91,7 +92,7 @@ async def add(ctx: commands.Context[BallsDexBot], user: discord.User, amount: in
 
 @money.command()
 @checks.has_permissions("bd_models.change_player")
-async def remove(ctx: commands.Context[BallsDexBot], user: discord.User, amount: int):
+async def remove(ctx: commands.Context[BallsDexBot], user: discord.User, amount: ShortAmountConverter):
     """
     Remove coins from the user provided
 
@@ -131,7 +132,7 @@ async def remove(ctx: commands.Context[BallsDexBot], user: discord.User, amount:
 
 @money.command()
 @checks.has_permissions("bd_models.change_player")
-async def set(ctx: commands.Context[BallsDexBot], user: discord.User, amount: int):
+async def set(ctx: commands.Context[BallsDexBot], user: discord.User, amount: ShortAmountConverter):
     """
     Set the balance of the user provided
 
@@ -167,7 +168,7 @@ async def set(ctx: commands.Context[BallsDexBot], user: discord.User, amount: in
 
 @money.command()
 @checks.is_superuser()
-async def setdefault(ctx: commands.Context[BallsDexBot], amount: int, force: bool = False):
+async def setdefault(ctx: commands.Context[BallsDexBot], amount: ShortAmountConverter, force: bool = False):
     """
     Set the default amount of currency provided to new users.
 

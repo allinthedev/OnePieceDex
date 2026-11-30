@@ -354,6 +354,11 @@ class AchievementEngine:
                 return Absolute(await completion_percentage(player_id, achievement.target_value))
 
             case AchievementType.TRADE:
+                # a gift is not a trade, and "complete 100 trades" must not count one. It only stands in for a
+                # trade when the goal is to get a treasure out of somebody in particular, the "trade with this
+                # admin" kind: an admin hands treasures over far more often than they sit down to a trade
+                if event == Event.GIFT_RECEIVED and (not achievement.partner_discord_id or achievement.min_currency):
+                    return None
                 if achievement.partner_discord_id and context.partner_discord_id != achievement.partner_discord_id:
                     return None
                 if achievement.min_currency and context.received_currency < achievement.min_currency:

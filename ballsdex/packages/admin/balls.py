@@ -18,6 +18,7 @@ from django.db.models import Q
 from django.urls import reverse
 
 from ballsdex.core.bot import BallsDexBot
+from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils import checks
 from ballsdex.core.utils.buttons import ConfirmChoiceView
 from bd_models.models import (
@@ -383,6 +384,14 @@ async def give(ctx: commands.Context[BallsDexBot], user: discord.User, *, flags:
         f"to {user}. (Special={flags.special.name if flags.special else None} "
         f"ATK={instance.attack_bonus:+d} HP={instance.health_bonus:+d}{framed}).",
         extra={"webhook": True},
+    )
+    # no channel: the command may be used in a staff channel, the player is congratulated where they play
+    bus.dispatch_soon(
+        player.pk,
+        Event.GIFT_RECEIVED,
+        context=EventContext(
+            instances=[instance], partner_discord_id=ctx.author.id, server_id=ctx.guild.id if ctx.guild else None
+        ),
     )
 
 

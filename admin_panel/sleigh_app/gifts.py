@@ -44,7 +44,10 @@ class Given:
     # every gift ever given to this sleigh, which is what fills it — not what is still sitting in it
     total: int = 0
     today: int = 0
+    # the goal has been reached, by this gift or by one before it
     filled: bool = False
+    # this is the very gift that reached it: what gets announced, and only ever true once
+    just_filled: bool = False
 
 
 def start_of_day(at=None) -> datetime:
@@ -62,7 +65,9 @@ def _put_in(sleigh_id: int, player_id: int, instance_pk: int) -> tuple[SleighCar
     """
     now = timezone.now()
     with transaction.atomic():
-        sleigh = Sleigh.objects.select_related("special").filter(pk=sleigh_id).first()
+        # the sleigh itself is locked, so gifts are counted one after the other: exactly one of them is the
+        # gift that reaches the goal, however many land together
+        sleigh = Sleigh.objects.select_for_update(of=("self",)).select_related("special").filter(pk=sleigh_id).first()
         if sleigh is None or not sleigh.is_open(now):
             raise Refused("The sleigh is closed.")
 
@@ -123,7 +128,13 @@ async def give(sleigh_id: int, player_id: int, instance_pk: int) -> Given:
     points are the only part that can quietly come to nothing — when no war is running, or the giver has no crew.
     """
     card, sleigh, total, today = await sync_to_async(_put_in)(sleigh_id, player_id, instance_pk)
-    result = Given(card=card, total=total, today=today, filled=bool(sleigh.goal) and total >= sleigh.goal)
+    result = Given(
+        card=card,
+        total=total,
+        today=today,
+        filled=bool(sleigh.goal) and total >= sleigh.goal,
+        just_filled=bool(sleigh.goal) and total == sleigh.goal,
+    )
 
     if card.crew_id is None:
         return result

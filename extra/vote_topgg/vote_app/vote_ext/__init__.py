@@ -11,5 +11,6 @@ async def setup(bot: "BallsDexBot"):
     from ..models import VoteSettings
 
     vote_settings = await VoteSettings.aload()
-    await bot.add_cog(Vote(bot, vote_settings))
-    await start_webhook_server(bot, vote_settings)
+    # the server first: if it cannot start, the command must not stay behind promising a reward
+    server = await start_webhook_server(bot, vote_settings)
+    await bot.add_cog(Vote(bot, vote_settings, server))

@@ -17,6 +17,7 @@ from eventpass_app.transformers import EventPassTransform
 from ballsdex.core.game_events import Event, EventContext, bus, command_did_nothing
 from ballsdex.core.utils.buttons import ConfirmChoiceView
 from ballsdex.core.utils.leaderboard import EXTRA_ROWS, LEADERBOARD_SIZE, send_leaderboard
+from ballsdex.core.utils.short_numbers import ShortAmount
 from ballsdex.core.utils.utils import can_mention, member_role_ids
 from bd_models.enums import BerryPolicy
 from bd_models.models import Player, Trade
@@ -114,7 +115,7 @@ class Money(commands.GroupCog):
         self,
         interaction: discord.Interaction["BallsDexBot"],
         user: discord.User,
-        amount: int,
+        amount: app_commands.Transform[int, ShortAmount(1)],
         event_pass: EventPassTransform | None = None,
     ):
         """
@@ -125,7 +126,7 @@ class Money(commands.GroupCog):
         user: discord.User
             The player you want to give money to.
         amount: int
-            The amount to give.
+            The amount to give: 15000, 15k or 1.5m.
         event_pass: EventPass
             Give that event's own currency instead of berries.
         """
@@ -141,9 +142,7 @@ class Money(commands.GroupCog):
                 return pass_wallet.format_tokens(event_pass, value)
             return format_currency(value, bot=self.bot)
 
-        currency = (
-            event_pass.currency_name if event_pass is not None else settings.currency_display_plural(self.bot)
-        )
+        currency = event_pass.currency_name if event_pass is not None else settings.currency_display_plural(self.bot)
 
         if amount < 1:
             await interaction.response.send_message("Amount must be strictly positive.", ephemeral=True)
@@ -225,8 +224,7 @@ class Money(commands.GroupCog):
                 return
 
         await interaction.followup.send(
-            f"You just gave {worth(amount)} to {user.mention}!",
-            allowed_mentions=await can_mention([new_player]),
+            f"You just gave {worth(amount)} to {user.mention}!", allowed_mentions=await can_mention([new_player])
         )
         if event_pass is not None:
             # the berry quests read `amount` and `received_currency` as berries, so a gift in an event's own
@@ -244,7 +242,6 @@ class Money(commands.GroupCog):
             context=EventContext(partner_discord_id=user.id, amount=amount, server_id=interaction.guild_id),
             channel_id=interaction.channel_id,
         )
-
 
     @app_commands.command()
     async def daily(self, interaction: discord.Interaction["BallsDexBot"]):
@@ -316,12 +313,8 @@ class Money(commands.GroupCog):
             lines.append(f"+{candidate.bonus_amount:,} bonus applied for being a <@&{candidate.role_id}> supporter")
         # whatever event is running pays its own currency alongside the berries, which is what
         # replaces a paid track: everybody who shows up daily earns the event's shop money
-        for event_pass, extra in await pass_wallet.adaily_grant(
-            player.pk, label=f"Daily claim, day {streak_day}/7"
-        ):
-            lines.append(
-                f"+{pass_wallet.format_tokens(event_pass, extra)} from **{event_pass.name}**"
-            )
+        for event_pass, extra in await pass_wallet.adaily_grant(player.pk, label=f"Daily claim, day {streak_day}/7"):
+            lines.append(f"+{pass_wallet.format_tokens(event_pass, extra)} from **{event_pass.name}**")
         lines.append(f"Come back tomorrow {format_dt(cooldown_end, 'R')}")
 
         embed = discord.Embed(description="\n".join(lines), color=settings.embed_colour)
