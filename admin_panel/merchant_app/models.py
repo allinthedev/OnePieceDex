@@ -63,13 +63,16 @@ class MerchantItem(models.Model):
     class Kind(models.TextChoices):
         TREASURE = "treasure", "A treasure"
         BOOST = "boost", "A boost for the whole server"
+        PACK = "pack", "A random treasure wearing a special"
 
     name = models.CharField(unique=True, max_length=64)
     kind = models.CharField(
         max_length=8,
         choices=Kind.choices,
         default=Kind.TREASURE,
-        help_text="What the player walks away with. A boost needs no treasure and makes no card.",
+        help_text="What the player walks away with. A boost needs no treasure and makes no card. A random "
+        "pack names no treasure either: it draws one in the rarity range below and hands it over wearing the "
+        "special.",
     )
     prize = models.PositiveIntegerField(null=True, blank=True)
     start_date = models.DateTimeField(
@@ -81,8 +84,34 @@ class MerchantItem(models.Model):
     rarity = models.FloatField(help_text="Value between 0 and 1, determine if a item is rarest than other")
     ball = models.ForeignKey(Ball, null=True, blank=True, on_delete=models.CASCADE)
     ball_id: int | None
-    special = models.ForeignKey(Special, null=True, blank=True, on_delete=models.SET_NULL)
+    special = models.ForeignKey(
+        Special,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        help_text="The special the card is sold with. Optional for a treasure, required for a random pack: "
+        "every treasure that comes out of the pack is guaranteed to wear it.",
+    )
     special_id: int | None
+    pack_min_rarity = models.FloatField(
+        null=True,
+        blank=True,
+        verbose_name="pack: minimum rarity",
+        help_text="Random pack only. The lowest rarity number that can come out, itself included. In this dex "
+        "a LOWER number is a RARER treasure, so this bound is the rare end of the pack. Leave empty for no "
+        "bound on that side. Example, four packs: 200 here and nothing below for the commonest treasures, then "
+        "75 and 199, then 35 and 74, then 2 and 34 for the rarest, which leaves the treasures at 1 out on "
+        "purpose.",
+    )
+    pack_max_rarity = models.FloatField(
+        null=True,
+        blank=True,
+        verbose_name="pack: maximum rarity",
+        help_text="Random pack only. The highest rarity number that can come out, itself included: the common "
+        "end of the pack. Leave empty for no bound on that side, which reaches up to the commonest treasure "
+        "of the dex. Whatever the range, a treasure that is disabled, not tradeable or at rarity 0 never comes "
+        "out, and the commoner treasures of the range come out more often, as they do when they spawn.",
+    )
     boost = models.ForeignKey(
         "eventshop_app.Boost",
         null=True,
@@ -138,6 +167,37 @@ class MerchantItem(models.Model):
         return self.kind == self.Kind.BOOST
 
     @property
+    def is_pack(self) -> bool:
+        return self.kind == self.Kind.PACK
+
+    def pack_pool(self) -> "models.QuerySet[Ball]":
+        """
+        The treasures a random pack can hand out right now.
+
+        The same rule as the packs of the pack shop and the vote reward: enabled, tradeable and with a rarity
+        above 0, so nothing retired, pack-only or unobtainable slips out of a range that happens to cover it.
+        Both bounds are inclusive and an empty one leaves that side open.
+        """
+        pool = Ball.objects.filter(enabled=True, tradeable=True, rarity__gt=0)
+        if self.pack_min_rarity is not None:
+            pool = pool.filter(rarity__gte=self.pack_min_rarity)
+        if self.pack_max_rarity is not None:
+            pool = pool.filter(rarity__lte=self.pack_max_rarity)
+        return pool
+
+    @property
+    def pack_range_text(self) -> str:
+        """The range of a random pack in words, for the shop and the panel: "rarity 75 to 199"."""
+        low, high = self.pack_min_rarity, self.pack_max_rarity
+        if low is not None and high is not None:
+            return f"rarity {low:g} to {high:g}"
+        if low is not None:
+            return f"rarity {low:g} and above"
+        if high is not None:
+            return f"rarity {high:g} and below"
+        return "any rarity"
+
+    @property
     def paid_in_currency(self) -> bool:
         """Whether this item is paid out of an event pass's wallet rather than in berries."""
         return bool(self.price_currency and self.event_pass_id)
@@ -188,11 +248,32 @@ class MerchantItem(models.Model):
                 errors["boost"] = "An item that sells a boost has to name one."
             if self.ball_id is not None:
                 errors["ball"] = "A boost gives no treasure. Leave this empty."
+        elif self.kind == self.Kind.PACK:
+            if self.special_id is None:
+                errors["special"] = "A random pack has to name the special its treasure is guaranteed to wear."
+            if self.ball_id is not None:
+                errors["ball"] = "A random pack draws its treasure in the rarity range. Leave this empty."
+            if self.boost_id is not None:
+                errors["boost"] = "Only an item of kind boost sells a boost. Leave this empty."
+            if (
+                self.pack_min_rarity is not None
+                and self.pack_max_rarity is not None
+                and self.pack_min_rarity > self.pack_max_rarity
+            ):
+                errors["pack_max_rarity"] = (
+                    "The maximum is below the minimum, so no treasure can ever come out. The minimum is the "
+                    "smaller number: the rare end of the range."
+                )
         else:
             if self.ball_id is None:
                 errors["ball"] = "An item that sells a treasure has to name one."
             if self.boost_id is not None:
                 errors["boost"] = "Only an item of kind boost sells a boost. Leave this empty."
+        if self.kind != self.Kind.PACK:
+            # a range left on a treasure or a boost would be silently ignored, and read as if it did something
+            for bound in ("pack_min_rarity", "pack_max_rarity"):
+                if getattr(self, bound) is not None:
+                    errors[bound] = "Only a random pack reads a rarity range. Leave this empty."
         if self.prize and self.price_currency:
             errors["price_currency"] = (
                 "Give it a price in berries or in a pass's currency, not both. To sell it both ways, make "
