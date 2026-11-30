@@ -193,7 +193,52 @@ avec `/merchant global shop`. La bannière, le texte d'annonce et le happy hour 
 happy hour s'applique aussi bien à un prix en berries qu'à un prix en flocons.
 
 Le script `scripts/setup_christmas_2026.py` fait les trois étapes d'un coup, pour les quatre boosts
-de Noël et pour les cartes de Noël vendues à côté — voir le guide Discord.
+de Noël, pour les cartes de Noël vendues à côté et pour les quatre packs aléatoires — voir le guide
+Discord.
+
+### Un pack aléatoire — un trésor d'une tranche de rareté, toujours avec un special
+
+La même page `Merchant → Merchant items` vend un troisième type d'item. L'acheter donne **un**
+trésor tiré au hasard dans une tranche de rareté, qui porte **à coup sûr** le special choisi sur
+l'item.
+
+| Champ | |
+|---|---|
+| **Kind** | `A random treasure wearing a special` |
+| **Special** | **obligatoire** : le special que porte chaque trésor du pack. Laisse `Ball` et `Boost` vides |
+| **Pack: minimum rarity**, **Pack: maximum rarity** | les deux bouts de la tranche, **tous deux inclus**. L'un ou l'autre peut rester vide : pas de borne de ce côté |
+| **In the range right now** | en lecture seule : combien de trésors la tranche contient aujourd'hui, le plus rare et le plus commun. Apparaît une fois l'item enregistré |
+| **Rarity** | mets `0`, comme pour un boost : c'est le poids dans la rotation aléatoire, pas la rareté de ce qu'il y a dedans |
+| **Prize** ou **Event pass** + **Price in the pass currency**, **Stock**, **Limit per player**, **Time range** | exactement comme pour les autres types |
+
+**Plus le nombre de rareté est bas, plus le trésor est rare.** Le minimum est donc le bout *rare*
+d'un pack, et le maximum son bout *commun*. Les quatre packs de la boutique de Noël, du plus commun
+au plus rare :
+
+| Pack | Minimum | Maximum |
+|---|---|---|
+| les trésors les plus communs | `200` | *(vide)* |
+| | `75` | `199` |
+| | `35` | `74` |
+| les plus rares | `2` | `34` |
+
+Le dernier s'arrête à 2 exprès : les trésors de rareté 1 ne sont dans aucun pack.
+
+Ce qui peut sortir : les trésors **activés** (`enabled`), **échangeables** (`tradeable`) et de
+rareté **supérieure à 0**, dans la tranche. Un trésor désactivé (retiré, ou réservé aux packs et
+aux récompenses) ne sort jamais, même si la tranche le couvre. Dans la tranche, le tirage est
+pondéré par la rareté, comme un spawn : les trésors les plus communs sortent plus souvent. La carte
+reçoit des bonus d'attaque et de vie aléatoires dans les bornes des réglages, comme une carte
+attrapée, et peut être échangée.
+
+**Une tranche qui ne contient aucun trésor ne peut pas être vendue** : le bot refuse l'achat, le
+dit, et ne prend rien. *In the range right now* est l'endroit où tu le vois avant les joueurs. Un
+pack dont le special a été supprimé est refusé de la même façon.
+
+L'achat est une seule transaction : le prix part et la carte est créée ensemble, ou rien ne se
+passe. Il compte comme un achat chez le merchant comme les autres (et comme un achat en boutique
+d'événement quand il est payé dans la monnaie du pass), avec la carte attachée : les quêtes et les
+règles de guerre d'équipage sur les achats le comptent.
 
 ### Lecture
 
@@ -202,6 +247,15 @@ réannoncer. Le bot relit son instantané toutes les 30 secondes, donc un arrêt
 demi-minute.
 
 ---
+
+## Une guerre d'équipages qui paie la monnaie du pass
+
+Un palier de guerre d'équipages peut aussi payer la monnaie du pass : sur le palier, remplir **Pass
+currency** (le montant) et **Pass of that currency** (le pass). Chaque joueur la reçoit dans son propre
+portefeuille au paiement de la guerre, sur un palier d'équipage comme sur un palier de joueur, exactement
+comme les berries ; il n'y a pas de cagnotte d'équipage. Elle est créditée même si le pass est terminé, mais
+la boutique ferme avec les réclamations (`claim until`) : faites payer la guerre avant cette date. Un montant
+sans pass, ou un pass sans monnaie, est refusé à l'enregistrement.
 
 ## Les rôles d'équipage
 

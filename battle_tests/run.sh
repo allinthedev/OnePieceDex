@@ -20,6 +20,7 @@ docker run --rm --network onepiecedex_internal --env-file "$ROOT/.env" \
   -v "$ROOT/battle_equipment:/work/battle_equipment:ro" \
   -v "$ROOT/eventexample:/work/eventexample:ro" \
   -v "$ROOT/battle_tests:/work/battle_tests:ro" \
+  -v "$ROOT/scripts:/work/scripts:ro" \
   -e BALLSDEXBOT_EXTRA_TOML=/work/battle_tests/test-extra.toml \
   -e DJANGO_SETTINGS_MODULE=admin_panel.settings \
   -e PYTHONPATH="/work/admin_panel:/work/src$EXTRAS" \

@@ -190,8 +190,48 @@ Make a shop (`Christmas shop`) and tick the items into it. That is what players 
 `/merchant global shop`. The banner, the announcement text and the happy hour are set here; the
 happy hour applies to a snowflake price just as it does to a berry one.
 
-`scripts/setup_christmas_2026.py` does all three steps at once, for the four Christmas boosts and
-for the Christmas cards sold next to them — see the Discord guide.
+`scripts/setup_christmas_2026.py` does all three steps at once, for the four Christmas boosts, for
+the Christmas cards sold next to them and for the four random packs — see the Discord guide.
+
+### A random pack — one treasure of a rarity range, always with a special
+
+The same `Merchant → Merchant items` page sells a third kind of item. Buying it gives **one**
+treasure drawn at random in a range of rarity, **guaranteed** to wear the special picked on the item.
+
+| Field | |
+|---|---|
+| **Kind** | `A random treasure wearing a special` |
+| **Special** | **required**: the special every treasure of the pack wears. Leave `Ball` and `Boost` empty |
+| **Pack: minimum rarity**, **Pack: maximum rarity** | the two ends of the range, **both included**. Either may stay empty: no bound on that side |
+| **In the range right now** | read-only: how many treasures the range holds today, and its rarest and commonest. Shown once the item is saved |
+| **Rarity** | set `0`, as for a boost: it is the weight of the random rotation, not the rarity of what is inside |
+| **Prize** or **Event pass** + **Price in the pass currency**, **Stock**, **Limit per player**, **Time range** | exactly as for the other kinds |
+
+**A lower rarity number is a rarer treasure.** The minimum is therefore the *rare* end of a pack and
+the maximum its *common* end. The four packs of the Christmas shop, from the commonest to the rarest:
+
+| Pack | Minimum | Maximum |
+|---|---|---|
+| the commonest treasures | `200` | *(empty)* |
+| | `75` | `199` |
+| | `35` | `74` |
+| the rarest | `2` | `34` |
+
+The last one stops at 2 on purpose: the treasures at rarity 1 are in no pack.
+
+What can come out: the treasures that are **enabled**, **tradeable** and have a rarity **above 0**,
+inside the range. A treasure that is disabled (retired, or kept for packs and rewards only) never
+comes out, even when the range covers it. Inside the range the draw is weighted by rarity, like a
+spawn: the commoner treasures come out more often. The card gets random attack and health bonuses
+within the bounds of the settings, like a caught card, and can be traded.
+
+**A range that holds no treasure cannot be sold**: the bot refuses the purchase, says so, and takes
+nothing. *In the range right now* is where you see it before the players do. A pack whose special
+was deleted is refused the same way.
+
+The purchase is one transaction: the price leaves and the card is created together, or neither
+happens. It counts as a merchant purchase like the others (and as an event shop purchase when paid
+in the pass currency), with the card attached, so quests and crew war rules about buying score it.
 
 ### Reading
 
@@ -199,6 +239,14 @@ for the Christmas cards sold next to them — see the Discord guide.
 The bot rebuilds its own picture every thirty seconds, so stopping one is felt within that.
 
 ---
+
+## A crew war paying the pass currency
+
+A rung of a crew war can also pay the pass's currency: on the rung, fill **Pass currency** (the amount) and
+**Pass of that currency** (the pass). Each player receives it in their own wallet when the war is paid out,
+on a crew rung as on a player rung, exactly who gets the berries; there is no crew pot. It is credited even
+if the pass is over by then, but the shop closes with the claims (`claim until`), so have the war paid out
+before that date. An amount with no pass, or a pass that has no currency, is refused when saving.
 
 ## Crew roles
 
