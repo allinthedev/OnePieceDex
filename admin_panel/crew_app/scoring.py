@@ -7,6 +7,7 @@ said it counts, which is what stops a new event type quietly inflating everyone'
 """
 
 import logging
+from contextvars import ContextVar
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -52,6 +53,19 @@ EVENT_SOURCES = {
     Event.SHOP_BUY: Source.SHOP_BUY,
     Event.PACK_BUY: Source.PACK_BUY,
     Event.MERCHANT_BUY: Source.MERCHANT_BUY,
+    Event.AUCTION_SOLD: Source.AUCTION_SOLD,
+    Event.EVENT_SHOP_BUY: Source.EVENT_SHOP_BUY,
+    Event.AUGMENT: Source.AUGMENT,
+    Event.ADVENT_OPEN: Source.ADVENT_OPEN,
+    Event.ADVENT_COMPLETE: Source.ADVENT_COMPLETE,
+    Event.SANTA_JOIN: Source.SANTA_JOIN,
+    Event.SANTA_GIFT: Source.SANTA_GIFT,
+    Event.SANTA_OPEN: Source.SANTA_OPEN,
+    Event.VOTE: Source.VOTE,
+    Event.ACHIEVEMENT_UNLOCK: Source.ACHIEVEMENT_UNLOCK,
+    # HUNT_STONE, HUNT_COMPLETE and BOUNTY_CLAIM are left out on purpose: the hunt and the spawn score
+    # those deeds themselves with `score_quietly`, a line before they dispatch the event, so mapping the
+    # events here would pay every stone, hunt and poster twice
     Event.CURRENCY_STREAK: Source.DAILY_BERRIES,
     Event.PACK_STREAK: Source.DAILY_PACK,
     Event.PACK_WEEKLY: Source.WEEKLY_PACK,
@@ -65,6 +79,12 @@ EVENT_SOURCES = {
 # briefly rather than queried each time. Short enough that an admin changing a war sees it.
 _CACHE_SECONDS = 30
 _CACHE_KEY = "crew_war_live"
+
+# set for as long as the bus is being told that a crew scored. Whatever that announcement sets off (an
+# achievement for reaching 100 war points, a quest about war points paying out) is a consequence of points
+# and not a deed of the player, and must not score in turn: an achievement unlocked by scoring would bring
+# points, which could unlock the next one, and so on down the list
+_announcing: ContextVar[bool] = ContextVar("crew_war_announcing", default=False)
 
 
 def invalidate():
@@ -83,14 +103,7 @@ async def live_war() -> "tuple[CrewWar, dict[str, list[CrewWarRule]]] | None":
     cached = cache.get(_CACHE_KEY)
     if cached is None:
         war = await CrewWar.objects.filter(enabled=True).afirst()
-        rules: dict[str, list[CrewWarRule]] = {}
-        if war is not None:
-            query = CrewWarRule.objects.filter(war=war).select_related("ball", "special", "collector", "tier_level")
-            async for rule in query:
-                rules.setdefault(rule.source, []).append(rule)
-            for found in rules.values():
-                found.sort(key=lambda rule: (-rule.named, -rule.points))
-        cached = (war, rules)
+        cached = (war, await rules_by_source(war) if war is not None else {})
         cache.set(_CACHE_KEY, cached, _CACHE_SECONDS)
     war, rules = cached
     # checked outside the cache so a war reaching its end stops scoring on time rather than
@@ -100,17 +113,37 @@ async def live_war() -> "tuple[CrewWar, dict[str, list[CrewWarRule]]] | None":
     return war, rules
 
 
+async def rules_by_source(war: CrewWar) -> "dict[str, list[CrewWarRule]]":
+    """
+    The rules of a war, by source, each list most-specific first.
+
+    The order is the whole of "the most specific rule wins": a rule naming a character and asking something
+    of the deck comes before one that only names the character, which comes before the rule naming nothing.
+    Between two rules as specific as each other the one worth more comes first, so a deed that fits both is
+    paid the better of the two.
+    """
+    rules: dict[str, list[CrewWarRule]] = {}
+    query = CrewWarRule.objects.filter(war=war).select_related(
+        "ball", "special", "collector", "tier_level", "deck_group"
+    )
+    async for rule in query:
+        rules.setdefault(rule.source, []).append(rule)
+    for found in rules.values():
+        found.sort(key=lambda rule: (-rule.named, -rule.points))
+    return rules
+
+
 def berries_moved(context: EventContext | None) -> int:
     """
     What a deed was worth in berries, for the rules that ask for a minimum.
 
     Different events put the figure in different places — a sale fills `price`, a berry movement
-    fills `amount`, a gift fills `received_currency` — and none of them fills more than one, so
-    the largest is the one that was set.
+    fills `amount`, a gift fills `received_currency`, a battle fills `wager` — and none of them fills
+    more than one, so the largest is the one that was set.
     """
     if context is None:
         return 0
-    return max(context.price, abs(context.amount), context.received_currency)
+    return max(context.price, abs(context.amount), context.received_currency, context.wager)
 
 
 def matching_rule(
@@ -134,13 +167,19 @@ def sources_for(event: Event, context: EventContext) -> tuple[str, ...]:
     The deeds one event counts as. Usually one, and never any for an event nobody scores.
 
     A special treasure is the exception: catching one is a catch like any other and also a catch
-    of a special, so a war can pay for the second without paying twice for every spawn.
+    of a special, so a war can pay for the second without paying twice for every spawn. A battle
+    won with berries at stake is the other one, for the same reason: it is a win, and it is also a
+    win somebody put money on. A separate deed rather than a condition on the win, because a rule's
+    minimum does not fall back to a cheaper rule when it is not met: a minimum on "won a battle"
+    would stop every win played for nothing from scoring at all.
     """
     source = EVENT_SOURCES.get(event)
     if source is None:
         return ()
     if source == Source.CATCH and any(getattr(x, "special_id", None) for x in context.instances):
         return (source, Source.CATCH_SPECIAL)
+    if source == Source.BATTLE_WIN and context.wager > 0:
+        return (source, Source.BATTLE_WAGER_WIN)
     return (source,)
 
 
@@ -190,6 +229,10 @@ async def _announce(player_id: int, points: int, deed: str):
     """Tell the bus a crew was given points. A failure here never undoes the points themselves."""
     if not points:
         return
+    # the bus runs every subscriber in a task of its own, and a task starts with a copy of the context it
+    # was created in: the mark below is therefore seen by everything this announcement sets off, however
+    # deep, and by nothing else
+    token = _announcing.set(True)
     try:
         await bus.dispatch(
             player_id,
@@ -198,6 +241,8 @@ async def _announce(player_id: int, points: int, deed: str):
         )
     except Exception:
         log.exception("crew war: could not announce %s points for player %s", points, player_id)
+    finally:
+        _announcing.reset(token)
 
 
 async def taken_today(war: CrewWar, player_id: int, rule: CrewWarRule) -> int:
@@ -257,6 +302,9 @@ async def score_quietly(player_id: int, source: str) -> int:
 
 async def handle_event(player_id: int, event: Event, context: EventContext, channel_id: int | None):
     """Subscriber of the game event bus."""
+    if _announcing.get():
+        # this event only exists because a crew was just given points: see `_announcing`
+        return
     for source in sources_for(event, context):
         try:
             await score(player_id, source, context=context)
@@ -339,7 +387,9 @@ async def last_gain(war: CrewWar, player_id: int) -> CrewWarEntry | None:
     return (
         await _entries(war)
         .filter(player_id=player_id)
-        .select_related("rule", "rule__ball", "rule__special", "rule__collector", "rule__tier_level")
+        .select_related(
+            "rule", "rule__ball", "rule__special", "rule__collector", "rule__tier_level", "rule__deck_group"
+        )
         .order_by("-created_at")
         .afirst()
     )

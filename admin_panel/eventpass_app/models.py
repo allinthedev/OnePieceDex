@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from achievement_app.models import AchievementCategory, TimeUnit
 from collector_app.models import Collector, CollectorTierLevel
+from crew_app.deck_conditions import DeckConditions
 from currency_app.models import Item
 from django.conf import settings as django_settings
 from django.core.exceptions import ValidationError
@@ -111,6 +112,8 @@ class QuestType(models.TextChoices):
     AUGMENT = "augment", "Augment treasures"
     COLLECTIBLE_BUY = "collectible_buy", "Buy collectibles"
     VOTE = "vote", "Vote for the bot"
+    BATTLE_OPPONENTS = "battle_opponents", "Win battles against different players"
+    BATTLE_CAPACITY = "battle_capacity", "Use Capacities in battles"
 
 
 # what a player owns, holds, has completed or ranks at: theirs alone, and never a crew's running total
@@ -850,7 +853,8 @@ class Quest(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         related_name="+",
-        help_text="Only count this treasure. Leave empty for any.",
+        help_text="Only count this treasure. Leave empty for any. On a battle quest it is a character that "
+        "has to be in the player's deck: Nami here asks for a battle fought with Nami in the team.",
     )
     ball_id: int | None
     special = models.ForeignKey(
@@ -871,16 +875,22 @@ class Quest(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         related_name="+",
-        help_text="Only count treasures of this group. Leave empty for any.",
+        help_text="Only count treasures of this group. Leave empty for any. On a battle quest EVERY character "
+        "of the player's deck has to belong to it: Marines here asks for a team of Marines and nothing else.",
     )
     group_id: int | None
     min_rarity = models.FloatField(
         null=True,
         blank=True,
-        help_text="Lowest rarity value counted. A lower value is rarer: 50 leaves out everything rarer than T50.",
+        help_text="Lowest rarity value counted. A lower value is rarer: 50 leaves out everything rarer than T50. "
+        "On a battle quest every character of the deck has to be at or above it: 20 asks for a team with "
+        "nothing rarer than T20.",
     )
     max_rarity = models.FloatField(
-        null=True, blank=True, help_text="Highest rarity value counted: 60 keeps T60 and everything rarer."
+        null=True,
+        blank=True,
+        help_text="Highest rarity value counted: 60 keeps T60 and everything rarer. On a battle quest every "
+        "character of the deck has to be at or below it: 20 asks for a team of T20 or rarer only.",
     )
     min_attack_bonus = models.IntegerField(null=True, blank=True, help_text="Minimum attack bonus, in percent.")
     min_health_bonus = models.IntegerField(null=True, blank=True, help_text="Minimum health bonus, in percent.")
@@ -903,7 +913,10 @@ class Quest(models.Model):
         default=False,
     )
     min_currency = models.PositiveBigIntegerField(
-        null=True, blank=True, help_text="Each action must move at least this many berries to count."
+        null=True,
+        blank=True,
+        help_text="Each action must move at least this many berries to count. On a battle quest the berries "
+        "are the wager each player staked: 5000 asks for a battle with at least 5,000 on the table.",
     )
     must_receive_treasure = models.BooleanField(
         default=False, help_text="Only count trades where the player receives at least one treasure."
@@ -1011,6 +1024,62 @@ class Quest(models.Model):
         help_text="Only count a battle where the player lost at most this many treasures. 0 asks for a flawless "
         "win. A forfeit always counts as one loss.",
     )
+    min_deck_size = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="characters in the deck, at least",
+        help_text="Only count a battle the player fought with at least this many characters. Example: 5 asks "
+        "for a team of five or more.",
+    )
+    max_deck_size = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="characters in the deck, at most",
+        help_text="Only count a battle the player fought with at most this many characters. Example: 3 asks "
+        "for a win with three characters or fewer, 1 for a win with a single one.",
+    )
+    rarer_opponent = models.BooleanField(
+        verbose_name="only against a rarer deck",
+        default=False,
+        help_text="Only count a battle against a deck rarer than the player's own. The two decks are compared "
+        "on the AVERAGE rarity value of their characters, and the opponent's has to be strictly lower, a "
+        "lower value being rarer. Example: a team averaging 60 that beats a team averaging 25 counts; the "
+        "other way round, or two teams of the same average, does not.",
+    )
+    max_heals = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="heals at most",
+        help_text="Only count a battle where the player healed at most this many times. Example: 0 asks for "
+        "a fight without a single heal.",
+    )
+    max_items = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="battle shop items at most",
+        help_text="Only count a battle where the player used at most this many items of the battle shop. "
+        "Example: 0 asks for a fight with no item at all.",
+    )
+    in_season = models.BooleanField(
+        verbose_name="only during a battle season",
+        default=False,
+        help_text="Only count a battle fought while a battle season was running, whichever it was. Example: "
+        "tick it on a quest that should only move while the staff run a season.",
+    )
+    season_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="battle season (id)",
+        help_text="Only count a battle fought in this one battle season, named by the ID shown in the list of "
+        "seasons of the panel. Example: 3. Leave empty for any season, or for no season at all.",
+    )
+    season_boosted = models.BooleanField(
+        verbose_name="only with a deck the season touches",
+        default=False,
+        help_text="Only count a battle where at least one of the player's characters was touched by a "
+        "modifier of the running season. Example: during a season boosting the Marines, it asks players to "
+        "field a Marine.",
+    )
 
     # -- how the quest behaves, rather than what it counts
     after = models.ManyToManyField(
@@ -1060,6 +1129,12 @@ class Quest(models.Model):
             raise ValidationError({"tier": "This tier belongs to another pass."})
         if self.min_rarity is not None and self.max_rarity is not None and self.min_rarity > self.max_rarity:
             raise ValidationError({"max_rarity": "The maximum rarity must be above the minimum."})
+        if (
+            self.min_deck_size is not None
+            and self.max_deck_size is not None
+            and self.min_deck_size > self.max_deck_size
+        ):
+            raise ValidationError({"max_deck_size": "The largest deck must be at least as big as the smallest."})
         if self.draw_treasure:
             if self.type not in self.DRAWABLE:
                 raise ValidationError(
@@ -1130,6 +1205,18 @@ class Quest(models.Model):
             if group is not None and group._ball_ids:
                 return len(group._ball_ids)
         return max(self.target, 1)
+
+    @property
+    def deck_conditions(self) -> DeckConditions:
+        """
+        What a battle quest asks of the deck the player fought with, in the shape shared with the crew wars.
+
+        The treasure filters are read differently on a battle: the treasure is a character that has to be in
+        the deck, while the group and the two rarity bounds have to hold for every character of it.
+        """
+        return DeckConditions(
+            ball_id=self.ball_id, group_id=self.group_id, min_rarity=self.min_rarity, max_rarity=self.max_rarity
+        )
 
     @property
     def cached_ball(self) -> Ball | None:

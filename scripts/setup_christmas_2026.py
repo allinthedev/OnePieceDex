@@ -30,7 +30,7 @@ Environment:
 
 The figures are a starting point, not a balance carved in stone: every one of them is a field of the panel.
 What sets the pace is the pass. It hands out about 2,100 snowflakes to a player who only does what each step
-requires, and close to 6,000 to one who does everything every day.
+requires, and close to 6,800 to one who does everything every day.
 """
 
 import os
@@ -241,6 +241,9 @@ RULES = [
     (Source.BOSS_WIN, 50, 0, 0, None),
     (Source.BOSS_PLAYED, 10, 0, 0, None),
     (Source.BATTLE_WIN, 5, 25, 0, None),
+    # on top of the win itself: a win with 5,000 berries or more staked pays 5 + 5. The minimum is what keeps
+    # two friends from passing one berry back and forth
+    (Source.BATTLE_WAGER_WIN, 5, 15, 5_000, None),
     (Source.BATTLE_PLAYED, 2, 10, 0, None),
     (Source.CRAFT, 30, 90, 0, "Elemental"),
     (Source.CRAFT, 15, 60, 0, None),
@@ -251,7 +254,11 @@ RULES = [
     (Source.TRADE, 3, 15, 0, None),
     (Source.GIFT, 1, 5, 0, None),
     (Source.MERCHANT_BUY, 5, 20, 0, None),
+    # a purchase paid in snowflakes is a merchant purchase too: it scores the line above and this one, 8 in all
+    (Source.EVENT_SHOP_BUY, 3, 15, 0, None),
     (Source.AUCTION_WON, 5, 20, 10_000, None),
+    (Source.AUCTION_SOLD, 5, 20, 10_000, None),
+    (Source.AUGMENT, 3, 15, 0, None),
     (Source.SHOP_BUY, 3, 15, 0, None),
     (Source.PACK_BUY, 3, 15, 0, None),
     (Source.AUCTION_CREATE, 2, 10, 10_000, None),
@@ -261,6 +268,18 @@ RULES = [
     (Source.PLAYED, 10, 10, 0, None),
     (Source.DAILY_BERRIES, 5, 5, 0, None),
     (Source.DAILY_PACK, 5, 5, 0, None),
+    # the calendar: one door a day scores, however many are bought open with /advent catchup. The last door
+    # opens on the 25th and this war ends on the 19th, so the line for the whole calendar pays nothing unless
+    # the war is moved or extended: it is here so that a war that does run over Christmas has it priced
+    (Source.ADVENT_OPEN, 5, 5, 0, None),
+    (Source.ADVENT_COMPLETE, 100, 0, 0, None),
+    # the Secret Santa: each step happens once, the caps only say so. Wrapping is the one that costs a card
+    (Source.SANTA_JOIN, 10, 10, 0, None),
+    (Source.SANTA_GIFT, 30, 30, 0, None),
+    (Source.SANTA_OPEN, 10, 10, 0, None),
+    # a vote is allowed every twelve hours
+    (Source.VOTE, 5, 10, 0, None),
+    (Source.ACHIEVEMENT_UNLOCK, 10, 30, 0, None),
 ]
 
 Scope = CrewWarReward.Scope
@@ -659,6 +678,11 @@ try:
                     special=None,
                     collector=None,
                     tier_level=tier,
+                    # named so that a rule asking something of the deck, added by hand in the panel, is never
+                    # taken for the plain rule of its deed
+                    deck_group=None,
+                    deck_min_rarity=None,
+                    deck_max_rarity=None,
                     defaults={"points": points, "daily_cap": cap, "minimum_value": minimum},
                 )
                 if not fresh_rule:

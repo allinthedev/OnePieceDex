@@ -16,6 +16,7 @@ from typing import Any
 from achievement_app.models import AchievementCategory, TimeUnit
 from collector_app.models import Collector, CollectorTierLevel
 from currency_app.models import Item
+from django.apps import apps
 from django.db import models
 from django.utils.dateparse import parse_datetime
 from merchant_app.models import MerchantItem
@@ -122,8 +123,15 @@ ALIASES = {
     "category": "achievement_category",
     "place": "max_place",
     "unit": "time_unit",
+    "season": "season_id",
 }
 FILTER_NAMES = set(PARAMETER_FIELDS) | set(ALIASES)
+
+# the settings of the battle quests, checked when the file is read: a typo here ("max_heals": "none") would
+# otherwise be saved as it is and only show as a quest nobody can complete. The figure is the lowest value
+# that means something: no deck holds fewer than one character, while "at most 0 heals" is the whole point
+WHOLE_NUMBERS = {"min_deck_size": 1, "max_deck_size": 1, "max_heals": 0, "max_items": 0, "season_id": 1}
+SWITCHES = ("rarer_opponent", "in_season", "season_boosted")
 
 
 class PassLoader:
@@ -400,7 +408,8 @@ class PassLoader:
             if field_name not in definition.fields:
                 self.errors.append(f'{where}: a "{definition.type.label}" quest has no "{key}" setting.')
                 continue
-            fields[field_name] = self._filter_value(field_name, value)
+            fields[field_name] = self._filter_value(field_name, value, where, key)
+        self._check_ranges(fields, where)
 
         measure = data.get("measure", definition.measures[0])
         if measure not in definition.measures:
@@ -473,7 +482,53 @@ class PassLoader:
         self._chains.append((quest, list(after)))
         return quest
 
-    def _filter_value(self, field_name: str, value: Any) -> Any:
+    def _check_ranges(self, fields: dict[str, Any], where: str) -> None:
+        """
+        Two bounds the wrong way round make a quest nothing can ever count for, which the file should say
+        rather than the players. Only compared when both are numbers: a value already refused is left alone.
+        """
+        for low, high, what in (
+            ("min_rarity", "max_rarity", "rarity"),
+            ("min_deck_size", "max_deck_size", "deck size"),
+        ):
+            smallest, largest = fields.get(low), fields.get(high)
+            if not isinstance(smallest, int | float) or not isinstance(largest, int | float):
+                continue
+            if smallest > largest:
+                self.errors.append(
+                    f"{where}: {low} ({smallest:g}) is above {high} ({largest:g}), so no {what} fits both."
+                    + (
+                        " A lower rarity number is a rarer treasure: min_rarity is the rarest allowed, "
+                        "max_rarity the most common."
+                        if what == "rarity"
+                        else ""
+                    )
+                )
+
+    def _number(self, field_name: str, value: Any, where: str, key: str) -> int | None:
+        """A whole number at or above the lowest value that means something for this setting."""
+        lowest = WHOLE_NUMBERS[field_name]
+        # a boolean is a number to Python, and "max_heals": true is not "at most one heal"
+        if isinstance(value, bool) or not isinstance(value, int) or value < lowest:
+            self.errors.append(f'{where}: "{key}" is a whole number, {lowest} or more, not {value!r}.')
+            return None
+        if field_name == "season_id" and apps.is_installed("battle_app"):
+            # only checked where the battle package is installed: without it there is no table to look in,
+            # and the quest could not progress anyway, which the integration check already says
+            if not apps.get_model("battle_app", "BattleSeason").objects.filter(pk=value).exists():
+                self.errors.append(
+                    f"{where}: no battle season has the id {value}. The ids are in the list of seasons of the panel."
+                )
+        return value
+
+    def _filter_value(self, field_name: str, value: Any, where: str = "The quest", key: str = "") -> Any:
+        if field_name in WHOLE_NUMBERS:
+            return self._number(field_name, value, where, key or field_name)
+        if field_name in SWITCHES:
+            if not isinstance(value, bool):
+                self.errors.append(f'{where}: "{key or field_name}" is true or false, not {value!r}.')
+                return False
+            return value
         match field_name:
             case "ball":
                 return self._ball(value)

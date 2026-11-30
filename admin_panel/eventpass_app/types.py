@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from crew_app.deck_conditions import RARITY_SCALE, describe
+
 from ballsdex.core.game_events import Event
 from settings.models import settings
 
@@ -50,6 +52,31 @@ ROYALE_PAIRS = {
     QuestType.ROYALE_BOUNTY: (Event.ROYALE_BOUNTY, Event.ROYALE_WAR_BOUNTY),
 }
 ROYALE_FILTERS = ("in_crew_war",)
+# what a battle quest can ask, all of it combined: the deck the player brought (`ball` is a character that has
+# to be in it, while `group` and the rarity bounds hold for every character of it), who they faced, how the
+# fight went, what was at stake (`min_currency` is the wager) and which season it was fought in
+BATTLE_FILTERS = (
+    "ball",
+    "group",
+    "min_rarity",
+    "max_rarity",
+    "min_deck_size",
+    "max_deck_size",
+    "rarer_opponent",
+    "max_lost",
+    "max_heals",
+    "max_items",
+    "min_currency",
+    "in_season",
+    "season_id",
+    "season_boosted",
+)
+BATTLE_HELP = (
+    " Every setting below narrows the battles that count, and they all combine: a character that has to be "
+    "in the deck (treasure), a team made up entirely of one group or of one rarity range (group, rarity), the "
+    "size of the deck, a rarer deck on the other side, treasures lost, heals and battle shop items used, the "
+    "berries staked (minimum berries), and the battle season. Rarity runs backwards: a lower number is rarer."
+)
 # everything that can change what a player owns, for the goals counting a collection instead of an action
 COLLECTION_EVENTS = frozenset({Event.CATCH, Event.OBTAIN, Event.SYNC})
 
@@ -225,14 +252,82 @@ def _losses(quest: Quest) -> str:
     return f" losing at most {quest.max_lost} {_plural(quest.max_lost, settings.collectible_name)}"
 
 
+def _deck_size(quest: Quest) -> str:
+    smallest, largest = quest.min_deck_size, quest.max_deck_size
+    if smallest is not None and largest is not None:
+        if smallest == largest:
+            return f"with a deck of exactly {smallest} {_plural(smallest, 'character')}"
+        return f"with a deck of {smallest} to {largest} characters"
+    if largest is not None:
+        return f"with a deck of at most {largest} {_plural(largest, 'character')}"
+    if smallest is not None:
+        return f"with a deck of at least {smallest} {_plural(smallest, 'character')}"
+    return ""
+
+
+def _at_most(limit: int | None, nothing: str, some: str) -> str:
+    """A ceiling on something done during the fight: "without healing", "healing at most 2 times"."""
+    if limit is None:
+        return ""
+    return nothing if limit == 0 else some.format(limit, _plural(limit, "time"))
+
+
+def _battle_conditions(quest: Quest) -> str:
+    """
+    Everything a battle quest asks beyond the fight itself, as the tail of its sentence.
+
+    The deck conditions come from the module shared with the crew wars, so a quest and a war rule asking the
+    same thing say it in the same words. Every phrase about rarity says which way the scale runs.
+    """
+    ball, group = quest.cached_ball, quest.cached_group
+    phrases = describe(
+        quest.deck_conditions, ball_name=ball.country if ball else "", group_name=group.name if group else ""
+    )
+    phrases.append(_deck_size(quest))
+    if quest.rarer_opponent:
+        phrases.append(f"against a deck rarer than yours on average ({RARITY_SCALE})")
+    phrases.append(_losses(quest).strip())
+    phrases.append(_at_most(quest.max_heals, "without healing", "healing at most {} {}"))
+    phrases.append(
+        _at_most(
+            quest.max_items,
+            "without using an item of the battle shop",
+            "using items of the battle shop at most {} {}",
+        )
+    )
+    if quest.min_currency:
+        phrases.append(f"with at least {_berries(quest.min_currency)} staked")
+    if quest.season_id:
+        phrases.append(f"during battle season #{quest.season_id}")
+    elif quest.in_season:
+        phrases.append("during a battle season")
+    if quest.season_boosted:
+        phrases.append("with a character the season's modifiers apply to")
+    phrases = [phrase for phrase in phrases if phrase]
+    return f" {', '.join(phrases)}" if phrases else ""
+
+
 def _describe_battle(quest: Quest) -> str:
     count = quest.target
-    return f"Win {count if count > 1 else 'a'} {_plural(count, 'battle')}{_losses(quest)}."
+    return f"Win {count if count > 1 else 'a'} {_plural(count, 'battle')}{_battle_conditions(quest)}."
 
 
 def _describe_battle_played(quest: Quest) -> str:
     count = quest.target
-    return f"Take part in {count} {_plural(count, 'battle')}{_losses(quest)}."
+    return f"Take part in {count} {_plural(count, 'battle')}{_battle_conditions(quest)}."
+
+
+def _describe_battle_opponents(quest: Quest) -> str:
+    count = quest.target
+    who = "a player" if count == 1 else f"{count} different players"
+    return f"Win a battle against {who}{_battle_conditions(quest)}."
+
+
+def _describe_battle_capacity(quest: Quest) -> str:
+    count = quest.target
+    where = _battle_conditions(quest)
+    battles = f", in battles fought{where}" if where else " in battles"
+    return f"Use a Capacity{_times(count)}{battles}."
 
 
 def _describe_give(quest: Quest) -> str:
@@ -614,10 +709,11 @@ TYPES: dict[str, TypeDefinition] = {
         TypeDefinition(
             QuestType.BATTLE_WIN,
             frozenset({Event.BATTLE_WIN}),
-            ("max_lost",),
+            BATTLE_FILTERS,
             "Number of battles won",
             "Counts the battles the player wins. Set the treasures lost at most to 0 to ask for a flawless win; "
-            "a forfeit always counts as one loss, so a fight that never reached its end is never flawless.",
+            "a forfeit always counts as one loss, so a fight that never reached its end is never flawless."
+            + BATTLE_HELP,
             _describe_battle,
             integration=BATTLES,
             filters_instances=False,
@@ -909,12 +1005,36 @@ TYPES: dict[str, TypeDefinition] = {
         TypeDefinition(
             QuestType.BATTLE_PLAYED,
             frozenset({Event.BATTLE_PLAYED}),
-            ("max_lost",),
+            BATTLE_FILTERS,
             "Number of battles played",
             "Counts the battles the player takes part in, won or lost, so a small deck is not shut out of the "
             "pass. Set the treasures lost at most to ask for a clean fight; a battle given up counts as one "
-            "loss for both players, so forfeiting is never a clean fight.",
+            "loss for both players, so forfeiting is never a clean fight." + BATTLE_HELP,
             _describe_battle_played,
+            integration=BATTLES,
+            filters_instances=False,
+            knows_server=False,
+        ),
+        TypeDefinition(
+            QuestType.BATTLE_OPPONENTS,
+            frozenset({Event.BATTLE_WIN}),
+            BATTLE_FILTERS,
+            "Number of different players beaten",
+            "Counts the people the player beats, each one only once however many times they beat them: the "
+            "battle quest two friends cannot farm between them." + BATTLE_HELP,
+            _describe_battle_opponents,
+            integration=BATTLES,
+            filters_instances=False,
+            knows_server=False,
+        ),
+        TypeDefinition(
+            QuestType.BATTLE_CAPACITY,
+            frozenset({Event.BATTLE_PLAYED}),
+            BATTLE_FILTERS,
+            "Number of Capacities used",
+            "Counts the Capacities the player's characters use, added up over the battles they take part in, "
+            "won or lost: a battle with three Capacities used moves the quest by three." + BATTLE_HELP,
+            _describe_battle_capacity,
             integration=BATTLES,
             filters_instances=False,
             knows_server=False,

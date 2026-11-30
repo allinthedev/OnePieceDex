@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from achievement_app.models import DAYS_PER_UNIT, PlayerAchievementStats
+from crew_app.deck_conditions import deck_matches, faced_rarer_deck
 from django.db.models import F, Q
 from django.db.models.expressions import RawSQL
 from django.utils import timezone
@@ -616,7 +617,8 @@ class EventPassEngine:
         if quest.partner_discord_id and context.partner_discord_id != quest.partner_discord_id:
             return False
         if quest.min_currency:
-            moved = abs(context.amount) or abs(context.price) or context.received_currency
+            # a battle moves nothing until it is over: what its minimum is held against is the stake
+            moved = abs(context.amount) or abs(context.price) or context.received_currency or context.wager
             if moved < quest.min_currency:
                 return False
         if definition and definition.filters_instances and context.instances:
@@ -756,9 +758,17 @@ class EventPassEngine:
                 return Increment(1)
 
             case QuestType.BATTLE_WIN | QuestType.BATTLE_PLAYED:
-                if quest.max_lost is not None and context.lost_count > quest.max_lost:
+                return Increment(1) if self._battle_counts(quest, context) else None
+
+            case QuestType.BATTLE_OPPONENTS:
+                if not self._battle_counts(quest, context):
                     return None
-                return Increment(1)
+                return Distinct(context.partner_discord_id) if context.partner_discord_id else None
+
+            case QuestType.BATTLE_CAPACITY:
+                if not context.capacities_used or not self._battle_counts(quest, context):
+                    return None
+                return Increment(context.capacities_used)
 
             case QuestType.BOSS_PLAYED | QuestType.BOSS_WIN:
                 if quest.measure == Measure.AMOUNT:
@@ -832,6 +842,40 @@ class EventPassEngine:
                     return None
                 return Distinct(context.partner_discord_id) if context.partner_discord_id else None
         return None
+
+    @staticmethod
+    def _battle_counts(quest: Quest, context: EventContext) -> bool:
+        """
+        Whether this battle is one the quest asked for. Every condition set has to hold; none set, every
+        battle counts, which is what a battle quest was before it could ask for anything.
+
+        The stake (`min_currency`) is not here: it is held against the wager in `_matches`, with the other
+        minimum amounts.
+        """
+        if quest.max_lost is not None and context.lost_count > quest.max_lost:
+            return False
+        if quest.max_heals is not None and context.heals_used > quest.max_heals:
+            return False
+        if quest.max_items is not None and context.items_used > quest.max_items:
+            return False
+        if quest.min_deck_size is not None or quest.max_deck_size is not None:
+            # a battle that does not say how big the deck was has not shown it was small enough
+            if not context.deck_size:
+                return False
+            if quest.min_deck_size is not None and context.deck_size < quest.min_deck_size:
+                return False
+            if quest.max_deck_size is not None and context.deck_size > quest.max_deck_size:
+                return False
+        if quest.season_id:
+            if context.season_id != quest.season_id:
+                return False
+        elif quest.in_season and context.season_id is None:
+            return False
+        if quest.season_boosted and not context.season_boosted:
+            return False
+        if quest.rarer_opponent and not faced_rarer_deck(context.instances, context.opponent_ball_ids):
+            return False
+        return deck_matches(quest.deck_conditions, context.instances, context.deck_size)
 
     @staticmethod
     def _right_royale(quest: Quest, event: Event) -> bool:

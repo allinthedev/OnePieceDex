@@ -15,7 +15,7 @@ fill a Secret Santa parcel, and they can be given to your crew.
 - **`/daily`** — your usual daily berries now come with snowflakes on top, for as long as the event
   runs. Nothing to do differently.
 - **The Christmas pass** — most of them. Its quests hand out about 2,100 snowflakes if you only do
-  what each step requires, and close to 6,000 if you do everything, every day.
+  what each step requires, and close to 6,800 if you do everything, every day.
 
 **Where to check**
 
@@ -41,7 +41,7 @@ berries guards these.
 /pass view
 ```
 
-Six steps, close to a hundred quests, from December 1st to the 26th. The first step is a tour of
+Six steps, close to a hundred and twenty quests, from December 1st to the 26th. The first step is a tour of
 the commands. The second opens when that tour is done, the third on the 5th once the second is
 finished. The last three open on a date, once you have finished enough quests: the 12th (20
 quests), the 18th (34) and the 23rd (48).
@@ -51,6 +51,10 @@ quests), the 18th (34) and the 23rd (48).
   a tier.
 - Rewards can be claimed until **January 5th**, ten days after the event ends.
 - The last step lets you **choose** your reward among three. Pick it on `/pass view`.
+- Some battle quests ask **how** you win: with a given character or a whole team from one group, with a
+  small deck, without healing, against several different players. When one names a rarity, remember the
+  scale runs backwards: the **lower** the number, the **rarer** the treasure. "T20 or rarer" is rarity 20
+  and below, "T100 or more common" is rarity 100 and above, and it has to hold for your whole team.
 
 Finish every tier and the pass hands over its final reward.
 
@@ -218,8 +222,10 @@ shop stays open until January 5th, so snowflakes won on the last day can still b
 ```
 
 **The Winter War** runs from December 12th to the 19th, 19:00 UTC. Whatever you catch, craft, trade
-or win scores for the crew you are in. Players are paid by the points they brought, crews by the
-place they finish, and you need a crew for any of it to count.
+or win scores for the crew you are in, and so do the day's advent door, a vote, an achievement, your
+Secret Santa parcel, an augment, a sale at the auction house and a battle won with at least 5,000
+berries staked. Players are paid by the points they brought, crews by the place they finish, and you
+need a crew for any of it to count.
 
 **Wanted posters** go up seven times over the month. Each names one treasure: the first player to
 catch it takes the berries, from 50,000 on the first poster to 500,000 on the last.

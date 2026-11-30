@@ -1,7 +1,7 @@
 {
   "name": "Christmas 2026",
   "emoji": "🎄",
-  "description": "Snow on the deck, a calendar on the mast, a parcel with your name on it and a war between the crews. Six steps, close to a hundred quests, and a month of snowflakes to spend before the sleigh leaves on the 26th.",
+  "description": "Snow on the deck, a calendar on the mast, a parcel with your name on it and a war between the crews. Six steps, close to a hundred and twenty quests, and a month of snowflakes to spend before the sleigh leaves on the 26th.",
   "colour": "#C8102E",
   "starts_at": "2026-12-01T00:01:00Z",
   "ends_at": "2026-12-26T23:59:00Z",
@@ -19,7 +19,7 @@
     "berries": 30000
   },
   "final_message": "Every step climbed, every door opened, every crew fed. The old man with the white beard came down the chimney himself. Merry Christmas, and mind the ice. 🎅",
-  "notes": "Christmas 2026 event pass, 1 to 26 December, claims open until 5 January. 98 quests in six steps. Before it goes live: (1) the Christmas 2026 special needs its artwork and a rarity above 0, or no catch-a-Christmas quest can be done; (2) run scripts/setup_christmas_2026.py, which creates what the quests lean on: the Christmas shop (boosts and Christmas cards, sold for snowflakes), the advent calendar, the Winter War, the wanted posters and the hunt; (3) the same special has to be picked in the Secret Santa and the sleigh in the admin. The pass loads as a DRAFT: only staff see it on /pass view until it is set Active. How it is built: the first step is a tour of the commands and pays almost nothing. Steps 1 and 2 ask for the step before; steps 3 to 5 open on a date once enough quests are done (20, 34, 48), so that a feature that is not running (no war, no hunt, no boss) can never lock a player out of the rest. For the same reason only the quests a player can always do alone are mandatory: catching, the calendar, the daily claim, favourites, being in a crew. Everything that needs a feature, a partner or luck is optional and pays more. Nine quests are hidden and never count towards a step. Two come back every day and one every week. Snowflakes handed out: about 2100 on the mandatory path with the daily claim, up to about 5860 for a player who does everything every day, against shop prices from 60 to 2500. Advent catch-up counts towards the door quests, except Every Door on Its Day, which asks for 20 doors opened on their own day and is optional for that reason. The step 5 reward is a choice of one legend among three; the player picks it on /pass view, whenever they want before the claims close.",
+  "notes": "Christmas 2026 event pass, 1 to 26 December, claims open until 5 January. 118 quests in six steps. Before it goes live: (1) the Christmas 2026 special needs its artwork and a rarity above 0, or no catch-a-Christmas quest can be done; (2) run scripts/setup_christmas_2026.py, which creates what the quests lean on: the Christmas shop (boosts and Christmas cards, sold for snowflakes), the advent calendar, the Winter War, the wanted posters and the hunt; (3) the same special has to be picked in the Secret Santa and the sleigh in the admin. The pass loads as a DRAFT: only staff see it on /pass view until it is set Active. How it is built: the first step is a tour of the commands and pays almost nothing. Steps 1 and 2 ask for the step before; steps 3 to 5 open on a date once enough quests are done (20, 34, 48), so that a feature that is not running (no war, no hunt, no boss) can never lock a player out of the rest. For the same reason only the quests a player can always do alone are mandatory: catching, the calendar, the daily claim, favourites, being in a crew. Everything that needs a feature, a partner or luck is optional and pays more. Eleven quests are hidden and never count towards a step. Two come back every day and one every week. Snowflakes handed out: about 2100 on the mandatory path with the daily claim, up to about 6780 for a player who does everything every day, against shop prices from 60 to 2500. Advent catch-up counts towards the door quests, except Every Door on Its Day, which asks for 20 doors opened on their own day and is optional for that reason. The step 5 reward is a choice of one legend among three; the player picks it on /pass view, whenever they want before the claims close. Battles: sixteen quests ask something of the battle itself, with the conditions a battle quest can carry: a character that has to be in the deck (The Reindeer Fights), a team made up entirely of one group (The Whole Crew Fights), the rarity of the whole team in both directions (Common Folk, every rarity at 100 or above; Only the Finest, every rarity at 20 or below), the size of the deck (Snowball Duel, One Against All), a deck rarer than one's own on average (David in the Snow), no heal and no item of the battle shop (No Doctor in the House, Three Against the Storm), a wager (Stakes on Ice), different opponents (Different Snowmen, Seven Snowmen), Capacities used (A Capacity for Trouble, Capacity Crowd) and the battle season (Fighting Season, Blessed by the Season). All of them are optional or hidden: a battle needs somebody to fight, and the two about the season only move while the staff run a battle season. Rarity runs backwards, a lower number is a rarer treasure, and every description that names a rarity says so. Four more optional quests use types the pass left aside: A Little Sharper (augment), Sold! (auction_sold), Seven Parcels (pack_streak) and Frozen Assets (catch_currency).",
   "tiers": [
     {
       "name": "Deck the Deck",
@@ -369,6 +369,17 @@
           }
         },
         {
+          "name": "Snowball Duel",
+          "emoji": "🤾",
+          "description": "Take part in a battle with a deck of three characters or fewer. A small team throws just as hard.",
+          "type": "battle_played",
+          "max_deck_size": 3,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20
+          }
+        },
+        {
           "name": "Blizzard Runner",
           "emoji": "🌬️",
           "description": "",
@@ -599,6 +610,52 @@
           "description": "The weekly pack, every week of the event.",
           "type": "pack_weekly",
           "reset": "weekly",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20
+          }
+        },
+        {
+          "name": "The Reindeer Fights",
+          "emoji": "🦌",
+          "description": "Win a battle with Tony Tony Chopper in your deck. He is a doctor, not a pet.",
+          "type": "battle_win",
+          "ball": "Tony Tony Chopper",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30,
+            "berries": 3000
+          }
+        },
+        {
+          "name": "No Doctor in the House",
+          "emoji": "🩹",
+          "description": "Win two battles without healing once.",
+          "type": "battle_win",
+          "goal": 2,
+          "max_heals": 0,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30,
+            "berries": 2500
+          }
+        },
+        {
+          "name": "A Capacity for Trouble",
+          "emoji": "✨",
+          "description": "Use a Capacity five times in battle, over as many battles as it takes, won or lost.",
+          "type": "battle_capacity",
+          "goal": 5,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 25
+          }
+        },
+        {
+          "name": "A Little Sharper",
+          "emoji": "🔧",
+          "description": "Augment a treasure with /augment.",
+          "type": "augment",
           "announce": "ephemeral",
           "reward": {
             "currency": 20
@@ -894,6 +951,69 @@
           }
         },
         {
+          "name": "The Whole Crew Fights",
+          "emoji": "🏴‍☠️",
+          "description": "Win two battles with a team made up entirely of Straw Hats. One outsider in the deck and it does not count.",
+          "type": "battle_win",
+          "goal": 2,
+          "group": "Straw Hats",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50,
+            "berries": 4000
+          }
+        },
+        {
+          "name": "Different Snowmen",
+          "emoji": "⛄",
+          "description": "Win a battle against three different players. Beating the same one three times counts once.",
+          "type": "battle_opponents",
+          "goal": 3,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50,
+            "berries": 4000
+          }
+        },
+        {
+          "name": "Common Folk",
+          "emoji": "🧤",
+          "description": "Win two battles with a team of T100 or more common characters only: every rarity at 100 or above. The lower the number, the rarer the treasure, so this one keeps the rare cards on the bench.",
+          "type": "battle_win",
+          "goal": 2,
+          "min_rarity": 100,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40,
+            "berries": 3000
+          }
+        },
+        {
+          "name": "Stakes on Ice",
+          "emoji": "💰",
+          "description": "Win a battle with at least 5,000 berries staked.",
+          "type": "battle_win",
+          "min_currency": 5000,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40
+          }
+        },
+        {
+          "name": "Sold!",
+          "emoji": "🔨",
+          "description": "Sell a treasure on the auction house: list it, then accept an offer.",
+          "type": "auction_sold",
+          "after": [
+            "Open the Market"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 25,
+            "berries": 2000
+          }
+        },
+        {
           "name": "Raid Party",
           "emoji": "🎯",
           "description": "",
@@ -1168,6 +1288,71 @@
           }
         },
         {
+          "name": "David in the Snow",
+          "emoji": "🪨",
+          "description": "Win two battles against a deck rarer than yours. The two decks are compared on the average rarity of their characters, and the lower the number, the rarer.",
+          "type": "battle_win",
+          "goal": 2,
+          "rarer_opponent": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60,
+            "berries": 5000
+          }
+        },
+        {
+          "name": "Three Against the Storm",
+          "emoji": "🌨️",
+          "description": "Win two battles with three characters or fewer, without healing and without an item of the battle shop.",
+          "type": "battle_win",
+          "goal": 2,
+          "max_deck_size": 3,
+          "max_heals": 0,
+          "max_items": 0,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60,
+            "berries": 6000
+          }
+        },
+        {
+          "name": "Capacity Crowd",
+          "emoji": "🎆",
+          "description": "Use a Capacity twenty-five times in battle.",
+          "type": "battle_capacity",
+          "goal": 25,
+          "after": [
+            "A Capacity for Trouble"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        },
+        {
+          "name": "Fighting Season",
+          "emoji": "📯",
+          "description": "Take part in three battles while a battle season is running.",
+          "type": "battle_played",
+          "goal": 3,
+          "in_season": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40
+          }
+        },
+        {
+          "name": "Seven Parcels",
+          "emoji": "📦",
+          "description": "Claim your daily pack seven days in a row.",
+          "type": "pack_streak",
+          "goal": 7,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40
+          }
+        },
+        {
           "name": "Giant Slayer",
           "emoji": "👹",
           "description": "",
@@ -1178,6 +1363,19 @@
           "reward": {
             "currency": 120,
             "berries": 10000
+          }
+        },
+        {
+          "name": "Blessed by the Season",
+          "emoji": "🌟",
+          "description": "",
+          "type": "battle_win",
+          "season_boosted": true,
+          "hidden": true,
+          "completion_message": "A battle won with a character the season's modifiers apply to. You read the rules, and it paid.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60
           }
         }
       ]
@@ -1357,6 +1555,44 @@
           }
         },
         {
+          "name": "Seven Snowmen",
+          "emoji": "☃️",
+          "description": "Win a battle against seven different players.",
+          "type": "battle_opponents",
+          "goal": 7,
+          "after": [
+            "Different Snowmen"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 80,
+            "berries": 6000
+          }
+        },
+        {
+          "name": "Only the Finest",
+          "emoji": "💎",
+          "description": "Win a battle with a team of T20 or rarer characters only: every rarity at 20 or below. The lower the number, the rarer the treasure.",
+          "type": "battle_win",
+          "max_rarity": 20,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 70,
+            "berries": 5000
+          }
+        },
+        {
+          "name": "Frozen Assets",
+          "emoji": "🪙",
+          "description": "Get berries from a catch fifteen times.",
+          "type": "catch_currency",
+          "goal": 15,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        },
+        {
           "name": "Snow Baron",
           "emoji": "👑",
           "description": "",
@@ -1416,6 +1652,19 @@
           "announce": "ephemeral",
           "reward": {
             "currency": 150
+          }
+        },
+        {
+          "name": "One Against All",
+          "emoji": "🗡️",
+          "description": "",
+          "type": "battle_win",
+          "max_deck_size": 1,
+          "hidden": true,
+          "completion_message": "A battle won with a single character in the deck. Brave, or stubborn.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 80
           }
         }
       ]

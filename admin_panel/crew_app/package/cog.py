@@ -43,6 +43,8 @@ MEDALS = ("🥇", "🥈", "🥉")
 # what one embed field holds, and how many of them the table of crews may spend on itself: an
 # embed is capped at 6000 characters all told, and the rest of it has to fit too
 FIELD_LIMIT = 1024
+# how many fields the scale of a war may take in `/crew war`, the rest of the embed needing its share
+SCORE_FIELDS = 3
 STANDINGS_FIELDS = 5
 BLANK = "​"  # a zero-width space: an embed field has to be given a name, and this reads as none
 REACHED = "✅"
@@ -187,7 +189,7 @@ class CrewCog(commands.GroupCog, group_name="crew"):
             rule
             async for rule in CrewWarRule.objects.filter(war=war)
             .exclude(points=0)
-            .select_related("ball", "special", "collector", "tier_level")
+            .select_related("ball", "special", "collector", "tier_level", "deck_group")
             .order_by("-points", "source")
         ]
         if rules:
@@ -198,14 +200,16 @@ class CrewCog(commands.GroupCog, group_name="crew"):
                     line += f" *(up to {rule.daily_cap} a day)*"
                 if rule.minimum_value:
                     line += f" *(from {rule.minimum_value:,} berries)*"
-                # an embed field stops at 1024 characters, and with every deed scored the list
-                # reaches it. The smallest earners are the ones worth dropping, which is why
-                # the rules were read best-paying first.
-                if len("\n".join([*kept, line, "…"])) > 1024:
-                    kept.append("…")
-                    break
                 kept.append(line)
-            embed.add_field(name="How to score", value="\n".join(kept), inline=False)
+            # an embed field stops at 1024 characters and a war that scores every deed runs past it, so
+            # the list goes over several fields. An embed stops at 6000 in all: past three fields the
+            # smallest earners are dropped, which is why the rules were read best-paying first.
+            blocks = chunked(kept, FIELD_LIMIT - 2)
+            if len(blocks) > SCORE_FIELDS:
+                blocks = blocks[:SCORE_FIELDS]
+                blocks[-1].append("…")
+            for index, block in enumerate(blocks):
+                embed.add_field(name="How to score" if index == 0 else "​", value="\n".join(block), inline=False)
 
         if await CrewWarReward.objects.filter(war=war).aexists():
             embed.add_field(name="​", value="-# `/crew rewards` for what the war pays out.", inline=False)
