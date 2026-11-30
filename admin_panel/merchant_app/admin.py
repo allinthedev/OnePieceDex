@@ -26,7 +26,7 @@ class MerchantSettingsAdmin(admin.ModelAdmin):
 class MerchantItemAdmin(admin.ModelAdmin):
     autocomplete_fields = ("ball", "special", "boost", "event_pass")
     save_on_top = True
-    readonly_fields = ("hotel_value",)
+    readonly_fields = ("hotel_value", "pack_contents")
     fieldsets = [
         (None, {"fields": ["name", "kind", "rarity", "stock", "per_player_limit"]}),
         (
@@ -51,8 +51,20 @@ class MerchantItemAdmin(admin.ModelAdmin):
             "Rewards",
             {
                 "description": "A treasure item needs a treasure, a boost item needs a boost. The other one "
-                "stays empty.",
+                "stays empty. A random pack needs neither: it needs the special, and its range below.",
                 "fields": ["ball", "special", "hotel_value", "boost"],
+            },
+        ),
+        (
+            "Random pack",
+            {
+                "description": "Read only by an item of kind <em>A random treasure wearing a special</em>: buying "
+                "it gives ONE treasure drawn in this rarity range, guaranteed to wear the special picked above. "
+                "<strong>A lower rarity number is a rarer treasure</strong>, and both bounds are included. An "
+                "empty bound leaves that side open. Example, four packs from the commonest to the rarest: "
+                "minimum 200 and no maximum; 75 to 199; 35 to 74; 2 to 34, which keeps the treasures at 1 out. "
+                "The commoner treasures of a range come out more often, as they do when they spawn.",
+                "fields": ["pack_min_rarity", "pack_max_rarity", "pack_contents"],
             },
         ),
     ]
@@ -97,8 +109,36 @@ class MerchantItemAdmin(admin.ModelAdmin):
         lines = treasure_value.detail_lines(obj.ball.rarity)
         return format_html_join(mark_safe("<br>"), "{}", ((line,) for line in lines))
 
+    @admin.display(description="In the range right now")
+    def pack_contents(self, obj: MerchantItem | None):
+        """How many treasures a random pack can hand out today, so an empty range is seen here first."""
+        if obj is None or not obj.is_pack:
+            return (
+                "Only a random pack draws in a range. Pick that kind, the special and the range, save, and how "
+                "many treasures the range holds shows up here."
+            )
+        pool = obj.pack_pool().order_by("rarity", "country")
+        count = pool.count()
+        if not count:
+            return (
+                f"NO treasure at {obj.pack_range_text} right now: this pack cannot be bought, the bot refuses "
+                "it and charges nothing. Widen the range, or enable a treasure that sits in it."
+            )
+        rarest, commonest = pool.first(), pool.last()
+        lines = [
+            f"{count} treasure{'s' if count > 1 else ''} at {obj.pack_range_text} right now, from "
+            f"{rarest.country} ({rarest.rarity:g}, the rarest) to {commonest.country} ({commonest.rarity:g}, the "
+            "commonest).",
+            "Counted: enabled, tradeable, rarity above 0. Anything else never comes out of a pack.",
+        ]
+        if obj.special_id is None:
+            lines.append("No special is picked: the bot refuses to sell this pack until one is.")
+        return format_html_join(mark_safe("<br>"), "{}", ((line,) for line in lines))
+
     @admin.display(description="Name of the ball")
     def ball_name(self, obj: MerchantItem):
+        if obj.is_pack:
+            return f"Random, {obj.pack_range_text}"
         if obj.ball_id is None:
             return obj.boost.name if obj.boost_id else "-"
         return obj.ball.country

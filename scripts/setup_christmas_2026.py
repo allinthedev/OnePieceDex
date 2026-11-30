@@ -1,7 +1,7 @@
 """
 Everything the Christmas 2026 pass leans on, created in one go:
 
-- the Christmas shop: four boosts and the Christmas cards, all sold for snowflakes
+- the Christmas shop: four boosts, the Christmas cards and four random packs, all sold for snowflakes
 - the advent calendar: 25 doors, five streaks and a few surprises
 - the Winter War: its scale of points and its reward ladder
 - the wanted posters: seven heads over the month
@@ -131,6 +131,18 @@ CARDS = [
     ("Bakotsu", 1100, 1, None),
     ("Kuzan", 1800, 1, None),
     ("Hie Hie no Mi (Chilly Chilly)", 2500, 1, 10),
+]
+
+# (name, minimum rarity, maximum rarity, price in snowflakes, limit per player). One random treasure of the
+# range, always wearing the special. A LOWER rarity is a RARER treasure, both bounds are included and None
+# leaves a side open; the treasures at rarity 1 are left out of the last one on purpose. Each pack is priced
+# under the cards of its own range, since the player does not choose: the cards go from 60 around rarity 190
+# to 180 around 90, from 220 to 400 between 67 and 39, and from 450 at 33 up to 2,500 at 7.
+PACKS = [
+    ("Stocking pack 🧦 (rarity 200 and above)", 200, None, 40, 10),
+    ("Sleigh pack 🛷 (rarity 75 to 199)", 75, 199, 70, 10),
+    ("Reindeer pack 🦌 (rarity 35 to 74)", 35, 74, 200, 5),
+    ("Star pack ⭐ (rarity 2 to 34)", 2, 34, 600, 3),
 ]
 
 # ── the advent calendar ──────────────────────────────────────────────────────────────────────────────────
@@ -283,12 +295,14 @@ RULES = [
 ]
 
 Scope = CrewWarReward.Scope
-# (scope, threshold, name, berries, line said, treasure handed over or None, medal special or None)
+# (scope, threshold, name, berries, line said, treasure handed over or None, medal special or None, snowflakes)
+# The snowflakes are small next to the pass itself (about 1,050 at the very best, for 6,780 in the pass): the
+# war tops a wallet up, it does not replace the quests.
 LADDER = [
-    (Scope.PLAYER, 1, "Snowball thrower", 15_000, "You flew the flag. That already counts.", None, None),
-    (Scope.PLAYER, 150, "Sled driver", 35_000, "You carried your share through the snow.", None, None),
-    (Scope.PLAYER, 400, "Ice breaker", 75_000, "The frozen sea knows your name now.", "Bepo", None),
-    (Scope.PLAYER, 900, "Winter warlord", 150_000, "Few crews had someone like you.", "Yamato", "Silver Medal"),
+    (Scope.PLAYER, 1, "Snowball thrower", 15_000, "You flew the flag. That already counts.", None, None, 30),
+    (Scope.PLAYER, 150, "Sled driver", 35_000, "You carried your share through the snow.", None, None, 60),
+    (Scope.PLAYER, 400, "Ice breaker", 75_000, "The frozen sea knows your name now.", "Bepo", None, 120),
+    (Scope.PLAYER, 900, "Winter warlord", 150_000, "Few crews had someone like you.", "Yamato", "Silver Medal", 200),
     (
         Scope.PLAYER,
         1_800,
@@ -297,11 +311,12 @@ LADDER = [
         "One week. You did not join this war, you were it.",
         "Kuzan",
         "Gold Medal",
+        350,
     ),
-    (Scope.CREW, 1, "They took the winter", 150_000, "", "Charlotte Linlin (Big Mom)", "Gold Medal"),
-    (Scope.CREW, 2, "Second through the snow", 100_000, "", "Perona", "Silver Medal"),
-    (Scope.CREW, 3, "Third flag standing", 60_000, "", "Carrot", "Bronze Medal"),
-    (Scope.CREW, 0, "Took the field", 15_000, "", None, None),
+    (Scope.CREW, 1, "They took the winter", 150_000, "", "Charlotte Linlin (Big Mom)", "Gold Medal", 250),
+    (Scope.CREW, 2, "Second through the snow", 100_000, "", "Perona", "Silver Medal", 150),
+    (Scope.CREW, 3, "Third flag standing", 60_000, "", "Carrot", "Bronze Medal", 100),
+    (Scope.CREW, 0, "Took the field", 15_000, "", None, None, 40),
 ]
 
 # ── the wanted posters ───────────────────────────────────────────────────────────────────────────────────
@@ -566,6 +581,37 @@ try:
                 limits = f", {limit} per player" + (f", {stock} in all" if stock else "")
                 state = "created" if fresh_item else "already there, left as it is"
                 say(f"  🎄 {name} — {price} {event_pass.currency_name}{limits}: {state}")
+            for name, low, high, price, limit in PACKS:
+                if special is None:
+                    # a card can be sold plain, a pack cannot: the special is the one thing it promises
+                    warn(f"The pack {name!r} was skipped: it needs the special {SPECIAL_NAME!r}, which does not exist.")
+                    continue
+                item, fresh_item = MerchantItem.objects.get_or_create(
+                    name=name,
+                    defaults={
+                        "kind": MerchantItem.Kind.PACK,
+                        "special": special,
+                        "pack_min_rarity": low,
+                        "pack_max_rarity": high,
+                        "rarity": 0,
+                        "event_pass": event_pass,
+                        "price_currency": price,
+                        "per_player_limit": limit,
+                        "start_date": EVENT_START,
+                        "end_date": CLAIMS_END,
+                    },
+                )
+                shop.items.add(item)
+                count("shop items", fresh_item)
+                # counted on the item as it stands, so a range retuned in the panel is the one reported
+                holds = item.pack_pool().count() if item.is_pack else 0
+                if not holds:
+                    warn(f"The pack {name!r} holds no treasure in its range: the bot refuses to sell it as it is.")
+                state = "created" if fresh_item else "already there, left as it is"
+                say(
+                    f"  🎁 {name} — {price} {event_pass.currency_name}, {limit} per player, "
+                    f"{holds} treasures in its range: {state}"
+                )
         else:
             boosts = {boost.name: boost for boost in Boost.objects.filter(name__in=[row[0] for row in BOOSTS])}
 
@@ -695,14 +741,27 @@ try:
                     continue
                 count("rules")
             say(f"  scale: {made.get('rules', 0)} rules created, {CrewWarRule.objects.filter(war=war).count()} in all")
-            for scope, threshold, name, money, line, card, medal in LADDER:
+            for scope, threshold, name, money, line, card, medal, flakes in LADDER:
                 rung, fresh_rung = CrewWarReward.objects.get_or_create(
                     war=war,
                     scope=scope,
                     threshold=threshold,
-                    defaults={"name": name, "money": money, "cumulative": True, "message": line},
+                    defaults={
+                        "name": name,
+                        "money": money,
+                        "cumulative": True,
+                        "message": line,
+                        "tokens": flakes,
+                        "event_pass": event_pass if flakes else None,
+                    },
                 )
                 count("rungs", fresh_rung)
+                # a ladder written before rungs could pay snowflakes: filled in once, and never on a rung
+                # somebody already priced by hand or that has already been handed out
+                if not fresh_rung and flakes and not rung.tokens and not rung.payouts.exists():
+                    rung.tokens, rung.event_pass = flakes, event_pass
+                    rung.save(update_fields=("tokens", "event_pass"))
+                    count("rungs given snowflakes")
                 if not card or rung.cards.exists():
                     continue
                 ball = treasure(card)

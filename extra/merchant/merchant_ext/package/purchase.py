@@ -3,8 +3,10 @@ import random
 from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
+from currency_app.ledger import adjust_money
 from currency_app.models import BerryTransaction
 from discord.utils import format_dt
+from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 from eventpass_app import wallet
@@ -75,6 +77,136 @@ def _price(item: MerchantItem, discount_percent: int) -> int:
     return GlobalShop.discounted(asked, discount_percent)
 
 
+def buy_pack(
+    bot: "BallsDexBot",
+    player: Player,
+    item: MerchantItem,
+    *,
+    server_id: int | None = None,
+    discount_percent: int = 0,
+) -> BallInstance:
+    """
+    Buy a random pack: draw one treasure in the item's rarity range and hand it over wearing the item's special.
+
+    Unlike the other kinds, nothing here is undone by hand: the limit, the stock, the price and the card all
+    sit in one transaction, so a pack that cannot be paid for, or whose card cannot be made, leaves no trace at
+    all. The wallet (or the player, for berries) is locked while it is charged, which is what makes two clicks
+    at once two purchases only when there is enough for two.
+
+    The draw is weighted by rarity, the way a spawn is: the commoner treasures of the range come out more
+    often. Runs synchronously and tells nobody: `buy_item` is what the bot calls, and what dispatches the events.
+
+    Raises
+    ------
+    PurchaseError
+        The purchase failed, with a message explaining why. Nothing was charged.
+    """
+    in_currency = item.paid_in_currency
+    price = _price(item, discount_percent)
+    with transaction.atomic():
+        if item.special_id is None:
+            raise PurchaseError(f"**{item.name}** has no special set up behind it. Tell the staff.")
+        pool = list(item.pack_pool().values_list("pk", "rarity"))
+        if not pool:
+            raise PurchaseError(
+                f"**{item.name}** is empty: no treasure sits in its range right now. Nothing was taken from "
+                "you. Tell the staff."
+            )
+
+        if item.per_player_limit is not None:
+            row, _ = MerchantPurchase.objects.get_or_create(player=player, item=item)
+            claimed = MerchantPurchase.objects.filter(pk=row.pk, count__lt=item.per_player_limit).update(
+                count=F("count") + 1
+            )
+            if not claimed:
+                raise PurchaseError(
+                    f"You have already bought **{item.name}** "
+                    f"{item.per_player_limit} time{'s' if item.per_player_limit > 1 else ''}."
+                )
+        if item.stock is not None:
+            if not MerchantItem.objects.filter(pk=item.pk, stock__gt=0).update(stock=F("stock") - 1):
+                raise PurchaseError(f"**{item.name}** is sold out!")
+
+        if price and in_currency:
+            try:
+                wallet.adjust(
+                    player.pk,
+                    item.event_pass_id,
+                    -price,
+                    reason=PassWalletEntry.Reason.SHOP,
+                    description=f"Bought {item.name} from the merchant"[: PassWalletEntry.DESCRIPTION_MAX_LENGTH],
+                )
+            except wallet.NotEnough as error:
+                raise PurchaseError(
+                    f"You don't have enough to buy **{item.name}**\n"
+                    f"You hold {wallet.format_tokens(item.event_pass, error.held)}."
+                )
+        elif price:
+            try:
+                adjust_money(
+                    player,
+                    -price,
+                    reason=BerryTransaction.Reason.MERCHANT_BUY,
+                    description=f"Bought {item.name} from the merchant"
+                    + (f" ({discount_percent}% off)" if discount_percent else ""),
+                    server_id=server_id,
+                )
+            except ValueError:
+                player.refresh_from_db(fields=("money",))
+                raise PurchaseError(
+                    f"You don't have enough {settings.currency_display_plural(bot)} to buy **{item.name}**\n"
+                    f"Your actual balance: {format_currency(player.money, False, bot)}"
+                )
+
+        ball_id, _ = random.choices(pool, weights=[rarity for _, rarity in pool], k=1)[0]
+        # saved one by one, not bulk created: the frames package and the ownership signals hang on `save`, as
+        # they do for the cards the shop sells by name
+        card = BallInstance(
+            player=player,
+            ball_id=ball_id,
+            special_id=item.special_id,
+            health_bonus=random.randint(-settings.max_health_bonus, settings.max_health_bonus),
+            attack_bonus=random.randint(-settings.max_attack_bonus, settings.max_attack_bonus),
+            tradeable=True,
+            catch_date=timezone.now(),
+            server_id=server_id,
+        )
+        card.save()
+    return card
+
+
+async def _announce_purchase(
+    player: Player, item: MerchantItem, bought: Bought, price: int, in_currency: bool, server_id: int | None
+) -> None:
+    """Tell the rest of the bot about a purchase that went through, whatever was bought."""
+    await bus.dispatch(
+        player,
+        Event.MERCHANT_BUY,
+        context=EventContext(
+            instances=[bought] if isinstance(bought, BallInstance) else [],
+            merchant_item_id=item.pk,
+            # a quest that counts berries must not be fed a price paid in snowflakes, so an item paid in a
+            # pass's currency moves no berries here. It still counts as one purchase
+            price=0 if in_currency else price,
+            amount=0 if in_currency else -price,
+            server_id=server_id,
+        ),
+    )
+    if in_currency:
+        # the same purchase said a second way: paid out of an event pass's own purse rather than in berries,
+        # which is the one thing a quest about that pass's shop wants to count
+        await bus.dispatch(
+            player,
+            Event.EVENT_SHOP_BUY,
+            context=EventContext(
+                instances=[bought] if isinstance(bought, BallInstance) else [],
+                merchant_item_id=item.pk,
+                tokens=price,
+                server_id=server_id,
+            ),
+        )
+
+
 async def buy_item(
     bot: "BallsDexBot", player: Player, item: MerchantItem, *, server_id: int | None = None, discount_percent: int = 0
 ) -> Bought:
@@ -85,6 +217,7 @@ async def buy_item(
     An item is paid in berries or in an event pass's own currency, never both — which of the two is decided
     by the item, not by the player. An item that sells a boost makes no card: it starts the boost on the main
     server, or adds its time to the one of its kind already running, and that boost needs no event to be live.
+    A random pack goes through `buy_pack` instead, where all of it is one transaction.
 
     `discount_percent` is the shop's happy hour, if one is running. It is taken off here rather than by the
     caller so that what is charged, the ledger line and the refund can never disagree about the price.
@@ -97,6 +230,24 @@ async def buy_item(
     in_currency = item.paid_in_currency
     price = _price(item, discount_percent)
     event_pass = await _event_pass(item) if in_currency else None
+
+    if item.is_pack:
+        try:
+            card = await sync_to_async(buy_pack)(
+                bot, player, item, server_id=server_id, discount_percent=discount_percent
+            )
+        except PurchaseError:
+            raise
+        except Exception:
+            # the transaction took everything back with it, so there is nothing to refund
+            log.exception("Failed to hand over a random pack while a user was buying it.")
+            raise PurchaseError("An error occurred while trying to buy the item.")
+        finally:
+            # sold or sold out, the stock the caller holds is out of date either way
+            if item.stock is not None:
+                await _refresh_cached_stock(item)
+        await _announce_purchase(player, item, card, price, in_currency, server_id)
+        return card
 
     claimed = False
     if item.per_player_limit is not None:
@@ -191,32 +342,7 @@ async def buy_item(
 
     if reserved:
         await _refresh_cached_stock(item)
-    await bus.dispatch(
-        player,
-        Event.MERCHANT_BUY,
-        context=EventContext(
-            instances=[bought] if isinstance(bought, BallInstance) else [],
-            merchant_item_id=item.pk,
-            # a quest that counts berries must not be fed a price paid in snowflakes, so an item paid in a
-            # pass's currency moves no berries here. It still counts as one purchase
-            price=0 if in_currency else price,
-            amount=0 if in_currency else -price,
-            server_id=server_id,
-        ),
-    )
-    if in_currency:
-        # the same purchase said a second way: paid out of an event pass's own purse rather than in berries,
-        # which is the one thing a quest about that pass's shop wants to count
-        await bus.dispatch(
-            player,
-            Event.EVENT_SHOP_BUY,
-            context=EventContext(
-                instances=[bought] if isinstance(bought, BallInstance) else [],
-                merchant_item_id=item.pk,
-                tokens=price,
-                server_id=server_id,
-            ),
-        )
+    await _announce_purchase(player, item, bought, price, in_currency, server_id)
     return bought
 
 
@@ -263,6 +389,14 @@ async def purchase_message(
         else:
             line = f"{what}, until {format_dt(bought.ends_at, style='R')}."
         text = f"You've bought {item.name} for {price}\n{line}\n-# Boosts only ever apply to the main server."
+    elif item.is_pack:
+        special = bought.specialcard
+        wearing = f", wearing **{special.name}**" if special else ""
+        text = (
+            f"You've bought {item.name} for {price}\n"
+            f"Inside: {bought.description(short=True, include_emoji=True, bot=bot)}{wearing}\n"
+            f"-# Rarity {bought.countryball.rarity:g} · ATK {bought.attack_bonus:+d}% · HP {bought.health_bonus:+d}%"
+        )
     else:
         text = f"You've bought {item.name} for {price}\n{bought.description(include_emoji=True, bot=bot)}"
     asked = item.price_currency if item.paid_in_currency else item.prize

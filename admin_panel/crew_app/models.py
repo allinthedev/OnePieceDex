@@ -6,6 +6,8 @@ of crews — a hunt run as a race between them, a war scored over a season — r
 from here rather than keeping its own idea of who is on which side.
 """
 
+from typing import TYPE_CHECKING
+
 from asgiref.sync import sync_to_async
 from collector_app.models import Collector, CollectorTierLevel
 from django.core.exceptions import ValidationError
@@ -16,6 +18,9 @@ from bd_models.enums import AnnouncementScope
 from bd_models.models import Ball, BallGroup, Player, Special, balls, groups, specials
 
 from .deck_conditions import DeckConditions, deck_matches, describe
+
+if TYPE_CHECKING:
+    from eventpass_app.models import EventPass
 
 
 class Crew(models.Model):
@@ -669,6 +674,11 @@ class CrewWarReward(models.Model):
 
     A crew rung works on the finishing place instead of the points, and goes to every member of
     that crew. That is the reward for winning the war rather than for playing it.
+
+    Next to its berries and its cards, a rung can pay the currency of an event pass — the snowflakes
+    of a Christmas pass. The pass is named on the rung itself rather than once on the war: a war and
+    a pass are two things with their own dates, nothing else ties one to the other, and it is how a
+    shop item already says which wallet its price comes out of.
     """
 
     class Scope(models.TextChoices):
@@ -691,6 +701,28 @@ class CrewWarReward(models.Model):
     )
     name = models.CharField(max_length=64, help_text="Shown to players, e.g. 'Rookie' or 'Yonko'.")
     money = models.PositiveBigIntegerField(default=0, help_text="Berries paid by this rung. 0 for none.")
+    tokens = models.PositiveBigIntegerField(
+        default=0,
+        verbose_name="pass currency",
+        help_text="How much of an event pass's own currency this rung pays, like Snowflakes. 0 for none. It "
+        "lands in each player's wallet for the pass named next to it, the same way the berries land on each "
+        "player.",
+    )
+    event_pass = models.ForeignKey(
+        "eventpass_app.EventPass",
+        # a pass a rung still pays in cannot be deleted from under it: the rung would be left promising
+        # a currency nobody can name any more
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="pass of that currency",
+        help_text="The pass whose currency is paid. Needed as soon as there is an amount, and it has to be a "
+        "pass that named a currency. The amount is credited when the war is paid out, even if the pass is "
+        "over or archived by then — but its shop closes when its claims do, so end the war and pay it out "
+        "before that date or the players are handed something they can no longer spend.",
+    )
+    event_pass_id: int | None
     cumulative = models.BooleanField(
         default=True,
         help_text="Also hand out the rung below this one. Leave it on for a ladder that piles up, turn it off "
@@ -715,11 +747,70 @@ class CrewWarReward(models.Model):
             return f"{self.name} ({place})"
         return f"{self.name} ({self.threshold:,} point{'' if self.threshold == 1 else 's'})"
 
+    @property
+    def cached_event_pass(self) -> "EventPass | None":
+        """
+        The pass of the currency, from the row already loaded — never a fresh query.
+
+        Like the cards below, this is read from the bot's async code, where a lazy foreign key raises
+        rather than querying: whoever wants the name of the currency reads the rungs with
+        `select_related("event_pass")`.
+        """
+        return self._state.fields_cache.get("event_pass") if self.event_pass_id else None
+
+    @property
+    def tokens_label(self) -> str:
+        """
+        The pass currency this rung pays, as a player reads it: "250 ❄️ Snowflakes". Empty for none.
+
+        Without the pass in hand it still says something true, the way a reward line of a pass does.
+        """
+        if not self.tokens:
+            return ""
+        event_pass = self.cached_event_pass
+        if event_pass is None:
+            return f"{self.tokens:,} pass currency"
+        # imported here: the wallet belongs to the pass app, which itself points at the crews
+        from eventpass_app.wallet import format_tokens
+
+        return format_tokens(event_pass, self.tokens)
+
+    def clean(self):
+        # all of this would otherwise be found out the day the war is paid, with the players watching.
+        # A pass picked next to an amount of 0 is left alone: it pays nothing, like a shop item naming a
+        # pass without a price in its currency
+        super().clean()
+        if not self.tokens:
+            return
+        if self.event_pass_id is None:
+            raise ValidationError(
+                {
+                    "event_pass": "This rung pays a pass currency, so it has to say which pass: pick the pass "
+                    "whose wallet the amount goes into, or set the amount back to 0."
+                }
+            )
+        event_pass = self.event_pass
+        if not (event_pass.currency_name or "").strip():
+            raise ValidationError(
+                {
+                    "event_pass": f"{event_pass.name} has no currency of its own, so there is nothing to pay "
+                    "in. Name its currency on the pass first, or pick another pass."
+                }
+            )
+
     class Meta:
         managed = True
         db_table = "crewwarreward"
         ordering = ("scope", "threshold")
         unique_together = (("war", "scope", "threshold"),)
+        constraints = (
+            # the panel refuses this with a sentence; the table refuses it for the scripts that write
+            # rungs without going through the panel, so no payout ever meets an amount with no wallet
+            models.CheckConstraint(
+                condition=models.Q(tokens=0) | models.Q(event_pass__isnull=False),
+                name="crewwarreward_tokens_need_a_pass",
+            ),
+        )
 
     def __str__(self) -> str:
         return self.label

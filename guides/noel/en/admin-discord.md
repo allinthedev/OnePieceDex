@@ -53,9 +53,9 @@ The boosts **currently running** — not the catalogue. Until somebody buys one,
 
 ### Setting it up in one go
 
-One script makes everything the pass leans on: the Christmas shop (the four boosts and the
-Christmas cards, all priced in snowflakes), the advent calendar, the Winter War, the wanted
-posters and the hunt. Load the pass first, then a dry run, which writes nothing:
+One script makes everything the pass leans on: the Christmas shop (the four boosts, the
+Christmas cards and four random packs, all priced in snowflakes), the advent calendar, the Winter
+War, the wanted posters and the hunt. Load the pass first, then a dry run, which writes nothing:
 
 ```bash
 docker compose exec -T admin-panel \
@@ -76,6 +76,20 @@ name the pass and the special when they are not `Christmas 2026`.
 
 It only ever sets snowflake prices. To sell the same boost for berries, copy the item in the panel
 and fill `Prize` instead of `Price in the pass currency`.
+
+The four random packs it adds each give one random treasure of a rarity range, always wearing the
+special (a lower number is a rarer treasure):
+
+| Pack | Rarity | Snowflakes | Per player |
+|---|---|---|---|
+| `Stocking pack 🧦 (rarity 200 and above)` | 200 and above | 40 | 10 |
+| `Sleigh pack 🛷 (rarity 75 to 199)` | 75 to 199 | 70 | 10 |
+| `Reindeer pack 🦌 (rarity 35 to 74)` | 35 to 74 | 200 | 5 |
+| `Star pack ⭐ (rarity 2 to 34)` | 2 to 34 | 600 | 3 |
+
+The script prints how many treasures each range holds, and warns when one holds none: such a pack is
+refused at purchase. Without the special, the packs are skipped — a card can be sold plain, a pack
+cannot. Ranges, prices and limits are fields of the item: see the panel guide.
 
 ### The commands
 

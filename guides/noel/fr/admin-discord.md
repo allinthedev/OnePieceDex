@@ -55,9 +55,10 @@ est *« Nothing is boosted right now »*, et c'est normal.
 
 ### La monter d'un coup
 
-Un seul script crée tout ce sur quoi le pass s'appuie : la boutique de Noël (les quatre boosts et
-les cartes de Noël, tous vendus en flocons), le calendrier de l'avent, la Winter War, les avis de
-recherche et la chasse. Charge le pass d'abord, puis à blanc, il n'écrit rien :
+Un seul script crée tout ce sur quoi le pass s'appuie : la boutique de Noël (les quatre boosts,
+les cartes de Noël et quatre packs aléatoires, tous vendus en flocons), le calendrier de l'avent,
+la Winter War, les avis de recherche et la chasse. Charge le pass d'abord, puis à blanc, il n'écrit
+rien :
 
 ```bash
 docker compose exec -T admin-panel \
@@ -78,6 +79,21 @@ certaines de ses cinq parties (`shop`, `advent`, `war`, `posters`, `hunt`) ; `PA
 
 Il ne crée **que** des prix en flocons. Pour vendre le même boost en berries, duplique l'item dans
 le panel et remplis `Prize` au lieu de `Price in the pass currency`.
+
+Les quatre packs aléatoires qu'il ajoute donnent chacun un trésor au hasard dans une tranche de
+rareté, toujours avec le spécial (plus le nombre est bas, plus le trésor est rare) :
+
+| Pack | Rareté | Flocons | Par joueur |
+|---|---|---|---|
+| `Stocking pack 🧦 (rarity 200 and above)` | 200 et plus | 40 | 10 |
+| `Sleigh pack 🛷 (rarity 75 to 199)` | 75 à 199 | 70 | 10 |
+| `Reindeer pack 🦌 (rarity 35 to 74)` | 35 à 74 | 200 | 5 |
+| `Star pack ⭐ (rarity 2 to 34)` | 2 à 34 | 600 | 3 |
+
+Le script affiche combien de trésors chaque tranche contient, et prévient quand l'une n'en contient
+aucun : un tel pack est refusé à l'achat. Sans le spécial, les packs sont sautés — une carte peut
+se vendre sans, un pack non. Tranches, prix et limites sont des champs de l'item : voir le guide du
+panel.
 
 ### Les commandes
 

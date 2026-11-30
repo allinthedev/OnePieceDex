@@ -1548,6 +1548,7 @@ class PassWalletEntry(models.Model):
         GIFT_RECEIVED = "gift_received", "Received from a player"
         ADMIN = "admin", "Set by an admin"
         REFUND = "refund", "Refunded"
+        CREW_WAR = "crew_war", "Crew war reward"
 
     DESCRIPTION_MAX_LENGTH = 128
 

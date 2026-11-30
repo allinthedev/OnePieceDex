@@ -178,7 +178,8 @@ or not you put anything in.
 
 ## The Christmas shop
 
-It takes snowflakes and nothing else, and sells two things: boosts and Christmas cards.
+It takes snowflakes and nothing else, and sells three things: boosts, Christmas cards and random
+packs.
 
 Boosts apply to the **main server**, whatever server you buy them from.
 
@@ -213,6 +214,21 @@ shop: from 60 snowflakes for the commonest to 2,500 for the one fruit in short s
 there are ten for the whole server. Most are limited to a few per player, the rarest to one. The
 shop stays open until January 5th, so snowflakes won on the last day can still be spent.
 
+**Random packs** give **one** treasure drawn at random in a range of rarity, and that treasure
+**always** wears the Christmas special. You do not choose it, which is why a pack costs less than
+the cards of its range. A lower rarity number is a rarer treasure:
+
+| | Rarity | Snowflakes | Per player |
+|---|---|---|---|
+| 🧦 **Stocking pack** | 200 and above, the commonest | 40 | 10 |
+| 🛷 **Sleigh pack** | 75 to 199 | 70 | 10 |
+| 🦌 **Reindeer pack** | 35 to 74 | 200 | 5 |
+| ⭐ **Star pack** | 2 to 34, the rarest | 600 | 3 |
+
+Inside a range, the commoner treasures come out more often, as they do when they spawn. The card
+is yours to keep or trade, with attack and health bonuses rolled like those of a catch, and the
+answer to your purchase names what you got. The treasures at rarity 1 are in no pack.
+
 ---
 
 ## The Winter War, the posters and the stones
@@ -225,7 +241,8 @@ shop stays open until January 5th, so snowflakes won on the last day can still b
 or win scores for the crew you are in, and so do the day's advent door, a vote, an achievement, your
 Secret Santa parcel, an augment, a sale at the auction house and a battle won with at least 5,000
 berries staked. Players are paid by the points they brought, crews by the place they finish, and you
-need a crew for any of it to count.
+need a crew for any of it to count. The war also pays snowflakes:
+`/crew rewards` shows how many on each rung.
 
 **Wanted posters** go up seven times over the month. Each names one treasure: the first player to
 catch it takes the berries, from 50,000 on the first poster to 500,000 on the last.
@@ -260,6 +277,6 @@ collecting more than one.
 | `/advent view` · `open` · `catchup` | the calendar |
 | `/santa join` · `wish` · `wishlist` · `target` · `gift` · `pay` · `open` | Secret Santa |
 | `/sleigh view` · `give` · `top` | the crew sleigh |
-| `/merchant global shop` · `buy` | the Christmas shop: boosts and Christmas cards |
+| `/merchant global shop` · `buy` | the Christmas shop: boosts, Christmas cards and random packs |
 | `/crew war` | the Winter War |
 | `/hunt` | the Stones of Drum |

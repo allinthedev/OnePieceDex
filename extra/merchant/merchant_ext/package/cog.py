@@ -22,7 +22,7 @@ from ballsdex.core.utils import checks
 from ballsdex.core.utils.broadcast import announce_to_spawn_channels
 from ballsdex.core.utils.buttons import ConfirmChoiceView
 from ballsdex.core.utils.menus.old import FieldPageSource, Pages
-from bd_models.models import BallInstance, Player
+from bd_models.models import BallInstance, Player, specials
 from settings.models import settings
 from settings.utils import format_currency
 
@@ -427,6 +427,13 @@ class Merchant(commands.GroupCog):
             text = f"~~{self._amount_text(item, asked)}~~ {self._amount_text(item, paid)}"
         else:
             text = self._amount_text(item, asked or 0)
+        if item.is_pack:
+            # read from the cache only: the special is not loaded with the item, and a lazy fetch here would
+            # be a query on the event loop
+            special = specials.get(item.special_id) if item.special_id else None
+            text += f"\n-# One random treasure, {item.pack_range_text}" + (
+                f", always {special.name}" if special else ""
+            )
         if item.stock is not None:
             text += f"\n-# {item.stock_text}"
         return text
