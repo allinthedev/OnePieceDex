@@ -18,6 +18,9 @@ The same five again for a crew war raid, under events of their own: a kill in a 
 different deed from a kill in an ordinary match, and a war has to be able to price it
 differently. Which set a report raises is decided by its `mode` and by nothing else — the
 report still carries no crew id, and this module still never decides who a deed counts for.
+
+The Hungry Games, the tribute simulator the same bot runs, report through the same door under a mode of their
+own. They have three deeds and not five: nobody opens a chest or claims a bounty there.
 """
 
 import logging
@@ -57,6 +60,8 @@ DEED_FIELDS = ("kills", "chests_opened", "bounties_claimed")
 # The mode Royale stamps on a crew war raid. An ordinary match says "normal", and a co-op raid
 # reports nothing at all.
 WAR_MODE = "crewwar"
+# The mode of a Hungry Games.
+HUNGRY_MODE = "hungrygames"
 
 # What each mode raises on the bus. A crew war raid has five events of its own, so that a kill
 # in a war can be priced differently from a kill in an ordinary match — which is the whole
@@ -80,6 +85,12 @@ MODE_EVENTS = {
         "chests_opened": Event.ROYALE_WAR_CHEST,
         "bounties_claimed": Event.ROYALE_WAR_BOUNTY,
     },
+    # no chest and no bounty: a field a mode has no event for is not dispatched
+    HUNGRY_MODE: {
+        "played": Event.HUNGRY_PLAYED,
+        "win": Event.HUNGRY_WIN,
+        "kills": Event.HUNGRY_KILL,
+    },
 }
 
 # the ledger lines a match can produce, read back after scoring to say what it actually gave
@@ -94,6 +105,9 @@ ROYALE_SOURCES = (
     CrewWarRule.Source.ROYALE_WAR_KILL,
     CrewWarRule.Source.ROYALE_WAR_CHEST,
     CrewWarRule.Source.ROYALE_WAR_BOUNTY,
+    CrewWarRule.Source.HUNGRY_PLAYED,
+    CrewWarRule.Source.HUNGRY_WIN,
+    CrewWarRule.Source.HUNGRY_KILL,
 )
 
 
@@ -255,6 +269,8 @@ async def _dispatch_player(player: Player, line: dict, guild_id, channel_id, eve
     if line.get("winner") is True:
         await bus.dispatch(player, events["win"], context=context, channel_id=where)
     for field in DEED_FIELDS:
-        event = events[field]
+        event = events.get(field)
+        if event is None:
+            continue
         for _ in range(int(line.get(field) or 0)):
             await bus.dispatch(player, event, context=context, channel_id=where)

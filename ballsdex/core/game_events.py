@@ -106,6 +106,12 @@ class Event(StrEnum):
     ROYALE_WAR_CHEST = "royale_war_chest"  # a chest opened in a crew war raid, once per chest
     ROYALE_WAR_BOUNTY = "royale_war_bounty"  # a bounty claimed in a crew war raid, once per bounty
 
+    # -- the Hungry Games, the tribute simulator the same bot runs. A game of chance rather than a match
+    # somebody fights, so it has events of its own and a war prices it apart. It has no chest and no bounty.
+    HUNGRY_PLAYED = "hungry_played"  # a player was a tribute in a Hungry Games that reached its end
+    HUNGRY_WIN = "hungry_win"  # a player was the last tribute standing
+    HUNGRY_KILL = "hungry_kill"  # a kill in the Hungry Games, dispatched once per kill
+
     # -- berries
     CURRENCY_RECEIVED = "currency_received"  # a player received berries from someone, a player or an admin
     CURRENCY_SENT = "currency_sent"  # a player gave berries to someone
