@@ -11,13 +11,25 @@ rather than for "09-20-2026:3".
 
 Both kinds can carry a `name`, the label players and staff read, and an `emoji` shown next to it. A dated frame
 with a name can be handed out by that name too, so an event does not have to spell out a date.
+
+A dated frame runs for a **period**: its key holds the first day, and `until` the last one, in the same
+MM-DD-YYYY. A frame without `until` runs for its one day, which is what every frame written before periods
+existed is. One frame for a month is one entry, changed in one go.
+
+A frame also carries an `id`, copied with it onto every treasure that gets it. That is what lets a frame changed
+in the panel be written again on the treasures players already hold, see `instance_copy`.
+
+Two more things a frame can say about specials. `gives_special` is the ID of a special a treasure with none
+becomes when it gets the frame. `hide_overlays` lists the specials whose art is not drawn on a card wearing the
+frame: a frame painted for Christmas does not want the Christmas overlay laid over it.
 """
 
 from __future__ import annotations
 
 import random
 import re
-from datetime import date
+import secrets
+from datetime import date, datetime
 from typing import Any
 
 # a dated frame: the day, optionally the special it is for, optionally the slug of its own name.
@@ -27,6 +39,78 @@ FRAME_KEY_RE = re.compile(r"^(\d{2}-\d{2}-\d{4})(?::(\d+))?(?:#([a-z0-9][a-z0-9_
 NAME_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 # in place of a special ID: the treasures without special
 NO_SPECIAL = 0
+DAY_FORMAT = "%m-%d-%Y"
+# what a treasure does not keep of its frame: both only matter at the moment the frame is given
+NOT_COPIED = frozenset({"chance", "gives_special"})
+
+
+def new_frame_id() -> str:
+    """An ID for a new frame: short, and unique for all practical purposes among the frames of one treasure."""
+    return secrets.token_hex(6)
+
+
+def parse_day(text: Any) -> date | None:
+    """A day written MM-DD-YYYY, None for anything else."""
+    if not isinstance(text, str):
+        return None
+    try:
+        return datetime.strptime(text, DAY_FORMAT).date()
+    except ValueError:
+        return None
+
+
+def frame_period(key: str, entry: Any) -> tuple[date, date] | None:
+    """
+    The first and last day of a dated frame, None for a named one or for a key that is no frame key.
+
+    An `until` that cannot be read, or that falls before the first day, is ignored: the frame then runs for
+    its first day alone rather than for no day at all.
+    """
+    match = FRAME_KEY_RE.match(key)
+    start = parse_day(match.group(1)) if match else None
+    if start is None:
+        return None
+    end = parse_day(entry.get("until")) if isinstance(entry, dict) else None
+    return start, end if end is not None and end >= start else start
+
+
+def runs_on(key: str, entry: Any, day: date) -> bool:
+    """Whether this dated frame is inside its period on that day."""
+    period = frame_period(key, entry)
+    return period is not None and period[0] <= day <= period[1]
+
+
+def period_label(key: str, entry: Any) -> str:
+    """The period as it is read: "12-01-2026", or "12-01-2026 → 12-30-2026". Empty for a named frame."""
+    period = frame_period(key, entry)
+    if period is None:
+        return ""
+    start, end = period
+    return f"{start:{DAY_FORMAT}}" if start == end else f"{start:{DAY_FORMAT}} → {end:{DAY_FORMAT}}"
+
+
+def given_special(entry: Any) -> int | None:
+    """The ID of the special a treasure with none becomes when it gets this frame, None when it gives none."""
+    value = entry.get("gives_special") if isinstance(entry, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def hidden_overlays(entry: Any) -> set[int]:
+    """The IDs of the specials whose art is not drawn on a card wearing this frame."""
+    value = entry.get("hide_overlays") if isinstance(entry, dict) else None
+    if not isinstance(value, list):
+        return set()
+    return {item for item in value if isinstance(item, int) and not isinstance(item, bool)}
+
+
+def instance_copy(entry: dict) -> dict:
+    """
+    What a treasure keeps of its frame, in its `extra_data`.
+
+    Everything but the chance and the special it gives, which are only read when the frame is handed out: a
+    treasure rebuilt from this copy later, by the sleigh or a Secret Santa, must not be given a special again.
+    """
+    return {name: value for name, value in entry.items() if name not in NOT_COPIED}
 
 
 def frame_key(day: date, special_id: int | None = None, variant: str = "") -> str:
@@ -61,7 +145,7 @@ def frame_variant(key: str) -> str:
 
 def frames_of_day(capacity_logic: Any, day: date, special_id: int | None) -> list[dict]:
     """
-    Every frame stored for this day and this scope, however many there are.
+    Every frame running on this day for this scope, however many there are: the ones whose period holds it.
 
     The scope is the whole of it: `None` means the frames of every treasure, a special's ID means the ones
     of that special, `NO_SPECIAL` the ones of the treasures without special. Two frames in the same scope
@@ -69,8 +153,14 @@ def frames_of_day(capacity_logic: Any, day: date, special_id: int | None) -> lis
     """
     if not isinstance(capacity_logic, dict):
         return []
-    wanted = (day.strftime("%m-%d-%Y"), special_id)
-    return [entry for key, entry in capacity_logic.items() if is_frame_entry(entry) and parse_frame_key(key) == wanted]
+    found = []
+    for key, entry in capacity_logic.items():
+        if not is_frame_entry(entry):
+            continue
+        parsed = parse_frame_key(key)
+        if parsed is not None and parsed[1] == special_id and runs_on(key, entry, day):
+            found.append(entry)
+    return found
 
 
 def is_frame_entry(value: Any) -> bool:
@@ -127,8 +217,13 @@ def frames_depend_on_special(capacity_logic: Any, day: date) -> bool:
     """
     if not isinstance(capacity_logic, dict):
         return False
-    prefix = frame_key(day) + ":"
-    return any(key.startswith(prefix) and is_frame_entry(value) for key, value in capacity_logic.items())
+    for key, value in capacity_logic.items():
+        if not is_frame_entry(value):
+            continue
+        parsed = parse_frame_key(key)
+        if parsed is not None and parsed[1] is not None and runs_on(key, value, day):
+            return True
+    return False
 
 
 def pick_frame(capacity_logic: Any, special_id: int | None, day: date) -> dict | None:

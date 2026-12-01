@@ -218,12 +218,15 @@ async def agive_to_player(
     return await sync_to_async(give_to_player)(sender_id, receiver_id, event_pass_id, amount, label=label)
 
 
-async def adaily_grant(player_id: int, *, label: str = "") -> list[tuple["EventPass", int]]:
+async def adaily_grant(player_id: int, *, label: str = "", bonus: int = 0) -> list[tuple["EventPass", int]]:
     """
     Hand out the daily currency of every pass running right now. Returns what each pass gave.
 
     This is deliberately open to everybody who claims: a pass meant to be earned gates its tiers, not the few
     snowflakes a daily claim drops. A pass that hands out none, or never named a currency, gives nothing.
+
+    `bonus` is what the claimer's roles add, in the pass's own currency. It is paid by every running pass that
+    named a currency, including one whose own daily amount is 0, and written in the same ledger line.
     """
     from django.utils import timezone
 
@@ -231,24 +234,21 @@ async def adaily_grant(player_id: int, *, label: str = "") -> list[tuple["EventP
 
     now = timezone.now()
     given: list[tuple[EventPass, int]] = []
-    passes = (
-        EventPass.objects.filter(status=EventPass.Status.ACTIVE, daily_currency__gt=0)
-        .exclude(currency_name="")
-        .order_by("position", "pk")
-    )
-    async for event_pass in passes:
+    passes = EventPass.objects.filter(status=EventPass.Status.ACTIVE).exclude(currency_name="")
+    if bonus <= 0:
+        bonus = 0
+        passes = passes.filter(daily_currency__gt=0)
+    async for event_pass in passes.order_by("position", "pk"):
         if event_pass.starts_at and now < event_pass.starts_at:
             continue
         if event_pass.ends_at and now > event_pass.ends_at:
             continue
-        await aadjust(
-            player_id,
-            event_pass.pk,
-            event_pass.daily_currency,
-            reason=PassWalletEntry.Reason.DAILY,
-            description=label or "Daily claim",
-        )
-        given.append((event_pass, event_pass.daily_currency))
+        amount = event_pass.daily_currency + bonus
+        description = label or "Daily claim"
+        if bonus:
+            description += f" (+{bonus:,} roles)"
+        await aadjust(player_id, event_pass.pk, amount, reason=PassWalletEntry.Reason.DAILY, description=description)
+        given.append((event_pass, amount))
     return given
 
 

@@ -283,6 +283,7 @@ class Money(commands.GroupCog):
                 )
             ]
         role_bonus = sum(candidate.bonus_amount for candidate in matching_roles)
+        role_pass_bonus = sum(candidate.pass_currency_amount for candidate in matching_roles)
         total = currency_settings.base_daily_amount + streak_bonus + role_bonus
 
         cooldown_end = now + timedelta(hours=24)
@@ -310,11 +311,20 @@ class Money(commands.GroupCog):
             f"+{streak_bonus:,} bonus for streak - {streak_day}/7 days streak \N{FIRE}",
         ]
         for candidate in matching_roles:
-            lines.append(f"+{candidate.bonus_amount:,} bonus applied for being a <@&{candidate.role_id}> supporter")
+            if candidate.bonus_amount:
+                lines.append(
+                    f"+{candidate.bonus_amount:,} bonus applied for being a <@&{candidate.role_id}> supporter"
+                )
         # whatever event is running pays its own currency alongside the berries, which is what
         # replaces a paid track: everybody who shows up daily earns the event's shop money
-        for event_pass, extra in await pass_wallet.adaily_grant(player.pk, label=f"Daily claim, day {streak_day}/7"):
-            lines.append(f"+{pass_wallet.format_tokens(event_pass, extra)} from **{event_pass.name}**")
+        # the roles that pay in the event's currency add to that same grant, and say so on its line
+        for event_pass, extra in await pass_wallet.adaily_grant(
+            player.pk, label=f"Daily claim, day {streak_day}/7", bonus=role_pass_bonus
+        ):
+            line = f"+{pass_wallet.format_tokens(event_pass, extra)} from **{event_pass.name}**"
+            if role_pass_bonus:
+                line += f" (+{role_pass_bonus:,} for your roles)"
+            lines.append(line)
         lines.append(f"Come back tomorrow {format_dt(cooldown_end, 'R')}")
 
         embed = discord.Embed(description="\n".join(lines), color=settings.embed_colour)

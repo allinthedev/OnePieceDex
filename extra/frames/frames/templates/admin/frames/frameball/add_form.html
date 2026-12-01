@@ -17,6 +17,7 @@
   <p class="errornote">
     {% blocktrans count counter=form.errors|length %}Please correct the error below.{% plural %}Please correct the errors below.{% endblocktrans %}
   </p>
+  {{ form.non_field_errors }}
   {% endif %}
 
   <form method="post" enctype="multipart/form-data">

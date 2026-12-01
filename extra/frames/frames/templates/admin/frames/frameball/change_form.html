@@ -27,7 +27,8 @@
           <th style="padding:6px 8px; text-align:left; width:2em">
             <input type="checkbox" id="frames-toggle-all" title="{% trans 'Tick every frame' %}" />
           </th>
-          <th style="padding:6px 8px; text-align:left">{% trans "Date (MM-DD-YYYY)" %}</th>
+          <th style="padding:6px 8px; text-align:left">{% trans "Name" %}</th>
+          <th style="padding:6px 8px; text-align:left">{% trans "Period (MM-DD-YYYY)" %}</th>
           <th style="padding:6px 8px; text-align:left">{% trans "Special" %}</th>
           <th style="padding:6px 8px; text-align:left">{% trans "Card art" %}</th>
           <th style="padding:6px 8px; text-align:left">{% trans "Layout" %}</th>
@@ -45,8 +46,13 @@
             <input type="checkbox" name="frame" value="{{ frame.key }}" class="frames-tick"
                    aria-label="{{ frame.label }}" />
           </td>
-          <td style="padding:6px 8px"><strong>{{ frame.date }}</strong></td>
-          <td style="padding:6px 8px">{{ frame.special|default:_("Every treasure") }}</td>
+          <td style="padding:6px 8px">{{ frame.data.emoji }} <strong>{{ frame.name|default:"—" }}</strong></td>
+          <td style="padding:6px 8px"><strong>{{ frame.period|default:_("No date") }}</strong></td>
+          <td style="padding:6px 8px">
+            {{ frame.special|default:_("Every treasure") }}
+            {% if frame.gives %}<br /><small>{% trans "Gives" %}: {{ frame.gives }}</small>{% endif %}
+            {% if frame.hidden %}<br /><small>{% trans "Art left off" %}: {{ frame.hidden }}</small>{% endif %}
+          </td>
           <td style="padding:6px 8px">
             {% if frame.card_url %}
               <img src="{{ frame.card_url }}" style="max-height:60px; display:block; margin-bottom:4px" />
@@ -64,6 +70,8 @@
           <td style="padding:6px 8px">{{ frame.data.catch|default:"—" }}</td>
           <td style="padding:6px 8px">{{ frame.data.chance|default:"100" }}%</td>
           <td style="padding:6px 8px">
+            <a href="{% url 'admin:frames_frameball_edit' ball.pk frame.key %}"
+               style="text-decoration:none; font-weight:bold; margin-right:10px">{% trans "Change" %}</a>
             <a href="{% url 'admin:frames_frameball_delete_date' ball.pk frame.key %}"
                style="color:#ba2121; text-decoration:none; font-weight:bold"
                onclick="return confirm('Remove frame {{ frame.label|escapejs }} from {{ ball.country|escapejs }}?')">
@@ -78,7 +86,7 @@
         <input type="submit" value="{% trans 'Delete the ticked frames' %}" class="deletelink"
                style="border:none; cursor:pointer" />
         <span class="help" style="margin-left:12px">
-          {% trans "A frame set up over several weeks is one line a day: tick the box in the header to take them all off at once." %}
+          {% trans "Deleting a frame takes nothing from players: the cards that wear it keep it as it was. Tick the box in the header to take every frame off at once." %}
         </span>
       </div>
     </form>
@@ -102,15 +110,16 @@
 
   {# ── Add / update frame dates form ─────────────────────────────────────── #}
   <div class="module" style="margin-top:2em">
-    <h2>{% blocktrans with name=ball.country %}Add frame date(s) to {{ name }}{% endblocktrans %}</h2>
+    <h2>{% blocktrans with name=ball.country %}Add a frame to {{ name }}{% endblocktrans %}</h2>
     <p class="help" style="padding:0 16px 8px">
-      {% trans "Uploading art for a date that already has a frame for the same special will replace it. Without new art, the existing art is kept. A frame for a special, or for the treasures without special, is separate from the frame of every treasure on the same date." %}
+      {% trans "One frame covers its whole period, from its first day to its last. To change a frame that exists, use Change in the table above: the cards players already hold follow. Adding a frame under the name and first day of an existing one, for the same treasures, writes over it." %}
     </p>
 
     {% if form.errors %}
     <p class="errornote" style="margin:8px 16px">
       {% blocktrans count counter=form.errors|length %}Please correct the error below.{% plural %}Please correct the errors below.{% endblocktrans %}
     </p>
+    {{ form.non_field_errors }}
     {% endif %}
 
     <form method="post" enctype="multipart/form-data">
@@ -131,7 +140,7 @@
       </fieldset>
 
       <div class="submit-row">
-        <input type="submit" value="{% trans 'Add / update frame date(s)' %}" class="default" />
+        <input type="submit" value="{% trans 'Add frame' %}" class="default" />
         <a href="{% url 'admin:frames_frameball_changelist' %}" class="closelink">{% trans "Back to list" %}</a>
       </div>
     </form>

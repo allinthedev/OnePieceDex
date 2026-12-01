@@ -19,10 +19,16 @@ from ..utils import (
     NO_SPECIAL,
     frame_label,
     frames_depend_on_special,
+    given_special,
+    hidden_overlays,
+    instance_copy,
+    is_frame_entry,
     is_named_key,
     iter_frames,
     parse_frame_key,
+    period_label,
     pick_frame,
+    runs_on,
 )
 
 if TYPE_CHECKING:
@@ -79,6 +85,29 @@ def frame_of_new_treasure(instance: BallInstance) -> dict | None:
             view.picked_frame = NOT_PICKED  # type: ignore[attr-defined]
             return picked
     return pick_frame(instance.ball.capacity_logic, instance.special_id, date.today())
+
+
+def settle_new_frame(instance: BallInstance) -> None:
+    """
+    What a frame does to the treasure it is given to, once, just before that treasure is written.
+
+    A frame that gives a special turns a treasure with none into one of that special; a treasure that already
+    rolled a special keeps it. A special the bot does not know, deleted or not loaded yet, is not given: the
+    treasure is created without it rather than not at all. The treasure then keeps its own copy of the frame,
+    which is never the dictionary the treasure's model holds.
+    """
+    from bd_models.models import specials
+
+    frame = instance.extra_data
+    if not is_frame_entry(frame):
+        return
+    gives = given_special(frame)
+    if gives is not None and not instance.special_id:
+        if gives in specials:
+            instance.special_id = gives
+        else:
+            log.warning("A frame of %s gives special %s, which is not loaded: not given", instance.ball_id, gives)
+    instance.extra_data = instance_copy(frame)
 
 
 class FramesCog(commands.Cog):
@@ -145,11 +174,14 @@ class FramesCog(commands.Cog):
         original_ball_instance_save = BallInstance.save
 
         def patched_ball_instance_save(self, *args, **kwargs):
-            if not self.pk and not self.extra_data and not frames_skipped(self):
+            if not self.pk:
                 try:
-                    frame = frame_of_new_treasure(self)
-                    if frame is not None:
-                        self.extra_data = frame
+                    if not self.extra_data and not frames_skipped(self):
+                        frame = frame_of_new_treasure(self)
+                        if frame is not None:
+                            self.extra_data = frame
+                    # a frame given on purpose arrives already in extra_data, and goes through this too
+                    settle_new_frame(self)
                 except Exception:
                     log.exception("Failed to pick the frame of a new %s", self.ball_id)
             return original_ball_instance_save(self, *args, **kwargs)
@@ -291,12 +323,6 @@ class FramesCog(commands.Cog):
 # ── Commands ──────────────────────────────────────────────────────────────────
 
 
-def _today_keys(day: date) -> tuple[str, str]:
-    """The plain key of a day and the prefix its per-special frames use."""
-    stamp = day.strftime("%m-%d-%Y")
-    return stamp, stamp + ":"
-
-
 def _frame_line(ball_name: str, key: str, entry: dict, special_names: dict[int, str]) -> str:
     """
     One frame as staff read it: what it is called, what it is stored under, and who can get it.
@@ -308,10 +334,19 @@ def _frame_line(ball_name: str, key: str, entry: dict, special_names: dict[int, 
     bits = [f"**{ball_name}** — {shown}" if ball_name else shown]
     if label != key:
         bits.append(f"`{key}`")
+    period = period_label(key, entry)
+    if period and period not in key:
+        bits.append(period)
     parsed = parse_frame_key(key)
     if parsed is not None and parsed[1] is not None:
         target = "no special" if parsed[1] == NO_SPECIAL else special_names.get(parsed[1], f"special #{parsed[1]}")
         bits.append(f"for {target}")
+    gives = given_special(entry)
+    if gives is not None:
+        bits.append(f"gives {special_names.get(gives, f'special #{gives}')}")
+    hidden = sorted(special_names.get(pk, f"special #{pk}") for pk in hidden_overlays(entry))
+    if hidden:
+        bits.append(f"no {', '.join(hidden)} art")
     chance = entry.get("chance", 100)
     if isinstance(chance, int) and chance != 100:
         bits.append(f"{chance}%")
@@ -367,12 +402,11 @@ class FrameCommands(commands.Cog):
         from bd_models.models import balls
 
         today = date.today()
-        plain, prefix = _today_keys(today)
         names = await _special_names()
         lines = []
         for ball in balls.values():
             for key, entry in iter_frames(ball.capacity_logic):
-                if key == plain or key.startswith(prefix):
+                if runs_on(key, entry, today):
                     lines.append(_frame_line(ball.country, key, entry, names))
         lines.sort()
         header = f"## Frames running today ({today:%d/%m/%Y})"

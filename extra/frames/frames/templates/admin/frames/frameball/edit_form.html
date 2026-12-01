@@ -1,0 +1,71 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block title %}{{ title }} | {{ site_title|default:"Admin" }}{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% trans "Home" %}</a>
+  &rsaquo; <a href="{% url 'admin:frames_frameball_changelist' %}">{% trans "Frames" %}</a>
+  &rsaquo; <a href="{% url 'admin:frames_frameball_change' ball.pk %}">{{ ball.country }}</a>
+  &rsaquo; {{ frame.label }}
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <div class="module" style="padding:12px 16px">
+    <p>
+      {% if wearing %}
+        {% blocktrans count counter=wearing %}<strong>{{ counter }}</strong> card already wears this frame: it takes what you save here, art, name and credits.{% plural %}<strong>{{ counter }}</strong> cards already wear this frame: they take what you save here, art, name and credits.{% endblocktrans %}
+      {% else %}
+        {% trans "No card is linked to this frame yet. Cards given from now on are, and will follow later changes." %}
+      {% endif %}
+      {% trans "The special a card already has never changes here: giving a special only counts for cards created afterwards." %}
+    </p>
+    <table style="border-collapse:collapse">
+      <tr>
+        <td style="padding:6px 16px 6px 0">
+          <small>{% trans "Card art now" %}</small><br />
+          {% if frame.card_url %}<img src="{{ frame.card_url }}" style="max-height:120px" />{% else %}&mdash;{% endif %}
+        </td>
+        <td style="padding:6px 0">
+          <small>{% trans "Spawn art now" %}</small><br />
+          {% if frame.spawn_url %}<img src="{{ frame.spawn_url }}" style="max-height:120px" />{% else %}&mdash;{% endif %}
+        </td>
+      </tr>
+    </table>
+  </div>
+
+  {% if form.errors %}
+  <p class="errornote">
+    {% blocktrans count counter=form.errors|length %}Please correct the error below.{% plural %}Please correct the errors below.{% endblocktrans %}
+  </p>
+  {{ form.non_field_errors }}
+  {% endif %}
+
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <fieldset class="module aligned">
+      <h2>{% trans "Frame details" %}</h2>
+      {% for field in form %}
+      <div class="form-row{% if field.errors %} errors{% endif %}">
+        {{ field.errors }}
+        <div>
+          <label for="{{ field.id_for_label }}" class="{% if field.field.required %}required{% endif %}">
+            {{ field.label }}:
+          </label>
+          {{ field }}
+          {% if field.help_text %}<p class="help">{{ field.help_text }}</p>{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+    </fieldset>
+
+    <div class="submit-row">
+      <input type="submit" value="{% trans 'Save changes' %}" class="default" />
+      <a href="{% url 'admin:frames_frameball_change' ball.pk %}" class="closelink">{% trans "Cancel" %}</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

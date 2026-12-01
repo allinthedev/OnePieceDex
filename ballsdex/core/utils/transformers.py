@@ -422,7 +422,7 @@ class FrameTransformer(app_commands.Transformer, commands.Converter):
         self, interaction: discord.Interaction["BallsDexBot"], value: str
     ) -> list[app_commands.Choice[str]]:
         try:
-            from frames.utils import NO_SPECIAL, is_frame_entry, is_named_key, parse_frame_key
+            from frames.utils import NO_SPECIAL, is_frame_entry, is_named_key, parse_frame_key, period_label, runs_on
         except ImportError:
             return []
 
@@ -436,10 +436,6 @@ class FrameTransformer(app_commands.Transformer, commands.Converter):
         special_id = self.special_id(interaction)
         wanted = {None, NO_SPECIAL if special_id is None else special_id}
         today = date.today()
-        # compared on the day and the scope rather than on an exact key: several frames can share a day,
-        # and each of them carries its own name in the key
-        day_text = today.strftime("%m-%d-%Y")
-        running = {(day_text, None), (day_text, NO_SPECIAL if special_id is None else special_id)}
 
         rows: list[tuple[tuple[int, int, int], str, str]] = []
         for key, entry in capacity.items():
@@ -450,8 +446,10 @@ class FrameTransformer(app_commands.Transformer, commands.Converter):
                 continue
             if parsed is not None and parsed[1] not in wanted:
                 continue
-            runs_today = parsed is not None and parsed in running
-            label = self.label(key, entry, parsed, runs_today)
+            # read from the period of the frame rather than from its key: a frame runs from the day in its
+            # key to its last day, and several of them can share a day
+            runs_today = parsed is not None and runs_on(key, entry, today)
+            label = self.label(key, entry, parsed, runs_today, period_label(key, entry))
             if value.lower() not in label.lower():
                 continue
             day = parsed[0] if parsed else ""
@@ -467,13 +465,15 @@ class FrameTransformer(app_commands.Transformer, commands.Converter):
         return [app_commands.Choice(name=label[:100], value=key) for _, label, key in rows[:25]]
 
     @staticmethod
-    def label(key: str, entry: dict, parsed: tuple[str, int | None] | None, running_today: bool) -> str:
+    def label(
+        key: str, entry: dict, parsed: tuple[str, int | None] | None, running_today: bool, period: str = ""
+    ) -> str:
         """What one frame reads as in the dropdown: its name, then when it applies and to what."""
         parts = [str(entry.get("name") or key)]
         if parsed is None:
             parts.append("any day")
         else:
-            parts.append(parsed[0])
+            parts.append(period or parsed[0])
             if parsed[1] == NO_SPECIAL_ID:
                 parts.append("no special")
             elif parsed[1] is not None:
