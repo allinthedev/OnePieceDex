@@ -288,6 +288,12 @@ class CrewWarRule(models.Model):
         ROYALE_WAR_CHEST = "royale_war_chest", "Opened a chest in a crew war raid"
         ROYALE_WAR_BOUNTY = "royale_war_bounty", "Claimed a bounty in a crew war raid"
 
+        # -- the Hungry Games of the same bot: a simulator, where a kill is a draw of the dice and not a
+        # fight, which is why a war prices it on lines of its own
+        HUNGRY_PLAYED = "hungry_played", "Played a Hungry Games"
+        HUNGRY_WIN = "hungry_win", "Won a Hungry Games"
+        HUNGRY_KILL = "hungry_kill", "Killed someone in a Hungry Games"
+
         # -- the events the staff run
         BOUNTY_CLAIMED = "bounty_claimed", "Caught a wanted treasure"
         PONEGLYPH_CLAIMED = "poneglyph_claimed", "Claimed a poneglyph"
