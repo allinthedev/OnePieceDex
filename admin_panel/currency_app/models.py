@@ -72,11 +72,23 @@ class DailyBonusServer(models.Model):
 
 
 class DailyBonusRole(models.Model):
-    """A role granting a flat /daily bonus. If a player has several, the highest applies."""
+    """
+    A role granting a flat /daily bonus, in berries, in the currency of the running event pass, or both.
+    A player holding several of these roles gets every one of them added together.
+    """
 
     server = models.ForeignKey(DailyBonusServer, on_delete=models.CASCADE, related_name="roles")
     role_id = models.BigIntegerField(help_text="Role ID granting the flat /daily bonus.")
-    bonus_amount = models.PositiveIntegerField(default=500, help_text="Flat bonus added to every /daily claim.")
+    bonus_amount = models.PositiveIntegerField(
+        default=500, help_text="Berries added to every /daily claim. 0 for a role that only pays pass currency."
+    )
+    pass_currency_amount = models.PositiveIntegerField(
+        default=0,
+        verbose_name="Pass currency bonus",
+        help_text="Added to every /daily claim in the currency of each event pass running at that moment "
+        "(Snowflakes during Christmas), on top of what the pass itself pays daily. Nothing is paid while no "
+        "pass is running. 0 for none.",
+    )
 
     class Meta:
         managed = True
@@ -84,7 +96,8 @@ class DailyBonusRole(models.Model):
         unique_together = (("server", "role_id"),)
 
     def __str__(self) -> str:
-        return f"Role {self.role_id} (+{self.bonus_amount})"
+        extra = f", +{self.pass_currency_amount} pass currency" if self.pass_currency_amount else ""
+        return f"Role {self.role_id} (+{self.bonus_amount}{extra})"
 
 
 class BerryTransaction(models.Model):

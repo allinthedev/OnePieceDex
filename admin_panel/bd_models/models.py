@@ -511,7 +511,8 @@ def frame_entry(ball: "Ball", key: str) -> dict | None:
         entry = _frame_named(ball.capacity_logic, key)
     if entry is None:
         return None
-    # the chance of a frame only decides who gets it when catching, a card given on purpose always gets the art
+    # the chance of a frame only decides who gets it when catching, a card given on purpose always gets the art.
+    # `gives_special` is left in: the frames package reads it when the treasure is saved, and takes it out
     return {name: value for name, value in entry.items() if name != "chance"}
 
 
@@ -679,7 +680,7 @@ class BallInstance(models.Model):
         The image the whole card is drawn on when the special takes the regime background's place, None when
         there is no special or when it lays its art over the card instead.
         """
-        if self.specialcard and not self.specialcard.overlay:
+        if self.specialcard and not self.specialcard.overlay and not self.frame_hides_special:
             return self.specialcard.background or self.countryball.collection_card
         return None
 
@@ -689,9 +690,22 @@ class BallInstance(models.Model):
         The special's art laid over the finished card, for the specials that asked for the upper layer. Such a
         special without art of its own has nothing to lay down, and the card keeps the regime's background.
         """
-        if self.specialcard and self.specialcard.overlay:
+        if self.specialcard and self.specialcard.overlay and not self.frame_hides_special:
             return self.specialcard.background or None
         return None
+
+    @property
+    def frame_hides_special(self) -> bool:
+        """
+        Whether the frame this treasure wears asked for the art of its special not to be drawn.
+
+        A frame painted for an event already is the event's look: the special's own layer on top of it would
+        cover the art. The treasure is still of that special everywhere else, only its card leaves the layer out.
+        """
+        if not self.special_id or not isinstance(self.extra_data, dict):
+            return False
+        hidden = self.extra_data.get("hide_overlays")
+        return isinstance(hidden, list) and self.special_id in hidden
 
     @property
     def countryball(self) -> Ball:
