@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING
 
+from django import forms
 from django.contrib import admin
 from django.http import HttpRequest
 from django.utils.html import format_html_join
@@ -13,8 +14,35 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
 
+class MerchantSettingsForm(forms.ModelForm):
+    """The frame of an event token is picked among the frames of the token treasure rather than typed."""
+
+    event_token_frame = forms.ChoiceField(required=False, label="Event tokens: frame")
+
+    class Meta:
+        model = MerchantSettings
+        fields = "__all__"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        field = self.fields["event_token_frame"]
+        field.help_text = MerchantSettings._meta.get_field("event_token_frame").help_text
+        choices = [("", "No frame asked for")]
+        if self.instance.pk:
+            choices += self.instance.token_frames()
+        kept = self.instance.event_token_frame if self.instance.pk else ""
+        if kept and kept not in dict(choices):
+            # still stored, no longer on the treasure: shown so that saving the page does not silently drop it
+            choices.append((kept, f"{kept} (this frame is no longer on the token treasure)"))
+        field.choices = choices
+        if len(choices) == 1:
+            field.help_text += " The token treasure has no frame with an id yet."
+
+
 @admin.register(MerchantSettings)
 class MerchantSettingsAdmin(admin.ModelAdmin):
+    form = MerchantSettingsForm
+
     def has_add_permission(self, request: HttpRequest) -> bool:
         return super().has_add_permission(request) and MerchantSettings.objects.first() is None
 

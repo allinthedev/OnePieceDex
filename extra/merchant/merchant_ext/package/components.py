@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 
 import discord
 from discord.ui import Select, select
+from eventshop_app.boosts import describe
 from merchant_app.models import GlobalShop, MerchantItem
 
 from ballsdex.core.utils.menus.old import ListPageSource, Pages
@@ -47,7 +48,15 @@ class BuyItemView(Pages):
                 description = f"Prize: {str(asked) + unit if asked else 'Free'}"
             if item.stock is not None:
                 description += f" • {item.stock_text}"
-            options.append(discord.SelectOption(label=item.name, description=description, value=str(item.pk)))
+            if item.is_boost and item._state.fields_cache.get("boost") is not None:
+                # a menu line holds 100 characters: the effect itself, the price first
+                boost = item.boost
+                special = boost.cached_special
+                what = describe(boost.kind, boost.magnitude, boost.spawns, special.name if special else "")
+                description = f"{description} • {what}"
+            options.append(
+                discord.SelectOption(label=item.name, description=description[:100], value=str(item.pk))
+            )
         self.buy_item_select.options = options
 
     @select(placeholder="Select an item to buy")

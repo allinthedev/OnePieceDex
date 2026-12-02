@@ -383,9 +383,11 @@ async def purchase_message(
     paid = _price(item, discount_percent)
     price = await price_label(bot, item, paid)
     if isinstance(bought, ActiveBoost):
-        what = describe(bought.kind, bought.magnitude, bought.spawns_left)
+        special = bought.cached_special
+        what = describe(bought.kind, bought.magnitude, bought.spawns_left, special.name if special else "")
+        what = what[:1].upper() + what[1:]
         if bought.kind == BoostKind.SPAWN_PARTY:
-            line = f"{what} — {bought.spawns_left} on their way."
+            line = f"{what}. They are on their way."
         else:
             line = f"{what}, until {format_dt(bought.ends_at, style='R')}."
         text = f"You've bought {item.name} for {price}\n{line}\n-# Boosts only ever apply to the main server."

@@ -217,18 +217,22 @@ class AdventCog(commands.GroupCog, name="Advent", group_name="advent"):
                 channel_id=interaction.channel_id,
             )
 
-        if result.surprise is not None and calendar.announce_to != AnnouncementScope.NONE:
+        # only a surprise that starts a boost concerns everybody. One that pays the player who opened the door
+        # is theirs: it is in their own answer above and nowhere else
+        if result.surprise is not None and result.boost and calendar.announce_to != AnnouncementScope.NONE:
             await self.shout(interaction, calendar, result)
 
     async def shout(self, interaction: discord.Interaction["BallsDexBot"], calendar: AdventCalendar, result: Opened):
-        """Tell the servers about a surprise. A failure here never spoils the player's own door."""
-        if result.surprise is None:
+        """Tell the servers about a boost a surprise started. A failure here never spoils the player's own door."""
+        if result.surprise is None or not result.boost:
             return
+        boost = result.surprise.boost
+        what = (boost.description or "").strip() if boost is not None else ""
         embed = discord.Embed(
             title=f"{result.surprise.label}",
             colour=settings.embed_colour,
-            description=f"**{interaction.user}** opened door {result.day} of {calendar.name} and set this off."
-            + (f"\n**{result.boost}** is running for everyone now." if result.boost else ""),
+            description=f"**{interaction.user}** opened door {result.day} of {calendar.name} and started a boost "
+            f"for everyone: **{result.boost}**." + (f"\n{what}" if what else ""),
         )
         try:
             sent, missed = await announce_to_spawn_channels(self.bot, embed, scope=calendar.announce_to)
