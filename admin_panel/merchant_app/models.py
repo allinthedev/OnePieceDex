@@ -33,6 +33,87 @@ class MerchantSettings(models.Model):
         ),
         default=1500,
     )
+    event_token_special = models.ForeignKey(
+        Special,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="Event tokens: special",
+        help_text="Tokens wearing this special are not worth berries: /merchant convert_token turns them into the "
+        "currency of the event pass below. Leave empty to ask for no special; plain tokens are not affected.",
+    )
+    event_token_special_id: int | None
+    event_token_frame = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        verbose_name="Event tokens: frame",
+        help_text="Only the tokens wearing this frame of the token treasure. Leave empty to ask for no frame. With "
+        "a special and a frame both set, a token has to wear both. The cards that got a frame before frames had "
+        "an id are only found once `merge_frames --apply` has linked them.",
+    )
+    event_token_pass = models.ForeignKey(
+        "eventpass_app.EventPass",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="Event tokens: pass",
+        help_text="The pass whose currency a token wearing the special above is turned into.",
+    )
+    event_token_pass_id: int | None
+    event_token_rate = models.PositiveIntegerField(
+        default=0,
+        verbose_name="Event tokens: rate",
+        help_text="How much of that currency one such token gives. Example: 150 gives 150 snowflakes a token. "
+        "0 switches this off.",
+    )
+
+    @property
+    def event_tokens_on(self) -> bool:
+        """A pass, a rate, and something that tells an event token from a plain one: a special, a frame or both."""
+        marked = self.event_token_special_id or self.event_token_frame
+        return bool(marked and self.event_token_pass_id and self.event_token_rate)
+
+    def event_token_filter(self) -> dict:
+        """What an instance of the token treasure has to match to be an event token."""
+        wanted: dict = {"ball_id": self.token_ball_id}
+        if self.event_token_special_id:
+            wanted["special_id"] = self.event_token_special_id
+        if self.event_token_frame:
+            # the frame a card wears is copied into its extra_data, id included
+            wanted["extra_data__id"] = self.event_token_frame
+        return wanted
+
+    def token_frames(self) -> list[tuple[str, str]]:
+        """The frames of the token treasure that cards can be found by, as (id, what an admin reads)."""
+        ball = self.token_ball
+        capacity = ball.capacity_logic if ball is not None else None
+        if not isinstance(capacity, dict):
+            return []
+        found = []
+        for key, entry in capacity.items():
+            if not isinstance(entry, dict) or not entry.get("id") or not ("card" in entry or "spawn" in entry):
+                continue
+            label = str(entry.get("name") or key)
+            first = key.split(":")[0].split("#")[0]
+            if first != label:
+                label += f" ({first}" + (f" to {entry['until']}" if entry.get("until") else "") + ")"
+            found.append((str(entry["id"]), label))
+        # the keys of a JSON column come back in no order worth showing
+        return sorted(found, key=lambda frame: frame[1].lower())
+
+    def event_token_frame_name(self) -> str:
+        """The name of the frame an event token wears, as a player knows it. Empty when it has none."""
+        ball = self.token_ball
+        capacity = ball.capacity_logic if ball is not None else None
+        if not self.event_token_frame or not isinstance(capacity, dict):
+            return ""
+        for entry in capacity.values():
+            if isinstance(entry, dict) and str(entry.get("id")) == self.event_token_frame:
+                return str(entry.get("name") or "")
+        return ""
 
     @classmethod
     def load(cls):

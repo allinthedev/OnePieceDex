@@ -179,14 +179,47 @@ def buy_or_extend(boost: Boost, player_id: int | None = None, *, label: str = ""
         )
 
 
-def describe(kind: str, magnitude: float, spawns: int) -> str:
-    """One line saying what a boost does, shared by the staff pages, the shop and the announcement."""
+def describe(kind: str, magnitude: float, spawns: int, special: str = "") -> str:
+    """
+    One line saying what a boost does, shared by the staff pages, the shop and the announcement.
+
+    Written for a player who has never seen the settings: what changes for them, and by how much. `special` is
+    the name of the special a boost is about, when the caller has it.
+    """
     if kind == BoostKind.SPECIAL:
-        return f"+{magnitude:g}% chance of the special"
+        which = f"a {special} treasure" if special else "a special treasure"
+        return f"+{magnitude:g}% chance that a catch is {which}"
     if kind == BoostKind.RARITY:
-        return f"rarer treasures (flattening {magnitude:g}%)"
+        return f"rare treasures spawn more often (strength {magnitude:g}%)"
     if kind == BoostKind.BERRIES:
-        return f"+{magnitude:g}% berries per catch"
+        return f"every catch pays +{magnitude:g}% berries"
     if kind == BoostKind.SPAWN_PARTY:
-        return f"{spawns} spawns, one after another"
+        return f"{spawns} treasures spawn one after another, first come first served"
     return ""
+
+
+def explain(boost: Boost) -> str:
+    """
+    What buying this boost does, for the shop: the effect, for how long, and where.
+
+    Built from the figures rather than from the description an admin typed, so the line a player reads before
+    paying can never promise something else than what the boost does.
+    """
+    special = boost.cached_special
+    what = describe(boost.kind, boost.magnitude, boost.spawns, special.name if special else "")
+    if not what:
+        return ""
+    what = what[0].upper() + what[1:]
+    if boost.kind == BoostKind.SPAWN_PARTY:
+        return f"{what}. For everyone, on the main server."
+    return f"{what}, for {duration_text(boost.duration_minutes)}. For everyone, on the main server."
+
+
+def duration_text(minutes: int) -> str:
+    """60 -> "1 hour", 90 -> "1 h 30", 20 -> "20 minutes"."""
+    hours, rest = divmod(int(minutes), 60)
+    if hours and rest:
+        return f"{hours} h {rest:02d}"
+    if hours:
+        return f"{hours} hour{'s' if hours > 1 else ''}"
+    return f"{rest} minute{'s' if rest != 1 else ''}"

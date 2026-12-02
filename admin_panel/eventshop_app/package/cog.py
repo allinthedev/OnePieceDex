@@ -143,7 +143,13 @@ class EventShopCog(commands.GroupCog, name="Event shop", group_name="shop"):
             embed = discord.Embed(
                 title=f"{running.label or 'A boost'} is live",
                 colour=settings.embed_colour,
-                description=describe(running.kind, running.magnitude, running.spawns_left),
+                description=describe(
+                    running.kind,
+                    running.magnitude,
+                    running.spawns_left,
+                    running.cached_special.name if running.cached_special else "",
+                ).capitalize()
+                + ". For everyone, on this server.",
             )
             if running.kind != BoostKind.SPAWN_PARTY:
                 embed.add_field(name="Until", value=format_dt(running.ends_at, style="R"))
@@ -284,7 +290,12 @@ class EventShopCog(commands.GroupCog, name="Event shop", group_name="shop"):
             return
         lines = []
         for boost in running:
-            what = describe(boost.kind, boost.magnitude, boost.spawns_left)
+            what = describe(
+                boost.kind,
+                boost.magnitude,
+                boost.spawns_left,
+                boost.cached_special.name if boost.cached_special else "",
+            )
             if boost.kind == BoostKind.SPAWN_PARTY:
                 lines.append(f"**{boost.label}** — {boost.spawns_left} spawns still to come")
                 continue

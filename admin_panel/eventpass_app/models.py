@@ -1549,6 +1549,7 @@ class PassWalletEntry(models.Model):
         ADMIN = "admin", "Set by an admin"
         REFUND = "refund", "Refunded"
         CREW_WAR = "crew_war", "Crew war reward"
+        TOKEN = "token", "Converted tokens"
 
     DESCRIPTION_MAX_LENGTH = 128
 

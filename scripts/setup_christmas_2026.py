@@ -74,12 +74,22 @@ SHOP_NAME = "Christmas shop"
 
 # (name, emoji, kind, description, magnitude, minutes, spawns, price, limit per player)
 BOOSTS = [
-    ("Blizzard", "🌨️", BoostKind.RARITY, "Rarer treasures across the whole server for an hour.", 30, 60, 0, 250, 0),
+    (
+        "Blizzard",
+        "🌨️",
+        BoostKind.RARITY,
+        "For 1 hour, rare treasures spawn more often on the main server.",
+        30,
+        60,
+        0,
+        250,
+        0,
+    ),
     (
         "Christmas spirit",
         "🎄",
         BoostKind.SPECIAL,
-        "The Christmas special turns up more often for an hour.",
+        "For 1 hour, catches on the main server have more chance to be a Christmas treasure.",
         50,
         60,
         0,
@@ -90,14 +100,24 @@ BOOSTS = [
         "Gift rain",
         "🎁",
         BoostKind.SPAWN_PARTY,
-        "Five treasures spawn one after another in the spawn channel.",
+        "Treasures spawn one after another in the main server's spawn channel. The first player to catch one keeps it.",
         0,
         20,
         5,
         150,
         2,
     ),
-    ("Full purse", "💰", BoostKind.BERRIES, "Catches pay more berries for an hour.", 50, 60, 0, 100, 0),
+    (
+        "Full purse",
+        "💰",
+        BoostKind.BERRIES,
+        "For 1 hour, every catch on the main server pays more berries.",
+        50,
+        60,
+        0,
+        100,
+        0,
+    ),
 ]
 
 # (treasure, price in snowflakes, limit per player, stock for everybody). The price follows the rarity; the
@@ -156,49 +176,55 @@ SURPRISE_CHANCE = 0.15
 
 # day: (reward, line said when the door opens). A reward is written as in a pass file.
 DOOR_REWARDS = {
-    1: ({"currency": 10, "berries": 500}, "A handful of snow and a few berries. It is only the first."),
-    2: ({"cards": ["Miss Merry Christmas (Drophy)"]}, "She was digging under the door. She had the name for it."),
-    3: ({"currency": 15}, "Snowflakes. Keep them, the shop takes nothing else."),
-    4: ({"cards": ["Wapol"]}, "He ate the chocolate. And the door. 😭"),
-    5: ({"berries": 1500}, "Somebody left their purse behind this one."),
-    6: ({"cards": ["Doctor Hiriluk"], "currency": 20}, "Saint Nicholas' day. The quack came down the chimney."),
-    7: ({"currency": 15}, "More snow. It is that kind of month."),
-    8: ({"cards": ["Mogu Mogu no Mi (Mole Mole)"]}, "A fruit, slightly frozen."),
-    9: ({"berries": 2000}, "Two thousand berries, wrapped badly."),
-    10: ({"cards": ["Dr. Kureha"]}, "She is 141 and she will hear no remark about it."),
-    11: ({"currency": 20}, "Twenty flakes, each one different. Allegedly."),
-    12: ({"cards": ["Iceburg"]}, "Half the calendar, and the mayor of Water 7 behind the door."),
-    13: ({"currency": 10, "berries": 2500}, "Unlucky for some. Not for you."),
-    14: ({"cards": ["Dalton"]}, "The guardian of Drum, standing where the chocolate should be."),
-    15: ({"currency": 25}, "Ten doors left. Count them."),
-    16: ({"cards": ["Bison"]}, "It stampeded out the moment you opened."),
-    17: ({"berries": 3000}, "Three thousand berries. Buy somebody a present."),
-    18: ({"cards": ["Monet"]}, "A harpy made of snow, in the one month she blends in."),
-    19: ({"currency": 30}, "Thirty flakes. The shop is getting interesting."),
-    20: ({"cards": ["Uta"]}, "She sings through the whole door. Five to go."),
-    21: ({"currency": 20, "berries": 4000}, "The longest night of the year pays double."),
-    22: ({"cards": ["Carrot"]}, "Three days. She cannot sit still either."),
-    23: ({"cards": ["Bepo"]}, "A polar bear, at last somewhere he does not have to apologise for the fur."),
+    1: (
+        {"currency": 10, "berries": 500},
+        "Welcome to the advent calendar! Come back every day until 25 December: one new door a day.",
+    ),
+    2: ({"cards": ["Miss Merry Christmas (Drophy)"]}, "A Christmas card today. A new door opens tomorrow."),
+    3: ({"currency": 15}, "Snowflakes are spent in the Christmas shop."),
+    4: ({"cards": ["Wapol"]}, "A Christmas card today."),
+    5: ({"berries": 1500}, "Berries today. Opening 5 doors in total gives a bonus gift."),
+    6: ({"cards": ["Doctor Hiriluk"], "currency": 20}, "A Christmas card and snowflakes today."),
+    7: ({"currency": 15}, "Missed a door? Open it later with `/advent catchup`, for berries."),
+    8: ({"cards": ["Mogu Mogu no Mi (Mole Mole)"]}, "A Christmas card today."),
+    9: ({"berries": 2000}, "Berries today."),
+    10: ({"cards": ["Dr. Kureha"]}, "A Christmas card today. Opening 10 doors in total gives a bonus gift."),
+    11: ({"currency": 20}, "Snowflakes today. Spend them in the Christmas shop."),
+    12: ({"cards": ["Iceburg"]}, "A Christmas card today. You are halfway through the calendar."),
+    13: ({"currency": 10, "berries": 2500}, "Snowflakes and berries today."),
+    14: ({"cards": ["Dalton"]}, "A Christmas card today."),
+    15: ({"currency": 25}, "Snowflakes today. Opening 15 doors in total gives a bonus card."),
+    16: ({"cards": ["Bison"]}, "A Christmas card today."),
+    17: ({"berries": 3000}, "Berries today."),
+    18: ({"cards": ["Monet"]}, "A Christmas card today."),
+    19: ({"currency": 30}, "Snowflakes today."),
+    20: ({"cards": ["Uta"]}, "A Christmas card today. Opening 20 doors in total gives a bonus card. 5 doors left."),
+    21: ({"currency": 20, "berries": 4000}, "Snowflakes and berries today."),
+    22: ({"cards": ["Carrot"]}, "A Christmas card today. 3 doors left."),
+    23: ({"cards": ["Bepo"]}, "A Christmas card today. 2 doors left."),
     24: (
         {"cards": ["Tony Tony Chopper"], "currency": 40},
-        "The 24th is his birthday. He says he is not happy at all, you jerk. 🦌",
+        "A Christmas card and snowflakes today. It is Chopper's birthday! The last door opens tomorrow. 🦌",
     ),
     25: (
         {"cards": ["Yuki Yuki no Mi (Snow Snow)"], "currency": 50, "berries": 5000},
-        "Merry Christmas. The last door, and the snow itself was behind it. 🎄",
+        "Merry Christmas! This is the last door. Opening all 25 doors gives a final bonus. 🎄",
     ),
 }
 
 # doors opened: (reward, line)
 STREAKS = {
-    5: ({"currency": 30}, "Five doors. You are getting the hang of this."),
-    10: ({"currency": 50, "berries": 3000}, "Ten doors, not one forgotten."),
-    15: ({"cards": ["Baku Baku no Mi (Munch Munch)"]}, "Fifteen doors. Try not to eat the calendar."),
+    5: ({"currency": 30}, "Bonus for opening 5 doors. The next bonus is at 10 doors."),
+    10: ({"currency": 50, "berries": 3000}, "Bonus for opening 10 doors. The next bonus is at 15 doors."),
+    15: ({"cards": ["Baku Baku no Mi (Munch Munch)"]}, "Bonus for opening 15 doors. The next bonus is at 20 doors."),
     20: (
         {"cards": ["Hito Hito no Mi (Human Human)"], "currency": 80},
-        "Twenty doors, and the fruit that made a doctor.",
+        "Bonus for opening 20 doors. The last bonus is at 25 doors.",
     ),
-    25: ({"cards": ["Soul Solid"], "currency": 150}, "Every single door. The sword is cold to the touch."),
+    25: (
+        {"cards": ["Soul Solid"], "currency": 150},
+        "Bonus for opening all 25 doors. Thank you for playing every day!",
+    ),
 }
 
 # (name, emoji, what the player reads, weight, reward or None, boost name or None, once per player)
@@ -206,7 +232,7 @@ SURPRISES = [
     (
         "A snowball to the face",
         "☃️",
-        "Somebody on the yard threw it. You found flakes in your collar.",
+        "A bonus on top of today's gift: extra snowflakes, for you only.",
         4,
         {"currency": 15},
         None,
@@ -215,7 +241,7 @@ SURPRISES = [
     (
         "Lapahn tracks",
         "🐇",
-        "Big rabbit prints lead to a purse dropped in the snow.",
+        "A bonus on top of today's gift: extra berries, for you only.",
         3,
         {"berries": 1500},
         None,
@@ -224,13 +250,22 @@ SURPRISES = [
     (
         "Cherry blossoms in the snow",
         "🌸",
-        "The sky over Drum turns pink for an hour.",
+        "You started a boost for everyone on the main server: for 1 hour, catches have more chance to be a "
+        "Christmas treasure.",
         1,
         None,
         "Christmas spirit",
         False,
     ),
-    ("A parcel fell off the sleigh", "🎁", "It burst open on the spawn channel.", 1, None, "Gift rain", False),
+    (
+        "A parcel fell off the sleigh",
+        "🎁",
+        "You started a boost for everyone on the main server: treasures spawn one after another in the spawn channel.",
+        1,
+        None,
+        "Gift rain",
+        False,
+    ),
 ]
 
 # ── the Winter War ───────────────────────────────────────────────────────────────────────────────────────
@@ -625,8 +660,9 @@ try:
                 name=CALENDAR_NAME,
                 defaults={
                     "emoji": "🎄",
-                    "description": "One door a day until Christmas. A door missed can be bought open, for berries, "
-                    "until the sleigh leaves on the 26th.",
+                    "description": "Open one door a day with `/advent open`, from 1 to 25 December. Each door gives "
+                    "a gift. A door you missed can be opened later with `/advent catchup`, for berries, until "
+                    "26 December.",
                     "enabled": True,
                     "starts_on": CALENDAR_START,
                     "door_count": DOORS,
