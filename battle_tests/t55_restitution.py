@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, "/work/battle_tests")
 import harness as h  # noqa: E402
-from auction_house_app.models import AuctionListing, AuctionOffer  # noqa: E402
+from auction_house_app.models import AuctionListing, AuctionOffer, DirectSaleRecord  # noqa: E402
 from currency_app.models import BerryTransaction  # noqa: E402
 from django.utils import timezone  # noqa: E402
 from eventpass_app.models import EventPass, PassWallet  # noqa: E402
@@ -97,9 +97,15 @@ def build() -> dict:
     c["gone"] = card(v1)
     gave(v1, b1, c["gone"])
     gave(b1, other, c["gone"])
-    c["deleted"] = card(v1)
+    c["deleted"] = card(v1, special_id=SPECIAL_ID)
     gave(v1, keeper, c["deleted"])
     BallInstance.all_objects.filter(pk=c["deleted"].pk).update(deleted=True)
+    # deleted too, but sold to Buggy, or their own: those stay deleted
+    c["sold"] = card(v1)
+    gave(v1, b2, c["sold"])
+    BallInstance.all_objects.filter(pk=c["sold"].pk).update(deleted=True)
+    DirectSaleRecord.objects.create(player=b2, server_id=1, instance_id=c["sold"].pk, ball_name="x", price=5)
+    c["own_deleted"] = card(b1, special_id=SPECIAL_ID, deleted=True)
     # from an accomplice named in SKIP: not handed back
     c["accomplice"] = card(skipped, special_id=SPECIAL_ID)
     gave(skipped, b1, c["accomplice"])
@@ -168,7 +174,7 @@ def snapshot() -> dict:
     }
 
 
-def run_script(apply: bool) -> str:
+def run_script(apply: bool, **more) -> str:
     env = dict(
         os.environ,
         IDS=",".join(str(i) for i in BAD),
@@ -176,6 +182,7 @@ def run_script(apply: bool) -> str:
         HEIR=str(HEIR),
         SKIP=str(SKIPPED),
         APPLY="1" if apply else "",
+        **more,
     )
     with SCRIPT.open("rb") as source:
         done = subprocess.run(
@@ -216,6 +223,14 @@ def script_part():
     r.check("v2 would get half", f"{V2} is owed 3000, gets 1500" in out, True)
     r.check("nothing would be left for the heir", f"Given to {HEIR}: 0 berries" in out, True)
 
+    r.section("a dry run that leaves the deleted cards alone")
+    env_out = run_script(apply=False, KEEP_DELETED="1")
+    r.check(
+        "three cards would go back, none restored",
+        "total: 3 card(s) to 2 player(s), 0 of them restored" in env_out,
+        True,
+    )
+
     r.section("for real, with enough in the pot")
     set_money(**{str(B1): 2500, str(B2): 2500, str(KEEPER): 0})
     out = run_script(apply=True)
@@ -232,7 +247,11 @@ def script_part():
     r.check("a plain card of theirs is deleted", state(c["own_plain"])[:2], (B2, True))
     r.check("the keeper's plain card too", state(c["keeper_plain"])[:2], (KEEPER, True))
     r.check("a card passed on to somebody else is left alone", state(c["gone"])[:2], (OTHER, False))
-    r.check("a deleted one is not brought back", state(c["deleted"])[:2], (KEEPER, True))
+    r.check("a deleted one is restored and goes back", state(c["deleted"])[:2], (V1, False))
+    r.check("one sold to Buggy stays deleted", state(c["sold"])[:2], (B2, True))
+    r.check("a deleted card of their own stays deleted", state(c["own_deleted"])[:2], (B1, True))
+    r.check("the script says which were restored", "(was marked deleted, restored)" in out, True)
+    r.check("and what was sold", "1 deleted card(s) were sold to Buggy" in out, True)
     last = TradeObject.objects.filter(ballinstance=c["passed"]).order_by("-pk").first()
     r.check("the return is a trade on record", (last.player.discord_id, last.trade.player2.discord_id), (B2, V1))
 
@@ -258,8 +277,9 @@ def script_part():
     r.check("all they still hold is the keeper's specials", {owner(one) for one in left}, {KEEPER})
     r.check("five of them", left.count(), 5)
     r.check(
-        "the summary counts the cards returned", "Treasures returned to their owner: 3, to 2 player(s)" in out, True
+        "the summary counts the cards returned", "Treasures returned to their owner: 4, to 2 player(s)" in out, True
     )
+    r.check("how many of them were restored", "marked deleted and restored: 1" in out, True)
     r.check("the berries", "Berries returned: 4000 of 4000 owed, to 2 player(s)" in out, True)
     r.check("what the heir gets", f"Given to {HEIR}: 1400 berries, 350 of" in out, True)
     r.check("and what is left on the keeper", f"Left in the inventory of {KEEPER}: 5 treasure(s)" in out, True)
