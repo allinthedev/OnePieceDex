@@ -22,7 +22,11 @@ What it does, in this order, in one transaction:
 2. Every card one of them holds today that came from another player, by a trade or a give, goes back to that
    player. A card passed between them first goes back to the last player who was not one of them. A card that
    came back to them some other way than a trade (bought at the auction house) is theirs. Cards already given
-   away, sold or deleted are not looked for.
+   away are not looked for.
+   A card marked deleted that is still on one of their accounts is a card like the others: it is restored and
+   goes back the same way. Marked deleted is what an admin reset does, and what the game does to a card it
+   consumes (a collector recipe, the sleigh, a hunt); the database does not say which, so all of them go back,
+   the ones sold to Buggy excepted. KEEP_DELETED=1 leaves them all deleted instead.
 3. Every berry another player put in a trade with one of them is owed back, whatever came the other way. The
    five balances are one pot: when it cannot cover everything, everybody gets the same share of what they are
    owed.
@@ -54,6 +58,7 @@ KEEPER_ID = (ids_of("KEEPER") or [0])[0]
 HEIR_ID = (ids_of("HEIR") or [0])[0]
 SKIP_IDS = set(ids_of("SKIP"))
 APPLY = os.environ.get("APPLY", "") == "1"
+KEEP_DELETED = os.environ.get("KEEP_DELETED", "") == "1"
 NOTE = "Scam restitution"
 
 if not WATCHED_IDS or not KEEPER_ID or not HEIR_ID:
@@ -155,9 +160,22 @@ def restitution():
 
     # ── 2. cards that came from another player ───────────────────────────────────────────────────────────
     held = list(BallInstance.all_objects.filter(player_id__in=watched, deleted=False).order_by("pk"))
+    buried = []
+    sold = set()
+    if not KEEP_DELETED:
+        buried = list(BallInstance.all_objects.filter(player_id__in=watched, deleted=True).order_by("pk"))
+        try:
+            from auction_house_app.models import DirectSaleRecord, HotelStock
+        except Exception:
+            pass
+        else:
+            pks = [card.pk for card in buried]
+            sold = set(DirectSaleRecord.objects.filter(instance_id__in=pks).values_list("instance_id", flat=True))
+            sold |= set(HotelStock.objects.filter(instance_id__in=pks).values_list("instance_id", flat=True))
+            buried = [card for card in buried if card.pk not in sold]
     moves = defaultdict(list)
     items = (
-        TradeObject.objects.filter(ballinstance_id__in=[card.pk for card in held])
+        TradeObject.objects.filter(ballinstance_id__in=[card.pk for card in held + buried])
         .select_related("trade")
         .order_by("trade__date", "trade_id", "pk")
     )
@@ -179,11 +197,12 @@ def restitution():
     say()
     say("== 2. Cards going back to the player they came from ==")
     going_back = defaultdict(list)
-    for card in held:
+    for card in held + buried:
         owner = came_from(card)
         if owner is not None:
             going_back[(card.player_id, owner)].append(card)
     returned = set()
+    restored = 0
     per_owner = defaultdict(int)
     for (holder, owner), cards in sorted(going_back.items(), key=lambda pair: (discord_of(pair[0][1]), pair[0][0])):
         trade = Trade.objects.create(player1_id=holder, player2_id=owner)
@@ -191,14 +210,19 @@ def restitution():
             [TradeObject(trade=trade, ballinstance=card, player_id=holder) for card in cards]
         )
         BallInstance.all_objects.filter(pk__in=[card.pk for card in cards]).update(
-            player_id=owner, trade_player_id=holder, favorite=False, locked=None
+            player_id=owner, trade_player_id=holder, favorite=False, locked=None, deleted=False
         )
         returned.update(card.pk for card in cards)
+        restored += sum(1 for card in cards if card.deleted)
         per_owner[owner] += len(cards)
         say(f"   {discord_of(holder)} -> {discord_of(owner)}: {len(cards)} card(s), trade #{trade.pk:X}")
         for card in cards:
-            say(f"      {label(card)}")
-    say(f"   total: {len(returned)} card(s) to {len(per_owner)} player(s)")
+            say(f"      {label(card)}{'  (was marked deleted, restored)' if card.deleted else ''}")
+    say(f"   total: {len(returned)} card(s) to {len(per_owner)} player(s), {restored} of them restored")
+    if sold:
+        say(f"   {len(sold)} deleted card(s) were sold to Buggy: left deleted")
+    if KEEP_DELETED:
+        say("   KEEP_DELETED=1: the cards marked deleted were not looked at")
 
     # ── 3. berries owed ──────────────────────────────────────────────────────────────────────────────────
     say()
@@ -320,6 +344,7 @@ def restitution():
     say()
     say("== Summary ==")
     say(f"   Treasures returned to their owner: {len(returned)}, to {len(per_owner)} player(s)")
+    say(f"      of which were marked deleted and restored: {restored}")
     say(f"   Berries returned: {paid} of {total_owed} owed, to {len(owed)} player(s)")
     say(f"   Given to {HEIR_ID}: {left} berries" + "".join(f", {line}" for line in event_given))
     say(f"   Treasures deleted: {len(doomed)}")
