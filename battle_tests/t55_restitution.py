@@ -106,6 +106,7 @@ def build() -> dict:
     BallInstance.all_objects.filter(pk=c["sold"].pk).update(deleted=True)
     DirectSaleRecord.objects.create(player=b2, server_id=1, instance_id=c["sold"].pk, ball_name="x", price=5)
     c["own_deleted"] = card(b1, special_id=SPECIAL_ID, deleted=True)
+    c["own_deleted_plain"] = card(b1, deleted=True)
     # from an accomplice named in SKIP: not handed back
     c["accomplice"] = card(skipped, special_id=SPECIAL_ID)
     gave(skipped, b1, c["accomplice"])
@@ -249,7 +250,8 @@ def script_part():
     r.check("a card passed on to somebody else is left alone", state(c["gone"])[:2], (OTHER, False))
     r.check("a deleted one is restored and goes back", state(c["deleted"])[:2], (V1, False))
     r.check("one sold to Buggy stays deleted", state(c["sold"])[:2], (B2, True))
-    r.check("a deleted card of their own stays deleted", state(c["own_deleted"])[:2], (B1, True))
+    r.check("a deleted special of their own is restored for the keeper", state(c["own_deleted"])[:2], (KEEPER, False))
+    r.check("a deleted plain card of theirs stays deleted", state(c["own_deleted_plain"])[:2], (B1, True))
     r.check("the script says which were restored", "(was marked deleted, restored)" in out, True)
     r.check("and what was sold", "1 deleted card(s) were sold to Buggy" in out, True)
     last = TradeObject.objects.filter(ballinstance=c["passed"]).order_by("-pk").first()
@@ -275,14 +277,23 @@ def script_part():
     )
     left = BallInstance.objects.filter(player__discord_id__in=BAD)
     r.check("all they still hold is the keeper's specials", {owner(one) for one in left}, {KEEPER})
-    r.check("five of them", left.count(), 5)
+    r.check("six of them", left.count(), 6)
     r.check(
         "the summary counts the cards returned", "Treasures returned to their owner: 4, to 2 player(s)" in out, True
     )
     r.check("how many of them were restored", "marked deleted and restored: 1" in out, True)
     r.check("the berries", "Berries returned: 4000 of 4000 owed, to 2 player(s)" in out, True)
     r.check("what the heir gets", f"Given to {HEIR}: 1400 berries, 350 of" in out, True)
-    r.check("and what is left on the keeper", f"Left in the inventory of {KEEPER}: 5 treasure(s)" in out, True)
+    r.check(
+        "and what is left on the keeper",
+        f"Left in the inventory of {KEEPER}: 6 treasure(s), 1 of them restored" in out,
+        True,
+    )
+    listed = out.split(f"== Inventory of {KEEPER} after this run ==")[1]
+    r.check("the keeper's inventory is listed card by card", listed.count("#"), 6)
+    r.check(
+        "each with its bonuses, and the total", "ATK +0%  HP +0%" in listed and "total: 6 treasure(s)" in listed, True
+    )
     r.check("nothing unexpected is reported", "!!" in out, False)
 
     r.section("a second run")
@@ -345,7 +356,7 @@ async def drop_part(w: h.World, made: dict):
         ctx = Ctx(w.bot)
         await admin_balls.balls_dropinv.callback(ctx, keeper_user, channel, flags=flags)
         r.check("nothing is dropped", len(Spawned.made), 0)
-        r.check("the question says how many", "drop 3 of the 5" in ctx.sent[0], True)
+        r.check("the question says how many", "drop 3 of the 6" in ctx.sent[0], True)
 
         r.section("the first three")
         Answer.says = True
@@ -353,14 +364,14 @@ async def drop_part(w: h.World, made: dict):
         await admin_balls.balls_dropinv.callback(ctx, keeper_user, channel, flags=flags)
         r.check("three are out", len(Spawned.made), 3)
         r.check("each for the time asked", {view.timeout for view in Spawned.made}, {90 * 60})
-        r.check("they still belong to the keeper", await held.acount(), 5)
-        r.check("the admin is told", "3 " in ctx.sent[-1] and "2 more to go" in ctx.sent[-1], True)
+        r.check("they still belong to the keeper", await held.acount(), 6)
+        r.check("the admin is told", "3 " in ctx.sent[-1] and "3 more to go" in ctx.sent[-1], True)
 
         r.section("again, while those wait")
         flags.n = 500
         ctx = Ctx(w.bot)
         await admin_balls.balls_dropinv.callback(ctx, keeper_user, channel, flags=flags)
-        r.check("only the two others go out", len(Spawned.made), 5)
+        r.check("only the three others go out", len(Spawned.made), 6)
         r.check("the three waiting are skipped", "3 skipped" in ctx.sent[-1], True)
 
         r.section("caught")
@@ -373,7 +384,7 @@ async def drop_part(w: h.World, made: dict):
         r.check("it changed hands", fresh.player.discord_id, CATCHER)
         r.check("with what it carried", (fresh.special_id, fresh.extra_data), (caught.special_id, caught.extra_data))
         r.check("unlocked", fresh.locked, None)
-        r.check("the keeper has four left", await held.acount(), 4)
+        r.check("the keeper has five left", await held.acount(), 5)
 
         r.section("a channel the bot cannot post in")
         for view in Spawned.made[1:]:
