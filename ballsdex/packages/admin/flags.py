@@ -89,6 +89,12 @@ class BulkGiveFlags(FlagConverter):
     attack_bonus: int | None = flag(description="Force an attack bonus percentage")
 
 
+class DropInventoryFlags(FlagConverter):
+    special: SpecialTransform | None = flag(description="Only the cards of this special.")
+    n: Range[int, 1, 500] = flag(default=100, description="How many at most.")
+    minutes: Range[int, 1, 1440] = flag(default=60, description="How long each can be caught.")
+
+
 class BallsCountFlags(FlagConverter):
     user: discord.User | None = flag(description="The player whose countryballs you are counting")
     countryball: BallTransform | None = flag(
