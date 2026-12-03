@@ -232,6 +232,19 @@ def script_part():
         True,
     )
 
+    r.section("a dry run that leaves their own deleted cards of one treasure deleted")
+    from bd_models.models import Ball
+
+    name = Ball.objects.get(pk=BALL_ID).country
+    left_out = run_script(apply=False, LEAVE_DELETED=name.upper())
+    r.check("their own deleted special is not restored", f"1 deleted card(s) of {name} left deleted" in left_out, True)
+    r.check("so the keeper would have five", f"total: 5 card(s) on {KEEPER}, 0 of them restored" in left_out, True)
+    r.check(
+        "the victim's deleted one still goes back",
+        "total: 4 card(s) to 2 player(s), 1 of them restored" in left_out,
+        True,
+    )
+
     r.section("for real, with enough in the pot")
     set_money(**{str(B1): 2500, str(B2): 2500, str(KEEPER): 0})
     out = run_script(apply=True)

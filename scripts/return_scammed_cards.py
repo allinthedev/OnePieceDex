@@ -31,7 +31,9 @@ What it does, in this order, in one transaction:
    five balances are one pot: when it cannot cover everything, everybody gets the same share of what they are
    owed.
 4. The special and framed cards that are theirs move to KEEPER, the ones marked deleted included: those are
-   restored first, unless they were sold to Buggy or KEEP_DELETED=1 was given.
+   restored first, unless they were sold to Buggy or KEEP_DELETED=1 was given. LEAVE_DELETED=venustoken
+   (treasure names, comma separated) leaves theirs of those treasures deleted: spent tokens are not dropped
+   again. The ones that came from another player still go back to that player.
 5. What is left of the pot, and their event currency, goes to HEIR.
 6. Every card they still hold is marked deleted, the special cards on KEEPER excepted.
 
@@ -60,6 +62,7 @@ HEIR_ID = (ids_of("HEIR") or [0])[0]
 SKIP_IDS = set(ids_of("SKIP"))
 APPLY = os.environ.get("APPLY", "") == "1"
 KEEP_DELETED = os.environ.get("KEEP_DELETED", "") == "1"
+LEAVE_DELETED = {name.strip().lower() for name in os.environ.get("LEAVE_DELETED", "").split(",") if name.strip()}
 NOTE = "Scam restitution"
 
 if not WATCHED_IDS or not KEEPER_ID or not HEIR_ID:
@@ -273,6 +276,8 @@ def restitution():
     kept = [card for card in theirs if is_special(card)]
     # theirs too, marked deleted: brought back so they are dropped with the rest
     dug_up = [card for card in buried if card.pk not in returned and is_special(card)]
+    left_deleted = [card for card in dug_up if card.ball.country.lower() in LEAVE_DELETED]
+    dug_up = [card for card in dug_up if card.ball.country.lower() not in LEAVE_DELETED]
     kept += dug_up
     moving = defaultdict(list)
     for card in kept:
@@ -293,6 +298,9 @@ def restitution():
         mark = ", was marked deleted, restored" if card.deleted else ""
         say(f"   {label(card)}  (from {discord_of(card.player_id)}{mark})")
     say(f"   total: {len(kept)} card(s) on {KEEPER_ID}, {len(dug_up)} of them restored, ready for dropinv")
+    if left_deleted:
+        names = ", ".join(sorted({card.ball.country for card in left_deleted}))
+        say(f"   {len(left_deleted)} deleted card(s) of {names} left deleted (LEAVE_DELETED)")
 
     # ── 5. event currency ────────────────────────────────────────────────────────────────────────────────
     say()
