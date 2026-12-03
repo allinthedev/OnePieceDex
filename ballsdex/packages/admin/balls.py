@@ -36,7 +36,7 @@ from bd_models.models import balls as balls_cache
 from settings.models import settings
 from settings.utils import format_currency
 
-from .flags import BallsCountFlags, BulkGiveFlags, CreateFlags, GiveBallFlags, SpawnFlags
+from .flags import BallsCountFlags, BulkGiveFlags, CreateFlags, DropInventoryFlags, GiveBallFlags, SpawnFlags
 
 if TYPE_CHECKING:
     from ballsdex.packages.countryballs.cog import CountryBallsSpawner
@@ -50,6 +50,8 @@ BULK_GIVE_CONFIRM_ABOVE = 25
 # and past this many it refuses outright: handing out this much in one command is far more
 # likely to be a typo in `n:` than something anyone meant
 BULK_GIVE_CEILING = 5000
+# between two cards of an inventory dropped in a channel, so the channel is not flooded faster than Discord allows
+DROP_INVENTORY_PAUSE = 1.5
 
 
 def _is_frame_special(special: Special | None) -> bool:
@@ -821,6 +823,94 @@ async def balls_transferinv(
     log.info(
         f"{ctx.author} transferred inventory of {source} ({source.id}, {updated} {settings.plural_collectible_name}, "
         f"{format_currency(transferred_money if currency else 0, bot=ctx.bot)}) to {dest} ({dest.id}).",
+        extra={"webhook": True},
+    )
+
+
+# text only (`op.admin ... dropinv`): /admin has no room left under Discord's limit for one more slash command
+@balls.command(name="dropinv", with_app_command=False)
+@checks.has_permissions("bd_models.change_ballinstance")
+async def balls_dropinv(
+    ctx: commands.Context[BallsDexBot],
+    user: discord.User,
+    channel: discord.TextChannel,
+    *,
+    flags: DropInventoryFlags,
+):
+    """
+    Drop a user's inventory in a channel, to be caught by others.
+
+    Parameters
+    ----------
+    user: discord.User
+        The user whose inventory is dropped
+    channel: discord.TextChannel
+        Where to drop it
+    """
+    # each card is the card itself, not a copy: it keeps its special, frame and bonuses, and only changes owner
+    # once somebody catches it. One nobody caught stays where it was, and the command can be run again for it.
+    cog = cast("CountryBallsSpawner | None", ctx.bot.get_cog("CountryBallsSpawner"))
+    if not cog:
+        await ctx.send("The `countryballs` package is not loaded, this command is unavailable.", ephemeral=True)
+        return
+    player = await Player.objects.aget_or_none(discord_id=user.id)
+    if not player:
+        await ctx.send(f"User {user} does not have a player profile.", ephemeral=True)
+        return
+    qs = BallInstance.objects.filter(player=player)
+    if flags.special:
+        qs = qs.filter(special_filter(flags.special))
+    total = await qs.acount()
+    if total == 0:
+        await ctx.send(f"{user} has nothing to drop.", ephemeral=True)
+        return
+    count = min(total, flags.n)
+
+    view = ConfirmChoiceView(ctx, accept_message="Confirmed, dropping...", cancel_message="Request cancelled.")
+    await ctx.send(
+        f"Are you sure you want to drop {count} of the {total} {settings.plural_collectible_name} of {user} "
+        f"in {channel.mention}? Each can be caught for {flags.minutes} minutes, by anyone but them.",
+        view=view,
+        ephemeral=True,
+    )
+    await view.wait()
+    if not view.value:
+        return
+
+    dropped = locked = 0
+    failed = False
+    instances = [
+        card async for card in qs.select_related("player", "ball", "special").order_by("pk")[: flags.n]
+    ]
+    for card in instances:
+        try:
+            ball = await cog.countryball_cls.from_existing(ctx.bot, card)
+        except RuntimeError:
+            # in a trade, or already dropped by an earlier run and still waiting to be caught
+            locked += 1
+            continue
+        ball.timeout = flags.minutes * 60
+        if not await ball.spawn(channel):
+            await card.unlock()
+            failed = True
+            break
+        if card.favorite:
+            # whoever catches it did not choose it as a favorite
+            card.favorite = False
+            await card.asave(update_fields=("favorite",))
+        dropped += 1
+        await asyncio.sleep(DROP_INVENTORY_PAUSE)
+
+    text = f"{dropped} {settings.plural_collectible_name} of {user} dropped in {channel.mention}."
+    if locked:
+        text += f" {locked} skipped: locked, or already dropped and waiting."
+    if failed:
+        text += f" Stopped there: the bot could not post in {channel.mention}, check its permissions."
+    if total > count:
+        text += f" {total - count} more to go, run it again once these are caught."
+    await ctx.send(text, ephemeral=True)
+    log.info(
+        f"{ctx.author} dropped {dropped} {settings.plural_collectible_name} of {user} ({user.id}) in {channel}.",
         extra={"webhook": True},
     )
 
