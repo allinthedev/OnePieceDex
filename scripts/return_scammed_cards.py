@@ -30,7 +30,8 @@ What it does, in this order, in one transaction:
 3. Every berry another player put in a trade with one of them is owed back, whatever came the other way. The
    five balances are one pot: when it cannot cover everything, everybody gets the same share of what they are
    owed.
-4. The special and framed cards that are theirs move to KEEPER.
+4. The special and framed cards that are theirs move to KEEPER, the ones marked deleted included: those are
+   restored first, unless they were sold to Buggy or KEEP_DELETED=1 was given.
 5. What is left of the pot, and their event currency, goes to HEIR.
 6. Every card they still hold is marked deleted, the special cards on KEEPER excepted.
 
@@ -270,6 +271,9 @@ def restitution():
     say(f"== 4. Their own special and framed cards, moved to {KEEPER_ID} ==")
     theirs = [card for card in held if card.pk not in returned]
     kept = [card for card in theirs if is_special(card)]
+    # theirs too, marked deleted: brought back so they are dropped with the rest
+    dug_up = [card for card in buried if card.pk not in returned and is_special(card)]
+    kept += dug_up
     moving = defaultdict(list)
     for card in kept:
         if card.player_id != keeper.pk:
@@ -282,10 +286,13 @@ def restitution():
         BallInstance.all_objects.filter(pk__in=[card.pk for card in cards]).update(
             player_id=keeper.pk, trade_player_id=holder
         )
-    BallInstance.all_objects.filter(pk__in=[card.pk for card in kept]).update(favorite=False, locked=None)
+    BallInstance.all_objects.filter(pk__in=[card.pk for card in kept]).update(
+        favorite=False, locked=None, deleted=False
+    )
     for card in kept:
-        say(f"   {label(card)}  (from {discord_of(card.player_id)})")
-    say(f"   total: {len(kept)} card(s) on {KEEPER_ID}, ready for the admin dropinv command")
+        mark = ", was marked deleted, restored" if card.deleted else ""
+        say(f"   {label(card)}  (from {discord_of(card.player_id)}{mark})")
+    say(f"   total: {len(kept)} card(s) on {KEEPER_ID}, {len(dug_up)} of them restored, ready for dropinv")
 
     # ── 5. event currency ────────────────────────────────────────────────────────────────────────────────
     say()
@@ -348,7 +355,7 @@ def restitution():
     say(f"   Berries returned: {paid} of {total_owed} owed, to {len(owed)} player(s)")
     say(f"   Given to {HEIR_ID}: {left} berries" + "".join(f", {line}" for line in event_given))
     say(f"   Treasures deleted: {len(doomed)}")
-    say(f"   Left in the inventory of {KEEPER_ID}: {len(kept)} treasure(s)")
+    say(f"   Left in the inventory of {KEEPER_ID}: {len(kept)} treasure(s), {len(dug_up)} of them restored")
     by_kind = defaultdict(int)
     for card in kept:
         by_kind[label(card).split(" ", 1)[1]] += 1
@@ -357,6 +364,14 @@ def restitution():
     remaining = BallInstance.all_objects.filter(player_id__in=watched, deleted=False).exclude(pk__in=kept_ids)
     if remaining.exists():
         say(f"!! {remaining.count()} card(s) still on their accounts that this run did not expect")
+
+    # read back from the database rather than from what this run meant to do: it is what dropinv will find
+    say()
+    say(f"== Inventory of {KEEPER_ID} after this run ==")
+    inventory = list(BallInstance.objects.filter(player_id=keeper.pk).order_by("ball__country", "pk"))
+    for card in inventory:
+        say(f"   {label(card)}  ATK {card.attack_bonus:+d}%  HP {card.health_bonus:+d}%")
+    say(f"   total: {len(inventory)} treasure(s)")
 
 
 with transaction.atomic():
