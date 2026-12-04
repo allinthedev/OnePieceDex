@@ -14,7 +14,8 @@ from django.db.models import Prefetch
 from ballsdex.core.discord import Container, LayoutView
 from ballsdex.core.utils.menus import Menu, TextFormatter, TextSource
 from ballsdex.core.utils.menus.old import FieldPageSource, Pages
-from bd_models.models import Player
+from ballsdex.core.utils.transformers import BallGroupTransform
+from bd_models.models import BallGroup, Player
 from bd_models.signals import ownership_changed
 from settings.models import settings
 
@@ -75,6 +76,7 @@ class Collector(commands.GroupCog):
         collector: CollectorEnabledTransform | None = None,
         tier: CollectorTierLevelTransform | None = None,
         show: app_commands.Choice[str] | None = None,
+        group: BallGroupTransform | None = None,
     ):
         """
         Claim a collector card.
@@ -87,12 +89,17 @@ class Collector(commands.GroupCog):
             Only recipes of this kind, like Tier 1 or Elemental. Browsing one kind shows all of them.
         show: str
             When browsing, show the recipes you can claim right now or all of them.
+        group: BallGroup
+            When browsing, only the collectors of this group. Shows all of them unless `show` says otherwise.
         """
         await interaction.response.defer(thinking=True)
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         only_ready = show is None or show.value == "ready"
         if tier is not None:
             # asking for one kind is browsing it: "ready to claim" would almost always come back empty
+            only_ready = False
+        if group is not None and show is None:
+            # the same goes for a group: somebody asking for the weapons wants to see the weapons
             only_ready = False
 
         if collector is not None:
@@ -116,16 +123,19 @@ class Collector(commands.GroupCog):
                 next((i for i, page in enumerate(pages) if page.pending), 0),
             )
         else:
-            pages = await self._browse_pages(player, only_ready=only_ready, level=tier)
+            pages = await self._browse_pages(player, only_ready=only_ready, level=tier, group=group)
             index = 0
             if not pages:
+                among = f" in {group.name}" if group is not None else ""
                 if tier is not None:
-                    text = f"No {tier.name} recipe is running right now."
+                    text = f"No {tier.name} recipe is running{among} right now."
                 elif only_ready:
                     text = (
-                        "You can't claim any collector card right now. Use `show: Every recipe` to see them all "
-                        "and what you're missing."
+                        f"You can't claim any collector card{among} right now. Use `show: Every recipe` to see "
+                        "them all and what you're missing."
                     )
+                elif group is not None:
+                    text = f"No collector of {group.name} is running right now."
                 else:
                     text = f"{settings.bot_name} doesn't have any collector active."
                 await interaction.followup.send(text, ephemeral=True)
@@ -137,7 +147,12 @@ class Collector(commands.GroupCog):
         view.message = await interaction.followup.send(view=view, wait=True)
 
     async def _browse_pages(
-        self, player: Player, *, only_ready: bool, level: CollectorTierLevel | None = None
+        self,
+        player: Player,
+        *,
+        only_ready: bool,
+        level: CollectorTierLevel | None = None,
+        group: BallGroup | None = None,
     ) -> list[RecipePage]:
         """
         One page per recipe, with the player's progress on it. Everything is counted from a single summary of the
@@ -146,6 +161,9 @@ class Collector(commands.GroupCog):
         queryset = CollectorTier.objects.filter(enabled=True)
         if level is not None:
             queryset = queryset.filter(level=level)
+        if group is not None:
+            # a collector belongs to the group of the treasure it is the collector card of
+            queryset = queryset.filter(collector__ball__groups=group)
         tiers = [
             tier
             async for tier in queryset.select_related("level", "collector").order_by(
@@ -186,16 +204,26 @@ class Collector(commands.GroupCog):
         return pages
 
     @app_commands.command(name="list")
-    async def collector_list(self, interaction: discord.Interaction["BallsDexBot"]):
+    async def collector_list(
+        self, interaction: discord.Interaction["BallsDexBot"], group: BallGroupTransform | None = None
+    ):
         """
         Check all active collectors.
+
+        Parameters
+        ----------
+        group: BallGroup
+            Only the collectors of this group.
         """
         await interaction.response.defer(thinking=True)
         tiers = CollectorTier.objects.filter(enabled=True).select_related("level").order_by("level__position")
         requirements = CollectorRequirement.objects.select_related("ball", "special").order_by("amount", "pk")
+        queryset = CollectorModel.objects.all()
+        if group is not None:
+            queryset = queryset.filter(ball__groups=group)
         collectors = [
             x
-            async for x in CollectorModel.objects.prefetch_related(
+            async for x in queryset.prefetch_related(
                 Prefetch("tiers", tiers), Prefetch("requirements", requirements)
             ).order_by("name")
             if x.active
@@ -203,7 +231,12 @@ class Collector(commands.GroupCog):
         collectors = [x for x in collectors if x.tiers.all()]  # type: ignore
 
         if not collectors:
-            await interaction.followup.send(f"{settings.bot_name} doesn't have any collectors active.", ephemeral=True)
+            text = (
+                f"No collector of {group.name} is active."
+                if group is not None
+                else f"{settings.bot_name} doesn't have any collectors active."
+            )
+            await interaction.followup.send(text, ephemeral=True)
             return
 
         entries: list[tuple[str, str]] = []
@@ -230,7 +263,7 @@ class Collector(commands.GroupCog):
             entries.append((collector.name, "\n".join(lines)[:1024]))
 
         source = FieldPageSource(entries, per_page=3)
-        source.embed.title = "Active Collector List"
+        source.embed.title = f"Active Collector List ({group.name})" if group is not None else "Active Collector List"
         pages = Pages(source, interaction=interaction)
         await pages.start()
 

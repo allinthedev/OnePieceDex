@@ -43,9 +43,9 @@ class BuyItemView(Pages):
             if item.paid_in_currency and item.event_pass:
                 unit = f" {item.event_pass.currency_name}"
             if discount and asked:
-                description = f"Prize: {GlobalShop.discounted(asked, discount)}{unit} (-{discount}%)"
+                description = f"Price: {GlobalShop.discounted(asked, discount)}{unit} (-{discount}%)"
             else:
-                description = f"Prize: {str(asked) + unit if asked else 'Free'}"
+                description = f"Price: {str(asked) + unit if asked else 'Free'}"
             if item.stock is not None:
                 description += f" • {item.stock_text}"
             if item.is_boost and item._state.fields_cache.get("boost") is not None:
