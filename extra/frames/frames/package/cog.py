@@ -49,9 +49,12 @@ def _random_name() -> str:
     return "".join(random.choices(source, k=15))
 
 
-def pick_spawn_frame(view: BallSpawnView) -> dict | None:
+def pick_spawn_frame(view: BallSpawnView, guild_id: int | None = None) -> dict | None:
     """
     The frame shown by a spawn. The treasure caught from it gets the same frame, see `frame_of_new_treasure`.
+
+    `guild_id` is the server it spawns in, for the special rolled here to get that server's boosts, as it would
+    have at the catch.
     """
     forced = getattr(view, "forced_frame", None)
     if forced:
@@ -66,8 +69,9 @@ def pick_spawn_frame(view: BallSpawnView) -> dict | None:
     if special is None and frames_depend_on_special(view.model.capacity_logic, today):
         # the frame depends on the special, which is rolled at catch: roll it now for the spawn to show its frame,
         # and make the catch keep it, even when there is none
-        special = view.get_random_special()
-        view.get_random_special = lambda: special  # type: ignore[method-assign]
+        special = view.get_random_special(guild_id)
+        # the catch calls it with the server it happens in
+        view.get_random_special = lambda guild_id=None: special  # type: ignore[method-assign]
     view.picked_frame = pick_frame(view.model.capacity_logic, special.pk if special else None, today)  # type: ignore[attr-defined]
     return view.picked_frame  # type: ignore[attr-defined]
 
@@ -192,7 +196,7 @@ class FramesCog(commands.Cog):
         # ── BallSpawnView.spawn ────────────────────────────────────────────────
 
         async def patched_spawn(view_self: BallSpawnView, channel: discord.TextChannel) -> bool:
-            frame = pick_spawn_frame(view_self)
+            frame = pick_spawn_frame(view_self, channel.guild.id if channel.guild else None)
             spawn_path: str | None = None
             if frame and frame.get("spawn") and os.path.isfile(f"./media/{frame['spawn']}"):
                 spawn_path = f"./media/{frame['spawn']}"
