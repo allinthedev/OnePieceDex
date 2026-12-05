@@ -13,6 +13,7 @@ import io
 import sys
 import tempfile
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 sys.path.insert(0, "/work/battle_tests")
 import harness as h  # noqa: E402
@@ -122,6 +123,47 @@ def utils_section():
             "All month",
         )
         r.check("outside every period there is no frame", fu.pick_frame(capacity, None, day(40)), None)
+    finally:
+        h.real_randomness()
+
+    r.section("a spawn whose frame depends on the special")
+    today = date.today().strftime("%m-%d-%Y")
+    seven = SimpleNamespace(pk=7)
+
+    def spawning(rolled, logic):
+        asked = []
+
+        def roll(guild_id=None):
+            asked.append(guild_id)
+            return rolled
+
+        view = SimpleNamespace(
+            forced_frame=None,
+            ballinstance=None,
+            special=None,
+            model=SimpleNamespace(capacity_logic=logic),
+            get_random_special=roll,
+        )
+        return view, asked
+
+    kept_for_seven = {f"{today}:7": {"card": "c.png", "credits": "x", "name": "For seven"}}
+    h.script_random(roll=0.0)
+    try:
+        view, asked = spawning(seven, kept_for_seven)
+        shown = frames_cog.pick_spawn_frame(view, 123)
+        r.check("the special is rolled at the spawn, with the boosts of its server", asked, [123])
+        r.check("the spawn shows the frame kept for that special", (shown or {}).get("name"), "For seven")
+        r.check(
+            "the catch, which names its server, gets the special the spawn rolled, without rolling again",
+            (view.get_random_special(123), view.get_random_special(None), view.get_random_special(), asked),
+            (seven, seven, seven, [123]),
+        )
+        view, asked = spawning(None, kept_for_seven)
+        r.check("a spawn that rolled no special shows no frame", frames_cog.pick_spawn_frame(view, 123), None)
+        r.check("and its catch has no special either", (view.get_random_special(123), asked), (None, [123]))
+        view, asked = spawning(seven, {today: {"card": "a.png", "credits": "x", "name": "Every treasure"}})
+        frames_cog.pick_spawn_frame(view, 123)
+        r.check("a frame that does not depend on the special leaves the roll to the catch", asked, [])
     finally:
         h.real_randomness()
 
