@@ -9,6 +9,10 @@ The scenario below is that loss: a recipe asking for three copies, a player hold
 specials, and the specials deliberately the most recent of the four. The specials must not be counted, must
 not be spent, and the browse count must give the same answer as the claim.
 
+A second scenario is the other half of the rule: a line the player only has to keep holding spends nothing,
+so it counts every copy whatever it wears. Asking for plain copies there as well cost 326 crafted cards
+their recipe in production, the day the first half shipped.
+
 Not covered here: a line naming a frame, which still counts every copy wearing that frame whatever special
 it carries, and only spends the plain ones first.
 """
@@ -42,6 +46,7 @@ BASE = h.ID_ROOT + BLOCK * 1000
 PREFIX = "ZZTEST56 "
 NAME = f"{PREFIX}collector"
 LEVEL = f"{PREFIX}tier"
+KEPT_LEVEL = f"{PREFIX}kept tier"
 
 
 def a_special_no_card_wears() -> int | None:
@@ -59,7 +64,7 @@ def clean_up():
     CollectorRequirement.objects.filter(collector__name=NAME).delete()
     CollectorTier.objects.filter(collector__name=NAME).delete()
     Collector.objects.filter(name=NAME).delete()
-    CollectorTierLevel.objects.filter(name=LEVEL).delete()
+    CollectorTierLevel.objects.filter(name__in=(LEVEL, KEPT_LEVEL)).delete()
     BallInstance.all_objects.filter(player__discord_id__gte=BASE).delete()
     Player.objects.filter(discord_id__gte=BASE).delete()
 
@@ -118,6 +123,35 @@ def scenario() -> dict:
     out["spent"] = sorted(spent.values_list("pk", flat=True))
     out["specials_spent"] = BallInstance.all_objects.filter(pk__in=out["specials"], deleted=True).count()
     out["specials_alive"] = BallInstance.objects.filter(pk__in=out["specials"]).count()
+    out.update(kept_scenario(collector, ball_id, special_id))
+    return out
+
+
+def kept_scenario(collector: Collector, ball_id: int, special_id: int) -> dict:
+    """A line that uses nothing up, and a player whose every copy wears a special."""
+    out: dict = {}
+    player = Player.objects.create(discord_id=BASE + 2)
+    level = CollectorTierLevel.objects.create(
+        name=KEPT_LEVEL, position=2, claimable=True, monitored=True, repeatable=False, count_every_copy=False
+    )
+    tier = CollectorTier.objects.create(collector=collector, level=level, no_special=True, tradeable=True, enabled=True)
+    requirement = CollectorRequirement.objects.create(
+        collector=collector, level=level, ball_id=ball_id, special=None, amount=3, delete_balls=False
+    )
+    copies = [BallInstance.objects.create(player=player, ball_id=ball_id, special_id=special_id).pk for _ in range(3)]
+
+    rules = counting_rules()
+    status = evaluate_requirements(player.pk, tier_requirements(tier), rules)[0]
+    out["kept_owned"] = status.owned
+    out["kept_met"] = status.met
+    out["kept_browse_count"] = owned_counts(player.pk, rules).count(requirement)
+    out["kept_label"] = status.label()
+    out["kept_claim"] = claim_tier(player.pk, tier.pk, None).status
+    out["kept_alive"] = BallInstance.objects.filter(pk__in=copies).count()
+    # what the monitor reads once the card is claimed: the lines still to be held, counted the same way
+    watched = tier_requirements(tier, include_consumed=False)
+    out["kept_watched_lines"] = len(watched)
+    out["kept_still_met"] = all(s.met for s in evaluate_requirements(player.pk, watched, counting_rules()))
     return out
 
 
@@ -137,7 +171,7 @@ async def main(w: h.World):
     r.check("two plain and two specials count as two", out["owned_two_of_four"], 2)
     r.check("two is not the three the recipe asks for", out["met_with_two"], False)
     r.check("the browse count gives the same answer as the claim", out["browse_count"], 2)
-    r.check("the line says which copies it wants", "plain" in out["label"], True)
+    r.check("the line says which copies it wants", "Plain" in out["label"], True)
     r.check("the claim refuses, the specials do not fill the gap", out["claim_with_two"], "missing")
 
     r.section("the claim spends the plain copies and spares the specials")
@@ -148,6 +182,16 @@ async def main(w: h.World):
     r.check("the three plain copies are the ones spent", out["spent"], out["plain"])
     r.check("no special was spent, newest though they were", out["specials_spent"], 0)
     r.check("both specials are still in the inventory", out["specials_alive"], 2)
+
+    r.section("a line that uses nothing up counts every copy, whatever it wears")
+    r.check("three specials and no plain copy count as three", out["kept_owned"], 3)
+    r.check("which meets the three the line asks for", out["kept_met"], True)
+    r.check("the browse count gives the same answer", out["kept_browse_count"], 3)
+    r.check("the line does not ask for plain copies", "Plain" in out["kept_label"], False)
+    r.check("the card is claimed", out["kept_claim"], "claimed")
+    r.check("the three specials are still in the inventory", out["kept_alive"], 3)
+    r.check("the monitor watches that one line", out["kept_watched_lines"], 1)
+    r.check("and finds it met, so the card is kept", out["kept_still_met"], True)
 
     r.check("no callback raised along the way", [repr(e) for e in w.errors], [])
     r.finish()

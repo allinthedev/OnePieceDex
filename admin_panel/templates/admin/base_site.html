@@ -1,0 +1,57 @@
+{% extends "admin/base.html" %}
+{% load i18n static %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ site_title|default:_('Django site admin') }}{% endblock %}
+
+{# One dark theme only: Django's light/dark switch and its stylesheet are left out. #}
+{% block dark-mode-vars %}{% endblock %}
+
+{% block extrahead %}{{ block.super }}
+<meta name="theme-color" content="#0a141c">
+<link rel="preload" href="{% static "admin/fonts/atkinson-hyperlegible-next.woff2" %}" as="font" type="font/woff2" crossorigin>
+{% endblock %}
+
+{# Loaded in the last stylesheet slot of base.html, so it wins over forms.css, changelists.css and the rest. #}
+{% block responsive %}{{ block.super }}
+<link rel="stylesheet" href="{% static "admin/css/opdex.css" %}">
+<script src="{% static "admin/js/opdex.js" %}" defer></script>
+{% endblock %}
+
+{% block bodyclass %}{% if nav_parts and not is_popup %}opx-has-nav{% endif %}{% endblock %}
+
+{% block header %}
+<header id="header">
+  {% if nav_parts %}
+  <button type="button" class="opx-menu" id="opx-menu" aria-controls="opx-nav" aria-expanded="false">
+    <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+    <span>Menu</span>
+  </button>
+  {% endif %}
+  <div id="branding">
+    {% block branding %}
+    <a class="opx-brand" href="{% url 'admin:index' %}">{{ bot_name|default:site_header }} <span>admin</span></a>
+    {% endblock %}
+  </div>
+  {% block usertools %}
+  {% if has_permission %}
+  <div id="user-tools">
+    {% block welcome-msg %}<span class="opx-user">{% firstof user.get_short_name user.get_username %}</span>{% endblock %}
+    {% block userlinks %}
+      {% if user.has_usable_password %}
+      <a href="{% url 'admin:password_change' %}">{% translate 'Change password' %}</a>
+      {% endif %}
+      <form id="logout-form" method="post" action="{% url 'admin:logout' %}">
+        {% csrf_token %}
+        <button type="submit">{% translate 'Log out' %}</button>
+      </form>
+    {% endblock %}
+  </div>
+  {% endif %}
+  {% endblock %}
+  {% block nav-global %}{% endblock %}
+</header>
+{% endblock %}
+
+{% block nav-sidebar %}
+  {% if nav_parts %}{% include "admin/opx_nav.html" %}{% endif %}
+{% endblock %}

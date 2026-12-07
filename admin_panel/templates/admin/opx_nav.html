@@ -1,0 +1,49 @@
+{% load i18n %}
+<nav class="opx-nav" id="opx-nav" aria-label="Pages">
+  <div class="opx-nav-head">
+    <a class="opx-brand" href="{% url 'admin:index' %}">{{ bot_name|default:site_header }} <span>admin</span></a>
+    <button type="button" class="opx-nav-close" id="opx-nav-close">Close</button>
+  </div>
+  <div class="opx-nav-find">
+    <input type="search" id="opx-nav-filter" placeholder="Find a page" aria-label="Find a page" autocomplete="off" spellcheck="false">
+    <kbd title="Press / to search">/</kbd>
+  </div>
+  <div class="opx-nav-scroll">
+    {% url 'admin:index' as home_url %}
+    <a class="opx-nav-home" href="{{ home_url }}"{% if request.path == home_url %} aria-current="page"{% endif %}>Overview</a>
+    {% for part in nav_parts %}
+    <section class="opx-nav-part">
+      <h2>{{ part.title }}</h2>
+      {% for section in part.sections %}
+      <details class="opx-nav-sec" data-key="{{ section.key }}"{% if section.current %} open data-current{% endif %}>
+        <summary>
+          <span class="opx-nav-title">{{ section.title }}</span>
+          {% if section.badge %}<span class="opx-badge" title="{{ section.badge }} to review">{{ section.badge }}</span>{% endif %}
+          <span class="opx-nav-count">{{ section.count }}</span>
+        </summary>
+        <div class="opx-nav-body">
+          {% for heading in section.headings %}
+          {% if heading.submenu %}
+          <details class="opx-nav-group opx-nav-sub" data-key="{{ section.key }}/{{ heading.key }}" data-heading="{{ heading.title }}"{% if heading.current %} open data-current{% endif %}>
+            <summary>
+              <span class="opx-nav-title">{{ heading.title }}</span>
+              {% if heading.badge %}<span class="opx-badge" title="{{ heading.badge }} to review">{{ heading.badge }}</span>{% endif %}
+              <span class="opx-nav-count">{{ heading.count }}</span>
+            </summary>
+            {% include "admin/opx_nav_links.html" with links=heading.links %}
+          </details>
+          {% else %}
+          <div class="opx-nav-group" data-heading="{{ heading.title }}">
+            {% include "admin/opx_nav_links.html" with links=heading.links %}
+          </div>
+          {% endif %}
+          {% endfor %}
+        </div>
+      </details>
+      {% endfor %}
+    </section>
+    {% endfor %}
+    <p class="opx-nav-none" id="opx-nav-none" hidden>No page matches. Try a shorter word.</p>
+  </div>
+</nav>
+<div class="opx-scrim" id="opx-scrim" hidden></div>
