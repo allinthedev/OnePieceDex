@@ -57,12 +57,18 @@ class RequirementStatus:
     def plain_only(self) -> bool:
         """
         Whether the line asks for copies wearing no special at all. A line naming neither a special nor a
-        frame does, unless its tier counts every copy, which counts everything and uses nothing up.
+        frame does when the claim uses its treasures up, unless its tier counts every copy, which counts
+        everything and uses nothing up. A line the player only has to keep holding counts every copy.
 
-        The same three conditions as `requirement_queryset`, in the same order, so the label never promises
+        The same four conditions as `requirement_queryset`, in the same order, so the label never promises
         something other than what is counted.
         """
-        return not self.spared and not self.requirement.special_id and not self.requirement.frame_key
+        return (
+            not self.spared
+            and not self.requirement.special_id
+            and not self.requirement.frame_key
+            and self.requirement.delete_balls
+        )
 
     def label(self, bot: "BallsDexBot | None" = None) -> str:
         ball = self.requirement.cached_ball
@@ -73,7 +79,7 @@ class RequirementStatus:
             frame, special = "framed", None
         # a line asking for the plain copies has to say so: "18/30 Ratatoskr" reads as a lie to a player
         # holding thirty of them, twelve of which wear a special
-        plain = "plain" if self.plain_only else ""
+        plain = "Plain" if self.plain_only else ""
         parts = (
             frame,
             plain,
@@ -113,8 +119,10 @@ def collector_cards() -> CardPairs:
     """
     The collector cards, each as a treasure and the special it wears. They are kept out of the lines that
     count a copy whatever special it carries — the frame lines, and the tiers counting every copy — otherwise
-    a framed Luffy collector card would count as the framed Luffy required to keep it. A line naming no
-    special has no need of this: it counts the plain copies, and every collector card wears a special.
+    a framed Luffy collector card would count as the framed Luffy required to keep it. So are they out of a
+    line naming no special that the player only has to keep holding, which counts every other copy. A line
+    naming no special that the claim uses up has no need of this: it counts the plain copies, and every
+    collector card wears a special.
 
     Only the cards themselves are left out. A special used to be left out whole as soon as any tier gave it,
     which held while those specials were worn by collector cards and nothing else. The day an event tier gave
@@ -235,11 +243,17 @@ def requirement_queryset(
         # still counts them all. Only the collector cards are kept out.
         if (collector_card := _are_collector_cards(cards, requirement.ball_id)) is not None:
             queryset = queryset.exclude(collector_card)
-    else:
-        # a line naming no special asks for the plain copies. A special is spent only on a line that names it:
-        # a recipe can no longer eat the event card a player caught that week, which is what it did when it
-        # counted every copy and took the most recent ones first.
+    elif requirement.delete_balls:
+        # a line naming no special, whose treasures the claim uses up, asks for the plain copies. A special is
+        # spent only on a line that names it: a recipe can no longer eat the event card a player caught that
+        # week, which is what it did when it counted every copy and took the most recent ones first.
         queryset = queryset.filter(special_id__isnull=True)
+    elif (collector_card := _are_collector_cards(cards, requirement.ball_id)) is not None:
+        # a line the player only has to keep holding spends nothing, so there is no special to protect: every
+        # copy counts, whatever it wears. Asking for plain copies here took a crafted card back from a player
+        # holding five framed copies out of the twenty-five the line asks for. Only the collector cards are
+        # kept out.
+        queryset = queryset.exclude(collector_card)
     return queryset
 
 
@@ -259,6 +273,9 @@ class OwnedCounts:
     # for the tiers that count every copy: the collector cards are in these two
     every_by_ball: dict[int, int] = field(default_factory=dict)
     every_total: int = 0
+    # for the lines the player only has to keep holding: every copy whatever it wears, collector cards apart
+    kept_by_ball: dict[int, int] = field(default_factory=dict)
+    kept_total: int = 0
     rules: CountingRules = field(default_factory=CountingRules)
 
     def count(self, requirement: CollectorRequirement) -> int:
@@ -279,11 +296,13 @@ class OwnedCounts:
             return self.framed_by_ball.get(requirement.ball_id, 0) if requirement.ball_id else self.framed_total
         if requirement.ball_id and requirement.special_id:
             return self.by_ball_and_special.get((requirement.ball_id, requirement.special_id), 0)
-        if requirement.ball_id:
-            return self.by_ball.get(requirement.ball_id, 0)
         if requirement.special_id:
             return self.by_special.get(requirement.special_id, 0)
-        return self.total
+        # a line naming no special: the plain copies when the claim uses them up, every copy otherwise
+        by_ball, total = (
+            (self.by_ball, self.total) if requirement.delete_balls else (self.kept_by_ball, self.kept_total)
+        )
+        return by_ball.get(requirement.ball_id, 0) if requirement.ball_id else total
 
 
 def owned_counts(player_id: int, rules: CountingRules | None = None) -> OwnedCounts:
@@ -307,11 +326,16 @@ def owned_counts(player_id: int, rules: CountingRules | None = None) -> OwnedCou
             counts.by_special[special_id] = counts.by_special.get(special_id, 0) + amount
         counts.every_by_ball[ball_id] = counts.every_by_ball.get(ball_id, 0) + amount
         counts.every_total += amount
-        # the same answer as `requirement_queryset`: a line naming no special counts the plain copies. That
-        # leaves the collector cards out by itself, since every one of them wears a special.
+        # the same answer as `requirement_queryset`: a line naming no special, whose treasures the claim uses
+        # up, counts the plain copies. That leaves the collector cards out by itself, since every one of them
+        # wears a special.
         if special_id is None:
             counts.by_ball[ball_id] = counts.by_ball.get(ball_id, 0) + amount
             counts.total += amount
+        # and such a line the player only has to keep holding counts every copy, collector cards apart
+        if (ball_id, special_id) not in cards:
+            counts.kept_by_ball[ball_id] = counts.kept_by_ball.get(ball_id, 0) + amount
+            counts.kept_total += amount
         # a frame line counts every copy wearing the frame, whatever special it carries, collector cards apart
         if row["framed"] and (ball_id, special_id) not in cards:
             counts.framed_by_ball[ball_id] = counts.framed_by_ball.get(ball_id, 0) + amount
