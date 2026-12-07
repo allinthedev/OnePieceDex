@@ -53,6 +53,17 @@ class RequirementStatus:
         """Whether claiming uses the treasures up. Ask here rather than reading `delete_balls`."""
         return self.requirement.delete_balls and not self.spared
 
+    @property
+    def plain_only(self) -> bool:
+        """
+        Whether the line asks for copies wearing no special at all. A line naming neither a special nor a
+        frame does, unless its tier counts every copy, which counts everything and uses nothing up.
+
+        The same three conditions as `requirement_queryset`, in the same order, so the label never promises
+        something other than what is counted.
+        """
+        return not self.spared and not self.requirement.special_id and not self.requirement.frame_key
+
     def label(self, bot: "BallsDexBot | None" = None) -> str:
         ball = self.requirement.cached_ball
         special = self.requirement.cached_special
@@ -60,10 +71,18 @@ class RequirementStatus:
         if not frame and is_frame_special(special):
             # "Frame venustoken" reads like a special, "framed venustoken" reads like what it is
             frame, special = "framed", None
-        parts = (frame, special.name if special else "", ball.country if ball else "")
+        # a line asking for the plain copies has to say so: "18/30 Ratatoskr" reads as a lie to a player
+        # holding thirty of them, twelve of which wear a special
+        plain = "plain" if self.plain_only else ""
+        parts = (
+            frame,
+            plain,
+            special.name if special else "",
+            ball.country if ball else settings.plural_collectible_name,
+        )
         name = " ".join(x for x in parts if x)
         emoji = bot.get_emoji(ball.emoji_id) if bot and ball else None
-        return f"{f'{emoji} ' if emoji else ''}{name or settings.plural_collectible_name}"
+        return f"{f'{emoji} ' if emoji else ''}{name}"
 
     def describe(self, bot: "BallsDexBot | None" = None, *, show_consumed: bool = True) -> str:
         text = (
@@ -92,8 +111,10 @@ CardPairs = frozenset[tuple[int, int]]
 
 def collector_cards() -> CardPairs:
     """
-    The collector cards, each as a treasure and the special it wears. They never count toward a requirement
-    that names no special, otherwise a Luffy collector card would count as the Luffy required to keep it.
+    The collector cards, each as a treasure and the special it wears. They are kept out of the lines that
+    count a copy whatever special it carries — the frame lines, and the tiers counting every copy — otherwise
+    a framed Luffy collector card would count as the framed Luffy required to keep it. A line naming no
+    special has no need of this: it counts the plain copies, and every collector card wears a special.
 
     Only the cards themselves are left out. A special used to be left out whole as soon as any tier gave it,
     which held while those specials were worn by collector cards and nothing else. The day an event tier gave
@@ -209,8 +230,16 @@ def requirement_queryset(
     if requirement.special_id:
         # the "Frame" special is never given to a treasure, it asks for a framed copy whatever special it carries
         queryset = queryset.filter(special_filter(requirement.cached_special or requirement.special))
-    elif (collector_card := _are_collector_cards(cards, requirement.ball_id)) is not None:
-        queryset = queryset.exclude(collector_card)
+    elif requirement.frame_key:
+        # a frame line asks for the frame, and a framed copy wears whatever special it was caught with, so it
+        # still counts them all. Only the collector cards are kept out.
+        if (collector_card := _are_collector_cards(cards, requirement.ball_id)) is not None:
+            queryset = queryset.exclude(collector_card)
+    else:
+        # a line naming no special asks for the plain copies. A special is spent only on a line that names it:
+        # a recipe can no longer eat the event card a player caught that week, which is what it did when it
+        # counted every copy and took the most recent ones first.
+        queryset = queryset.filter(special_id__isnull=True)
     return queryset
 
 
@@ -278,16 +307,18 @@ def owned_counts(player_id: int, rules: CountingRules | None = None) -> OwnedCou
             counts.by_special[special_id] = counts.by_special.get(special_id, 0) + amount
         counts.every_by_ball[ball_id] = counts.every_by_ball.get(ball_id, 0) + amount
         counts.every_total += amount
-        # collector cards never count toward requirements that don't ask for their special
-        if (ball_id, special_id) not in cards:
+        # the same answer as `requirement_queryset`: a line naming no special counts the plain copies. That
+        # leaves the collector cards out by itself, since every one of them wears a special.
+        if special_id is None:
             counts.by_ball[ball_id] = counts.by_ball.get(ball_id, 0) + amount
             counts.total += amount
-            if row["framed"]:
-                counts.framed_by_ball[ball_id] = counts.framed_by_ball.get(ball_id, 0) + amount
-                counts.framed_total += amount
-                if frame := row["frame"]:
-                    key = (ball_id, frame)
-                    counts.by_ball_and_frame[key] = counts.by_ball_and_frame.get(key, 0) + amount
+        # a frame line counts every copy wearing the frame, whatever special it carries, collector cards apart
+        if row["framed"] and (ball_id, special_id) not in cards:
+            counts.framed_by_ball[ball_id] = counts.framed_by_ball.get(ball_id, 0) + amount
+            counts.framed_total += amount
+            if frame := row["frame"]:
+                key = (ball_id, frame)
+                counts.by_ball_and_frame[key] = counts.by_ball_and_frame.get(key, 0) + amount
     return counts
 
 
@@ -383,6 +414,9 @@ def claim_tier(player_id: int, tier_id: int, server_id: int | None) -> ClaimResu
             return ClaimResult("not_enough_money", statuses=statuses)
 
         # pick the treasures used up first, favorites last, so nothing changes if some are locked in a trade
+        # a frame line is the only one left that can take a special, since it asks for the frame and not for
+        # what the copy wears: it spends the plain copies first, and a special only if it runs out of them
+        plain_first = Case(When(special_id__isnull=True, then=0), default=1)
         consumed: list[int] = []
         for requirement in requirements:
             # a tier counting every copy never uses any up, even if a requirement saved before the admin
@@ -393,7 +427,7 @@ def claim_tier(player_id: int, tier_id: int, server_id: int | None) -> ClaimResu
                 requirement_queryset(player_id, requirement, rules)
                 .exclude(pk__in=consumed)
                 .filter(Q(locked__isnull=True) | Q(locked__lt=now - timedelta(minutes=30)))
-                .order_by("favorite", "-catch_date")
+                .order_by("favorite", plain_first, "-catch_date")
                 .values_list("pk", flat=True)[: requirement.amount]
             )
             if len(ids) < requirement.amount:
