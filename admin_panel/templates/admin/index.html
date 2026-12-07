@@ -1,0 +1,304 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block bodyclass %}{{ block.super }} opx-dashboard{% endblock %}
+{% block nav-breadcrumbs %}{% endblock %}
+{% block content_title %}{% endblock %}
+
+{% block content %}
+<div class="opx-dash">
+
+  <header class="opx-dash-head">
+    <h1>Overview</h1>
+    <p class="opx-stamp">
+      {% if dash.pinned %}Showing the end of {{ dash.generated_at|date:"j F Y" }}. <a href="{% url 'admin:index' %}">Back to now</a>
+      {% else %}Figures from {{ dash.generated_at|date:"H:i" }} UTC. <a href="?refresh=1">Refresh figures</a>{% endif %}
+    </p>
+  </header>
+
+  {% if dash.failed %}
+  <p class="opx-callout opx-callout-alert">Could not load: {{ dash.failed|join:", " }}. The reason is in the panel's log; the rest of the page is unaffected.</p>
+  {% endif %}
+
+  {% if attention %}
+  <section class="opx-attention" aria-label="Needs attention">
+    <h2>Needs attention</h2>
+    <ul>
+      {% for item in attention %}
+      <li class="opx-attn opx-attn-{{ item.level }}">
+        <span class="opx-attn-text">{{ item.text }}</span>
+        {% if item.url %}<a href="{{ item.url }}">{{ item.action }}</a>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% with a=dash.activity %}{% if a %}
+  <section class="opx-sec" aria-labelledby="sec-activity">
+    <h2 id="sec-activity">Player activity</h2>
+    <div class="opx-activity">
+      <figure class="opx-chart">
+        <figcaption>
+          <span class="opx-chart-title">Wild catches per day</span>
+          <span class="opx-chart-lede"><strong>{{ a.catches_today }}</strong> today so far, against {{ a.average }} on an average day</span>
+        </figcaption>
+        <div class="opx-bars" role="img" aria-label="Wild catches per day over the last 14 days. {{ a.total_14d }} in total; the table below has each day.">
+          <div class="opx-bars-scale" aria-hidden="true">
+            {% for mark in a.scale %}<span style="bottom: {{ mark.at }}%">{{ mark.label }}</span>{% endfor %}
+          </div>
+          <div class="opx-bars-plot">
+            {% for day in a.days %}
+            <div class="opx-bar-col{% if day.today %} is-today{% endif %}" tabindex="0">
+              <div class="opx-bar" style="height: {{ day.height }}%"></div>
+              <div class="opx-tip"><strong>{{ day.count_exact }}</strong> catches<br>{{ day.date|date:"D j M" }}{% if day.today %}, so far{% endif %}</div>
+              <span class="opx-bar-tick">{% if day.tick %}{% if day.today %}Today{% else %}{{ day.date|date:"j M" }}{% endif %}{% endif %}</span>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        <details class="opx-table-view">
+          <summary>Show as a table</summary>
+          <table>
+            <thead><tr><th scope="col">Day</th><th scope="col">Wild catches</th></tr></thead>
+            <tbody>{% for day in a.days %}<tr><th scope="row">{{ day.date|date:"D j M" }}</th><td>{{ day.count_exact }}</td></tr>{% endfor %}</tbody>
+          </table>
+        </details>
+      </figure>
+      <dl class="opx-tiles">
+        {% for tile in a.tiles %}{% include "admin/opx_tile.html" %}{% endfor %}
+      </dl>
+    </div>
+  </section>
+  {% endif %}{% endwith %}
+
+  {% with e=dash.events %}{% if e %}
+  <section class="opx-sec" aria-labelledby="sec-events">
+    <h2 id="sec-events">Events</h2>
+    <div class="opx-split">
+      <div>
+        <h3>Running now</h3>
+        {% if e.live %}
+        <ul class="opx-events">
+          {% for row in e.live %}
+          <li>
+            <div class="opx-event-main">
+              <a class="opx-event-name" href="{{ row.url }}">{{ row.name }}</a>
+              <span class="opx-event-kind">{{ row.kind }}</span>
+            </div>
+            {% if row.ends %}
+            <div class="opx-voyage" role="img" aria-label="{{ row.progress|floatformat:0 }}% of its run elapsed">
+              <span style="width: {{ row.progress }}%"></span>
+            </div>
+            {% endif %}
+            <div class="opx-event-foot">
+              <span class="opx-event-when{% if row.soon %} is-soon{% endif %}"{% if row.ends %} title="{{ row.ends|date:"D j M Y, H:i" }} UTC"{% endif %}>{{ row.when }}</span>
+              {% if row.detail %}<span class="opx-event-detail">{{ row.detail }}</span>{% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="opx-empty">Nothing is running. Events show up here from the moment they start.</p>
+        {% endif %}
+      </div>
+      <div>
+        <h3>Coming up in the next 14 days</h3>
+        {% if e.upcoming %}
+        <ul class="opx-events">
+          {% for row in e.upcoming %}
+          <li>
+            <div class="opx-event-main">
+              <a class="opx-event-name" href="{{ row.url }}">{{ row.name }}</a>
+              <span class="opx-event-kind">{{ row.kind }}</span>
+            </div>
+            <div class="opx-event-foot">
+              <span class="opx-event-when{% if row.soon %} is-soon{% endif %}" title="{{ row.sort|date:"D j M Y, H:i" }} UTC">{{ row.when }}</span>
+              {% if row.detail %}<span class="opx-event-detail{% if row.warning %} is-warning{% endif %}">{{ row.detail }}</span>{% endif %}
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="opx-empty">Nothing is scheduled to start in the next 14 days.</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+  {% endif %}{% endwith %}
+
+  {% with m=dash.economy %}{% if m %}
+  <section class="opx-sec" aria-labelledby="sec-economy">
+    <h2 id="sec-economy">Economy</h2>
+    <div class="opx-economy">
+      <div class="opx-supply">
+        <p class="opx-figure-label">Berries held by players</p>
+        <p class="opx-figure" title="{{ m.supply_exact }} berries">{{ m.supply }}</p>
+        <p class="opx-figure-note">across {{ m.holders }} players with a balance</p>
+        {% if m.flows %}
+        <dl class="opx-ledger-sum">
+          <div><dt>Created, 7 days</dt><dd>{{ m.flows.minted }}</dd></div>
+          <div><dt>Destroyed, 7 days</dt><dd>{{ m.flows.burned }}</dd></div>
+          <div><dt>Net change</dt><dd class="opx-dir-{{ m.flows.net_direction }}" title="{{ m.flows.net_exact }} berries">{{ m.flows.net }}</dd></div>
+        </dl>
+        {% endif %}
+        <p><a href="{{ m.ledger_url }}">Open the berry ledger</a></p>
+      </div>
+
+      {% if m.flows %}
+      <div class="opx-flows">
+        <h3>Where berries came from and went, last 7 days</h3>
+        {% if m.flows.created or m.flows.destroyed %}
+        <div class="opx-flow-cols">
+          <div>
+            <h4><span class="opx-key opx-key-in" aria-hidden="true"></span>Created</h4>
+            {% if m.flows.created %}
+            <ul class="opx-flow">
+              {% for row in m.flows.created %}
+              <li>
+                <a href="{{ row.url }}">{{ row.reason }}</a>
+                <span class="opx-flow-amt" title="{{ row.amount_exact }} berries over {{ row.count }} movements">{{ row.amount }}</span>
+                <span class="opx-flow-bar opx-flow-in"><span style="width: {{ row.width }}%"></span></span>
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}<p class="opx-empty">No berries were created.</p>{% endif %}
+          </div>
+          <div>
+            <h4><span class="opx-key opx-key-out" aria-hidden="true"></span>Destroyed</h4>
+            {% if m.flows.destroyed %}
+            <ul class="opx-flow">
+              {% for row in m.flows.destroyed %}
+              <li>
+                <a href="{{ row.url }}">{{ row.reason }}</a>
+                <span class="opx-flow-amt" title="{{ row.amount_exact }} berries over {{ row.count }} movements">{{ row.amount }}</span>
+                <span class="opx-flow-bar opx-flow-out"><span style="width: {{ row.width }}%"></span></span>
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}<p class="opx-empty">No berries were spent.</p>{% endif %}
+          </div>
+        </div>
+        <p class="opx-footnote">Gifts, trades and bids held in escrow are left out: they move berries between players without creating any.</p>
+        {% else %}
+        <p class="opx-empty">The ledger recorded no berry movement in the last 7 days.</p>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      <div class="opx-richest">
+        <h3>Largest balances</h3>
+        {% if m.richest %}
+        <ol class="opx-rank">
+          {% for row in m.richest %}
+          <li>
+            <a href="{{ row.url }}" class="opx-id">{{ row.discord_id }}</a>
+            <span class="opx-rank-amt" title="{{ row.money_exact }} berries">{{ row.money }}</span>
+            <span class="opx-rank-share">{{ row.share }}%</span>
+          </li>
+          {% endfor %}
+        </ol>
+        <p class="opx-footnote">These five hold {{ m.top_share }}% of all berries.</p>
+        {% else %}<p class="opx-empty">No player holds any berries yet.</p>{% endif %}
+      </div>
+    </div>
+    <dl class="opx-tiles opx-tiles-row">
+      {% for tile in m.market %}{% include "admin/opx_tile.html" %}{% endfor %}
+    </dl>
+  </section>
+  {% endif %}{% endwith %}
+
+  {% with mod=dash.moderation %}
+  <section class="opx-sec" aria-labelledby="sec-moderation">
+    <h2 id="sec-moderation">Moderation</h2>
+    <div class="opx-split opx-split-3">
+      <div class="opx-suspicions-teaser{% if suspicion_count %} has-cases{% endif %}">
+        <h3>Cheating suspicions</h3>
+        {% if suspicion_count %}
+        <p class="opx-figure">{{ suspicion_count }}</p>
+        <p class="opx-figure-note">open case{{ suspicion_count|pluralize }}</p>
+        <ul class="opx-sev-list">
+          {% for s in suspicion_severities %}{% if s.count %}
+          <li class="opx-sev-{{ s.key }}"><span class="opx-sev-mark" aria-hidden="true"></span>{{ s.label }} <b>{{ s.count }}</b></li>
+          {% endif %}{% endfor %}
+        </ul>
+        {% if detector %}
+        <p class="opx-figure-note">{{ detector.new }} new since yesterday, {{ detector.players }} player{{ detector.players|pluralize }} involved{% if detector.has_berries %}. Alt farming cases rest on <span title="{{ detector.berries_exact }} berries">{{ detector.berries }}</span> berries received{% endif %}.</p>
+        {% endif %}
+        <p><a class="opx-btn" href="{% url 'admin:suspicions' %}">Review suspicions</a></p>
+        {% elif has_suspicion_sources %}
+        <p class="opx-empty">No open case. Detectors are connected and found nothing.</p>
+        <p><a href="{% url 'admin:suspicions' %}">Open suspicions</a></p>
+        {% else %}
+        <p class="opx-empty">No detector is connected yet. Once one is, its cases are counted here and listed on the Suspicions page.</p>
+        <p><a href="{% url 'admin:suspicions' %}">Open suspicions</a></p>
+        {% endif %}
+        {% if detector %}
+        {% if detector.scan_failed %}<p class="opx-scan is-failed">The last detection scan failed, so these cases may be out of date.</p>
+        {% elif detector.last_scan %}<p class="opx-scan" title="{{ detector.last_scan|date:"D j M Y, H:i" }} UTC">Last scan {{ detector.last_scan_ago }} ago</p>
+        {% else %}<p class="opx-scan">The detector has not scanned yet.</p>{% endif %}
+        {% endif %}
+        {% if mod.deletions_7d != None %}
+        <dl class="opx-ledger-sum">
+          <div><dt>Blacklisted accounts</dt><dd>{{ mod.blacklisted|default:"0" }}</dd></div>
+          <div><dt>Blacklisted, 7 days</dt><dd>{{ mod.blacklist_7d|default:"0" }}</dd></div>
+          <div><dt>Data deletions, 7 days</dt><dd>{{ mod.deletions_7d }}</dd></div>
+        </dl>
+        {% endif %}
+      </div>
+      <div>
+        <h3>Largest berry gifts, last 7 days</h3>
+        {% if mod.gifts %}
+        <ul class="opx-list">
+          {% for gift in mod.gifts %}
+          <li>
+            <div><a href="{{ gift.url }}" class="opx-id">{{ gift.discord_id }}</a> gave <strong title="{{ gift.amount_exact }} berries">{{ gift.amount }}</strong></div>
+            <div class="opx-list-sub">{% if gift.description %}{{ gift.description|truncatechars:70 }}, {% endif %}{{ gift.ago }} ago</div>
+          </li>
+          {% endfor %}
+        </ul>
+        <p><a href="{{ mod.gifts_url }}">See every gift in the ledger</a></p>
+        {% else %}
+        <p class="opx-empty">No berry gift was recorded in the last 7 days.</p>
+        {% endif %}
+      </div>
+      <div>
+        <h3>Latest blacklist changes</h3>
+        {% if mod.blacklist_log %}
+        <ul class="opx-list">
+          {% for entry in mod.blacklist_log %}
+          <li>
+            <div><span class="opx-tag{% if entry.lifted %} opx-tag-quiet{% else %} opx-tag-alert{% endif %}">{{ entry.action }}</span> {{ entry.target }} <span class="opx-id">{{ entry.discord_id }}</span></div>
+            <div class="opx-list-sub">{{ entry.reason|truncatechars:90 }}, {{ entry.ago }} ago</div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="opx-empty">Nobody has been blacklisted yet.</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+  {% endwith %}
+
+  {% if dash.staff_log %}
+  <section class="opx-sec" aria-labelledby="sec-staff">
+    <h2 id="sec-staff">Latest changes by staff</h2>
+    <ul class="opx-log">
+      {% for row in dash.staff_log %}
+      <li>
+        <span class="opx-log-who">{{ row.user }}</span>
+        <span class="opx-log-what">{{ row.verb }} {{ row.what }}
+          {% if row.url %}<a href="{{ row.url }}">{{ row.object|truncatechars:60 }}</a>{% else %}<span class="opx-log-gone">{{ row.object|truncatechars:60 }}</span>{% endif %}
+        </span>
+        <time class="opx-log-when" datetime="{{ row.time|date:"c" }}" title="{{ row.time|date:"D j M Y, H:i" }} UTC">{{ row.ago }} ago</time>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+</div>
+{% endblock %}
+
+{% block sidebar %}{% endblock %}

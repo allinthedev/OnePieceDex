@@ -1,0 +1,102 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block bodyclass %}{{ block.super }} opx-suspicions{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% translate 'Home' %}</a> &rsaquo; Moderation &rsaquo; Suspicions
+</div>
+{% endblock %}
+
+{% block content_title %}{% endblock %}
+
+{% block content %}
+<div class="opx-page">
+  <header class="opx-dash-head">
+    <h1>Suspicions</h1>
+    <p class="opx-stamp">Accounts a detector thinks are cheating. A suspicion is a lead to check, not a verdict.</p>
+  </header>
+
+  {% if sample %}
+  <p class="opx-callout opx-callout-alert">Sample data. These cases are made up to show the page; none of these accounts is under suspicion. <a href="{% url 'admin:suspicions' %}">Hide the sample</a></p>
+  {% endif %}
+  {% if failed %}
+  <p class="opx-callout opx-callout-alert">Could not read from: {{ failed|join:", " }}. Their cases are missing below; the error is in the panel's log.</p>
+  {% endif %}
+
+  {% if not connected %}
+  <div class="opx-blank">
+    <h2>No detector is connected yet</h2>
+    <p>This page lists the cases that cheat detectors report: who, which pattern, how sure the detector is, and what to open to check. Nothing reports here for now, so there is nothing to review.</p>
+    <p>When a detector is plugged in, its cases appear here, the menu shows how many are open, and the overview raises them under “Needs attention”.</p>
+    {% if user.is_superuser %}<p><a class="opx-btn" href="?sample=1">Preview with sample cases</a></p>{% endif %}
+  </div>
+  {% elif not total and failed %}
+  <div class="opx-blank">
+    <h2>The cases could not be loaded</h2>
+    <p>A detector is connected but reading its cases failed, so this is not an all-clear. The usual cause after an update is a database migration that has not been applied yet.</p>
+  </div>
+  {% elif not total %}
+  <div class="opx-blank">
+    <h2>No open case</h2>
+    <p>The connected detectors report nothing right now.</p>
+  </div>
+  {% else %}
+
+  <div class="opx-filters" role="group" aria-label="Filter the cases">
+    <div class="opx-chips">
+      {% for s in severities %}
+      <a class="opx-chip opx-sev-{{ s.key }}{% if s.active %} is-on{% endif %}" href="{{ s.url }}"{% if s.active %} aria-current="true"{% endif %}>
+        <span class="opx-sev-mark" aria-hidden="true"></span>{{ s.label }} <b>{{ s.count }}</b>
+      </a>
+      {% endfor %}
+    </div>
+    <div class="opx-chips">
+      {% for k in kinds %}
+      <a class="opx-chip{% if k.active %} is-on{% endif %}" href="{{ k.url }}"{% if k.active %} aria-current="true"{% endif %}>{{ k.label }} <b>{{ k.count }}</b></a>
+      {% endfor %}
+    </div>
+    {% if filtered %}<a class="opx-clear" href="{{ clear_url }}">Clear filters</a>{% endif %}
+  </div>
+
+  {% if cases %}
+  <ol class="opx-cases">
+    {% for row in cases %}{% with c=row.case %}
+    <li class="opx-case opx-sev-{{ c.severity }}">
+      <div class="opx-case-sev">
+        <span class="opx-sev-mark" aria-hidden="true"></span>
+        <span class="opx-sev-label">{{ row.severity_label }}</span>
+        {% if row.score != None %}<span class="opx-score" title="How sure the detector is, out of 100">{{ row.score }}<small>/100</small></span>{% endif %}
+      </div>
+      <div class="opx-case-body">
+        <p class="opx-case-head">
+          <span class="opx-case-kind">{{ c.kind }}</span>
+          {% if row.player_url %}<a class="opx-id" href="{{ row.player_url }}">{{ c.discord_id }}</a>{% else %}<span class="opx-id">{{ c.discord_id }}</span>{% endif %}
+        </p>
+        <p class="opx-case-summary">{{ c.summary }}</p>
+        {% if c.related_discord_ids %}
+        <p class="opx-case-related">With {% for other in c.related_discord_ids %}<span class="opx-id">{{ other }}</span>{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+        {% endif %}
+        {% if c.evidence %}
+        <ul class="opx-evidence">
+          {% for ev in c.evidence %}
+          <li>{% if ev.url %}<a href="{{ ev.url }}">{{ ev.label }}</a>{% else %}<span>{{ ev.label }}</span>{% endif %}</li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+      {% if row.ago %}<time class="opx-case-when" datetime="{{ c.detected_at|date:"c" }}" title="{{ c.detected_at|date:"D j M Y, H:i" }} UTC">{{ row.ago }} ago</time>{% endif %}
+    </li>
+    {% endwith %}{% endfor %}
+  </ol>
+  {% else %}
+  <div class="opx-blank">
+    <h2>No case matches these filters</h2>
+    <p><a href="{{ clear_url }}">Clear filters</a> to see all {{ total }}.</p>
+  </div>
+  {% endif %}
+
+  {% endif %}
+</div>
+{% endblock %}
