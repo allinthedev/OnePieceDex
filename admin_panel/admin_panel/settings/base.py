@@ -70,6 +70,7 @@ INSTALLED_APPS = [
     "crew_app",
     "hunt_app",
     "royale_app",
+    "anticheat_app",
     "media_management",
 ]
 
