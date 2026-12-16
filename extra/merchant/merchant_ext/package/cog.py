@@ -30,7 +30,7 @@ from bd_models.models import BallInstance, Player, specials
 from settings.models import settings
 from settings.utils import format_currency
 
-from .components import BuyItemView
+from .components import BuyItemView, shelf_order
 from .purchase import PurchaseError, buy_item, purchase_message
 from .transformers import GlobalShopTransform
 
@@ -275,9 +275,9 @@ class Merchant(commands.GroupCog):
         """
         await interaction.response.defer(thinking=True)
         discount = shop.discount_now()
+        items = [x async for x in shop.items.select_related("event_pass", "boost").all()]
         entries: list[tuple[str, str]] = [
-            (x.name, self._price_text(x, discount))
-            async for x in shop.items.select_related("event_pass", "boost").all()
+            (x.name, self._price_text(x, discount)) for x in sorted(items, key=shelf_order)
         ]
         source = FieldPageSource(entries, per_page=3, inline=True)
         source.embed.title = f"{settings.bot_name} {shop.name}"
@@ -305,7 +305,7 @@ class Merchant(commands.GroupCog):
             await interaction.response.send_message(f"{shop.name} doesn't any active items.", ephemeral=True)
             return
 
-        paginator = BuyItemView(interaction, shop, items)
+        paginator = BuyItemView(interaction, shop, sorted(items, key=shelf_order))
         await paginator.start(ephemeral=True)
 
     @app_commands.command()
@@ -548,6 +548,9 @@ class Merchant(commands.GroupCog):
             text += f"\n-# {explain(item.boost)}"
         if item.stock is not None:
             text += f"\n-# {item.stock_text}"
+        if not item.enabled and not item.sold_out:
+            # outside its dates, the buy menu leaves it out: say so here rather than let players look for it
+            text += "\n-# Not on sale right now"
         return text
 
     async def _get_random_items(self, amount: int) -> list[MerchantItem] | None:

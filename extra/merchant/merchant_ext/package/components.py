@@ -17,12 +17,31 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+# what a shop shows first: the treasures people come for, then the packs, then the boosts
+SHELVES = (MerchantItem.Kind.TREASURE, MerchantItem.Kind.PACK, MerchantItem.Kind.BOOST)
+
+
+def shelf_order(item: MerchantItem) -> tuple[int, int, str]:
+    """
+    Where an item sits in its shop: treasures, packs, boosts, each from the cheapest up.
+
+    Sorted here because the database promises no order, and moves an item every time its stock changes.
+    """
+    price = item.price_currency if item.paid_in_currency else item.prize
+    return SHELVES.index(item.kind), price or 0, item.name.lower()
+
+
 class BuyItemSource(ListPageSource):
     def __init__(self, entries: list[MerchantItem]):
         super().__init__(entries, per_page=25)
 
     async def format_page(self, menu, items):
         menu.set_options(items)
+        pages = self.get_max_pages()
+        # a menu holds 25 lines: without this, nothing says that the rest of the shop is one button away
+        menu.buy_item_select.placeholder = "Select an item to buy" + (
+            f" (page {menu.current_page + 1} of {pages}, use Next for more)" if pages > 1 else ""
+        )
         return True  # signal to edit the page
 
 
