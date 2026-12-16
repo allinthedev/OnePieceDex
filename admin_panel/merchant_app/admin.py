@@ -2,7 +2,9 @@ from typing import TYPE_CHECKING
 
 from django import forms
 from django.contrib import admin
+from django.db.models import Q
 from django.http import HttpRequest
+from django.utils import timezone
 from django.utils.html import format_html_join
 from django.utils.safestring import mark_safe
 
@@ -48,6 +50,41 @@ class MerchantSettingsAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request: HttpRequest, obj: MerchantSettings | None = None) -> bool:
         return False
+
+
+class SaleStateFilter(admin.SimpleListFilter):
+    """Where an item stands today, to find the ones of past events and clear them out in one go."""
+
+    title = "sale state"
+    parameter_name = "sale"
+
+    def lookups(self, request: HttpRequest, model_admin: admin.ModelAdmin):
+        return [
+            ("on", "On sale"),
+            ("soon", "Not started yet"),
+            ("ended", "Ended"),
+            ("sold_out", "Sold out"),
+            ("no_shop", "In no global shop"),
+        ]
+
+    def queryset(self, request: HttpRequest, queryset: "QuerySet[MerchantItem]"):
+        now = timezone.now()
+        match self.value():
+            case "on":
+                return queryset.filter(
+                    Q(start_date=None) | Q(start_date__lte=now),
+                    Q(end_date=None) | Q(end_date__gte=now),
+                    Q(stock=None) | Q(stock__gt=0),
+                )
+            case "soon":
+                return queryset.filter(start_date__gt=now)
+            case "ended":
+                return queryset.filter(end_date__lt=now)
+            case "sold_out":
+                return queryset.filter(stock=0)
+            case "no_shop":
+                return queryset.filter(globalshop=None)
+        return queryset
 
 
 @admin.register(MerchantItem)
@@ -110,7 +147,7 @@ class MerchantItemAdmin(admin.ModelAdmin):
         "special_name",
     )
     list_editable = ("rarity", "prize", "stock")
-    list_filter = ("kind", "event_pass", "created_at", "start_date", "end_date")
+    list_filter = (SaleStateFilter, "globalshop", "kind", "event_pass", "created_at", "start_date", "end_date")
     list_select_related = ("ball", "special", "boost", "event_pass")
 
     search_fields = ["name", "pk"]

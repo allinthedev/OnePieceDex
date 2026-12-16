@@ -235,6 +235,14 @@ def _give_line(
         result.berries += line.amount
         result.lines.append(format_currency(line.amount, False))
         return
+    if ball is None and line.is_pool:
+        # a bundle that gives everything names no treasure for its pool lines: one is drawn here, or the player
+        # would be told the reward is claimed and receive nothing for that line
+        pool = pool_balls(line)
+        if not pool:
+            log.warning("Reward %s: nothing to draw from %s, the line gave nothing", reward.name, line)
+            return
+        ball = random.choice(pool)
     instances = _give_treasure(line, player_id, server_id, channel_id, ball=ball)
     if not instances:
         return
@@ -262,14 +270,7 @@ def give_bundle(
         lines = list(reward.lines.all())
         if reward.mode == RewardMode.ALL:
             for line in lines:
-                # a pool line in this mode gives nothing through `_grant`: the pass only ever expands a pool
-                # when it draws from one or offers it. Behind an advent door or on a shop shelf, "one of these
-                # nine" has to mean something, so one is drawn here rather than silently handing over nothing.
-                drawn = None
-                if line.is_pool:
-                    pool = pool_balls(line)
-                    drawn = random.choice(pool) if pool else None
-                _give_line(result, line, player_id, event_pass, reward, server_id, channel_id, ball=drawn)
+                _give_line(result, line, player_id, event_pass, reward, server_id, channel_id)
             return result
         treasures = []
         for line in lines:
