@@ -192,7 +192,7 @@ thing the receiver is ever told about.
 | `crew_join` | Pick a crew in `/player settings` | — | Changing crew counts again; re-picking the one they already fly does not. |
 | `in_crew` | Be flying a crew's colours | — | A state, not an action: somebody who leaves their crew loses it again until they claim it. |
 | `crew_points` | Score *N* deeds, or bring *N* war points | — | `"measure": "amount"` switches the goal to the points themselves. |
-| `crew_rank` | Be among the top contributors of the running war | `place` | Goal stays at **1**. Players tied on points share a place, so two players on 300 are both second and nobody is pushed out of a top ten by a draw they did not lose. |
+| `crew_rank` | Be among the top contributors of the running war | `place`, `for_crew` | Goal stays at **1**. With `for_crew`, it asks for the place of the player's crew instead, and every member of that crew has it. Players tied on points share a place, so two players on 300 are both second and nobody is pushed out of a top ten by a draw they did not lose. |
 | `crew_war_win` | Be in the crew that wins the war | — | Completes for every member of the winning crew when a war is settled. A war ends once, so this belongs on a pass that outlives it, or in its final reward. |
 
 `crew_points` scores nothing without a war running, a crew to fly for, and a rule in the panel for the deed —

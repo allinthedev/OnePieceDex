@@ -815,6 +815,7 @@
           "description": "Be in a crew ranked in the first three of the war.",
           "type": "crew_rank",
           "place": 3,
+          "for_crew": true,
           "announce": "ephemeral",
           "reward": {
             "currency": 60

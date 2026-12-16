@@ -576,6 +576,8 @@ def _describe_crew_points(quest: Quest) -> str:
 
 
 def _describe_crew_rank(quest: Quest) -> str:
+    if quest.for_crew:
+        return f"Be in a crew in the {_places(quest)} of the running crew war."
     return f"Be in the {_places(quest)} of the running crew war's contributors."
 
 
@@ -1230,9 +1232,10 @@ TYPES: dict[str, TypeDefinition] = {
         TypeDefinition(
             QuestType.CREW_RANK,
             frozenset({Event.CREW_POINTS, Event.SYNC}),
-            ("max_place",),
+            ("max_place", "for_crew"),
             "Leave at 1",
-            "Asks the player to be among the top contributors of the running war, at the place set below. "
+            "Asks the player to be among the top contributors of the running war, at the place set below. Tick "
+            "'only for a crew' to ask it of their crew instead: every member of a crew at that place has it. "
             "Checked when they score and when they open the pass, and players tied on points share a place.",
             _describe_crew_rank,
             filters_instances=False,

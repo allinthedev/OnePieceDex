@@ -491,7 +491,8 @@ class EventPassEngine:
                 return Absolute(1 if await self._crew_id(player_id) else 0)
 
             case QuestType.CREW_RANK:
-                return Absolute(await self._war_place(player_id, quest.max_place or 1))
+                place = self._crew_war_place if quest.for_crew else self._war_place
+                return Absolute(await place(player_id, quest.max_place or 1))
 
             case QuestType.LEADERBOARD_RANK:
                 return Absolute(await self._money_place(player_id, quest.max_place or 1))
@@ -591,6 +592,25 @@ class EventPassEngine:
         if not points:
             return 0
         return 1 if await place_of(war, points) <= wanted else 0
+
+    @classmethod
+    async def _crew_war_place(cls, player_id: int, wanted: int) -> int:
+        """
+        1 when the crew the player flies for is at or above `wanted` in the running war's table, 0 otherwise.
+
+        Every member counts, whatever they scored themselves. Crews tied on points share a place, as players do.
+        """
+        from crew_app.scoring import live_war, standings
+
+        crew_id = await cls._crew_id(player_id)
+        live = await live_war()
+        if crew_id is None or live is None:
+            return 0
+        totals = dict(await standings(live[0]))
+        points = totals.get(crew_id)
+        if not points:
+            return 0
+        return 1 if sum(total > points for total in totals.values()) + 1 <= wanted else 0
 
     @staticmethod
     async def _money_place(player_id: int, wanted: int) -> int:
