@@ -292,6 +292,13 @@ class MerchantItem(models.Model):
         return self.stock is not None and self.stock <= 0
 
     @property
+    def ended(self) -> bool:
+        """
+        Whether its end date is behind: it will not be sold again unless that date is changed.
+        """
+        return self.end_date is not None and self.end_date < timezone.now()
+
+    @property
     def enabled(self) -> bool:
         """
         Checks if this item is active and still in stock.

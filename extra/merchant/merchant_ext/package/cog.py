@@ -275,7 +275,11 @@ class Merchant(commands.GroupCog):
         """
         await interaction.response.defer(thinking=True)
         discount = shop.discount_now()
-        items = [x async for x in shop.items.select_related("event_pass", "boost").all()]
+        # what has ended is gone for good. A sold out item or one that has yet to start stays, and says so
+        items = [x async for x in shop.items.select_related("event_pass", "boost").all() if not x.ended]
+        if not items:
+            await interaction.followup.send(f"{shop.name} has nothing on sale right now.")
+            return
         entries: list[tuple[str, str]] = [
             (x.name, self._price_text(x, discount)) for x in sorted(items, key=shelf_order)
         ]
@@ -549,8 +553,10 @@ class Merchant(commands.GroupCog):
         if item.stock is not None:
             text += f"\n-# {item.stock_text}"
         if not item.enabled and not item.sold_out:
-            # outside its dates, the buy menu leaves it out: say so here rather than let players look for it
-            text += "\n-# Not on sale right now"
+            # the buy menu leaves it out: say so here rather than let players look for it
+            text += "\n-# Not on sale yet"
+            if item.start_date:
+                text += f", starts {format_dt(item.start_date, style='R')}"
         return text
 
     async def _get_random_items(self, amount: int) -> list[MerchantItem] | None:

@@ -47,8 +47,24 @@ def build() -> GlobalShop:
         MerchantItem.objects.filter(pk=card.pk).update(stock=9)
     add("Hajrudin", Kind.TREASURE, 300, ball_id=ball, stock=5)
     add("gone", Kind.TREASURE, 1, ball_id=ball, stock=0)
+    add("over", Kind.TREASURE, 3, ball_id=ball, end_date=h.timezone.now() - timedelta(days=1))
     add("later", Kind.TREASURE, 2, ball_id=ball, start_date=h.timezone.now() + timedelta(days=1))
     return shop
+
+
+def panel_states() -> dict[str, int]:
+    """How many of this file's items each state of the panel's filter shows, through the real page."""
+    from django.contrib.admin.sites import site
+    from django.contrib.auth import get_user_model
+    from django.test import RequestFactory
+
+    found = {}
+    for state in ("on", "soon", "ended", "sold_out", "no_shop"):
+        request = RequestFactory().get("/", {"sale": state, "q": PREFIX.strip()})
+        request.user = get_user_model()(is_superuser=True, is_staff=True, is_active=True)
+        page = site._registry[MerchantItem].get_changelist_instance(request)
+        found[state] = page.queryset.count()
+    return found
 
 
 async def main(w: h.World):
@@ -83,7 +99,7 @@ async def main(w: h.World):
             lines[-8:],
             [f"pack {n}" for n in range(4)] + [f"boost {n}" for n in range(4)],
         )
-        r.check("sold out and not yet on sale are left out", {"gone", "later"} & set(lines), set())
+        r.check("sold out and not yet on sale are left out", {"gone", "later", "over"} & set(lines), set())
         r.check(
             "each page says there is another",
             [placeholder for _, placeholder in pages],
@@ -95,9 +111,22 @@ async def main(w: h.World):
         await merchant_cog.Merchant.global_shop.callback(cog, interaction, shop)
         entries = {name.removeprefix(PREFIX): text for name, text in started.pop().source.entries}
         r.check("same order", [x for x in entries if x not in ("gone", "later")], lines)
-        r.ok("out of its dates: said", "Not on sale right now" in entries["later"])
+        r.ok("ended: not listed at all", "over" not in entries, sorted(entries))
+        r.ok("not started: said, with its date", "Not on sale yet, starts <t:" in entries["later"], entries["later"])
         r.ok("sold out: said once", "Sold out" in entries["gone"] and "Not on sale" not in entries["gone"])
         r.ok("on sale: nothing added", "Not on sale" not in entries["Hajrudin"])
+        await shop.items.all().aupdate(end_date=h.timezone.now() - timedelta(hours=1))
+        interaction = h.FakeInteraction(w, h.FakeUser(h.ID_ROOT + BLOCK * 1000, "buyer"))
+        await merchant_cog.Merchant.global_shop.callback(cog, interaction, shop)
+        r.check("everything ended: no window to open", started, [])
+
+        r.section("the panel")
+        states = await h.sync_to_async(panel_states)()
+        r.check("ended", states["ended"], 36 + 2)
+        r.check("on sale", states["on"], 0)
+        r.check("not started", states["soon"], 1)
+        r.check("sold out", states["sold_out"], 1)
+        r.check("in no shop", states["no_shop"], 0)
     finally:
         BuyItemView.start, merchant_cog.Pages.start = real_buy, real_pages
         await h.sync_to_async(clean_up)()
