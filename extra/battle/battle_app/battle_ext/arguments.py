@@ -17,7 +17,7 @@ from django.db.models.expressions import RawSQL
 from django.db.models.functions import Lower
 
 from ballsdex.core.utils.transformers import BallInstanceTransformer
-from bd_models.models import BallInstance, groups
+from bd_models.models import BallInstance, groups, special_filter, specials
 
 from ..models import BattlePreset, BattleSession, BattleSessionStatus, BattleSettings, role_group_ids
 from . import battle_rules, presets
@@ -79,6 +79,10 @@ class RoleTransformer(BallInstanceTransformer):
             .filter(player__discord_id=interaction.user.id, ball_id__in=wanted, ball__enabled=True)
             .select_related("ball")
         )
+        if (special := getattr(interaction.namespace, "special", None)) and str(special).isdigit():
+            # the special picked next to it, as the other card arguments of the bot read it
+            picked = specials.get(int(special))
+            queryset = queryset.filter(special_filter(picked) if picked is not None else Q(special_id=int(special)))
         if self.for_deck:
             # nothing to narrow without a plan, or with a plan that has no rules: the filters are empty
             queryset = queryset.filter(**battle_rules.lookups(await plan_rules(interaction.user.id)))

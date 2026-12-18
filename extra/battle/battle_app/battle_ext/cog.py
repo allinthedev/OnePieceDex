@@ -17,6 +17,7 @@ from ballsdex.core.discord import LayoutView, View
 from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils.menus import ChunkedListSource, ItemFormatter, Menu
 from ballsdex.core.utils.short_numbers import ShortAmount
+from ballsdex.core.utils.transformers import SpecialEnabledTransform
 from bd_models.models import BallInstance, Player
 from bd_models.models import balls as dex_balls
 from settings.models import settings
@@ -902,6 +903,7 @@ class Battle(commands.GroupCog):
         interaction: discord.Interaction["BallsDexBot"],
         countryball: Optional[CharacterTransform] = None,
         preset: Optional[PresetTransform] = None,
+        special: Optional[SpecialEnabledTransform] = None,
     ):
         """
         Add a character to your battle deck, or one of your presets.
@@ -912,6 +914,8 @@ class Battle(commands.GroupCog):
             The character to add. Leave it out to add a preset instead.
         preset: str
             One of your presets: its character, with the weapon and the devil fruit saved with it.
+        special: Special
+            Only list the characters wearing this special. Pick it before typing the character.
         """
         if countryball is not None and preset is not None:
             await interaction.response.send_message(
