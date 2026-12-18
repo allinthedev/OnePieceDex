@@ -411,6 +411,8 @@ class EventPassEngine:
         """
         Add a deed to the crew's counter and hand back where the crew now stands.
 
+        Deeds add up; a streak does not, so for one the crew's counter is the best any member reached.
+
         The crew's row is the truth and the player's own row mirrors it, which is what lets everything else —
         claiming, periods, tier completion — work exactly as it does for a quest nobody shares. The counter is
         moved with an `F()` expression, so two members scoring at the same moment both count.
@@ -427,6 +429,10 @@ class EventPassEngine:
             total = (
                 await CrewQuest.objects.filter(pk=shared.pk).values_list("progress", flat=True).afirst()
             ) or 0
+        elif isinstance(result, Absolute) and result.value > total:
+            # a streak or a best in one go does not add up across members: the crew stands where its best does
+            await CrewQuest.objects.filter(pk=shared.pk, progress__lt=result.value).aupdate(progress=result.value)
+            total = result.value
         if total >= quest.goal and shared.completed_at is None:
             await CrewQuest.objects.filter(pk=shared.pk, completed_at__isnull=True).aupdate(completed_at=now)
         return Absolute(total) if total else None

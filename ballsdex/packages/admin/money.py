@@ -235,9 +235,12 @@ async def resetdaily(
         # dropping the last claim also takes the player out of the grace window, so the next claim is day 1
         player.extra_data.pop("daily_last_claim_at", None)
         player.extra_data.pop("daily_streak_day", None)
+        player.extra_data.pop("daily_streak_total", None)
     elif streak == "replay" and streak_day:
         # /daily claims the day after the one stored, so step back to land on the day already reached
         player.extra_data["daily_streak_day"] = streak_day - 1
+        if total := player.extra_data.get("daily_streak_total"):
+            player.extra_data["daily_streak_total"] = total - 1
     await player.asave(update_fields=("extra_data",))
 
     if had_cooldown:
