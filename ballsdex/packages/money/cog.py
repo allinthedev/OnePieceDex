@@ -34,6 +34,21 @@ class NotEnoughMoney(RuntimeError):
     """
 
 
+async def claims_in_a_row(player_id: int, grace: timedelta) -> int:
+    """
+    How many daily claims the player has made without a break, up to their last one, read from the berry ledger.
+
+    Only for a player whose streak was not being counted yet: from then on it is kept with their other data.
+    """
+    count, newer = 0, None
+    dates = BerryTransaction.objects.filter(player_id=player_id, reason=BerryTransaction.Reason.DAILY)
+    async for claimed_at in dates.order_by("-created_at").values_list("created_at", flat=True):
+        if newer is not None and newer - claimed_at > grace:
+            break
+        count, newer = count + 1, claimed_at
+    return count
+
+
 class Money(commands.GroupCog):
     """
     Currency commands
@@ -266,10 +281,18 @@ class Money(commands.GroupCog):
         # streak advances if claimed again within streak_grace_hours of the last claim, else resets to day 1
         raw_last_claim = player.extra_data.get("daily_last_claim_at", None)
         last_claim = datetime.fromisoformat(raw_last_claim) if raw_last_claim else None
-        if last_claim is not None and now - last_claim <= timedelta(hours=currency_settings.streak_grace_hours):
-            streak_day = player.extra_data.get("daily_streak_day", 0) % 7 + 1
+        # `streak_day` is the day of the seven-day table of bonuses and goes back to 1 after 7. `streak` is how
+        # long the player has really kept at it, which is what a quest asking for ten days in a row reads
+        grace = timedelta(hours=currency_settings.streak_grace_hours)
+        if last_claim is not None and now - last_claim <= grace:
+            reached = player.extra_data.get("daily_streak_day", 0)
+            streak_day = reached % 7 + 1
+            streak = player.extra_data.get("daily_streak_total")
+            if streak is None:
+                streak = max(await claims_in_a_row(player.pk, grace), reached)
+            streak += 1
         else:
-            streak_day = 1
+            streak_day = streak = 1
         streak_bonus = getattr(currency_settings, f"day{streak_day}_reward")
 
         # a player with several qualifying roles gets every matching bonus added together
@@ -290,6 +313,7 @@ class Money(commands.GroupCog):
         player.extra_data["berry_daily_cooldown"] = cooldown_end.isoformat()
         player.extra_data["daily_last_claim_at"] = now.isoformat()
         player.extra_data["daily_streak_day"] = streak_day
+        player.extra_data["daily_streak_total"] = streak
         await player.add_money(
             total,
             reason=BerryTransaction.Reason.DAILY,
@@ -300,7 +324,7 @@ class Money(commands.GroupCog):
         await bus.dispatch(
             player,
             Event.CURRENCY_STREAK,
-            context=EventContext(streak=streak_day, amount=total, server_id=interaction.guild_id),
+            context=EventContext(streak=streak, amount=total, server_id=interaction.guild_id),
             channel_id=interaction.channel_id,
         )
 
@@ -308,7 +332,8 @@ class Money(commands.GroupCog):
             # through the shared formatter, so the daily shows the symbol and the emoji like
             # everything else rather than picking one of them on its own
             f"**{format_currency(currency_settings.base_daily_amount, bot=self.bot)}** claimed!",
-            f"+{streak_bonus:,} bonus for streak - {streak_day}/7 days streak \N{FIRE}",
+            f"+{streak_bonus:,} bonus for streak - {streak_day}/7 days streak \N{FIRE}"
+            + (f" ({streak} days in a row)" if streak > 7 else ""),
         ]
         for candidate in matching_roles:
             if candidate.bonus_amount:

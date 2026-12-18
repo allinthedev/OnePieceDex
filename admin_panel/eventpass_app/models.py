@@ -131,6 +131,9 @@ SOLITARY_TYPES = frozenset(
     }
 )
 
+# these count different people, and only a player's own row remembers who was already counted
+DISTINCT_TYPES = frozenset({QuestType.TRADE_PARTNERS, QuestType.GIVE_PARTNERS, QuestType.BATTLE_OPPONENTS})
+
 
 class Measure(models.TextChoices):
     COUNT = "count", "Number of times"
@@ -1161,6 +1164,13 @@ class Quest(models.Model):
                     {
                         "shared_with_crew": "This type reads what the player has, holds or ranks at, which is "
                         "theirs alone and cannot be added up across a crew."
+                    }
+                )
+            if self.type in DISTINCT_TYPES:
+                raise ValidationError(
+                    {
+                        "shared_with_crew": "This type counts different people, and who was already counted is kept "
+                        "for each player alone: a crew's counter would never move."
                     }
                 )
 

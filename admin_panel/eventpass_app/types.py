@@ -767,7 +767,8 @@ TYPES: dict[str, TypeDefinition] = {
             ("main_server_only",),
             "Days in a row",
             "Counts the streak of daily berry claims the player is on, not how many times they claimed. "
-            "A streak that breaks starts the count again.",
+            "A streak that breaks starts the count again. Counted for a whole crew, its longest streak is the one "
+            "that counts.",
             _describe_currency_streak,
             filters_instances=False,
         ),
@@ -776,7 +777,8 @@ TYPES: dict[str, TypeDefinition] = {
             frozenset({Event.PACK_STREAK}),
             ("main_server_only",),
             "Days in a row",
-            "Counts the streak of daily pack claims the player is on. A streak that breaks starts again.",
+            "Counts the streak of daily pack claims the player is on. A streak that breaks starts again. Counted "
+            "for a whole crew, its longest streak is the one that counts.",
             _describe_pack_streak,
             filters_instances=False,
         ),
