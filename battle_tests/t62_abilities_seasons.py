@@ -20,6 +20,7 @@ import discord  # noqa: E402
 import harness as h  # noqa: E402
 from battle_app import abilities  # noqa: E402
 from battle_app.battle_ext import info as battle_info  # noqa: E402
+from battle_app.battle_ext import seasons  # noqa: E402
 
 BLOCK = 62
 r = h.Report("t62_abilities_seasons")
@@ -366,6 +367,58 @@ async def synergy(w: h.World):
         (stats(state["p1_balls"][0]), stats(state["p2_balls"][0])),
         ((zoro.attack, zoro.health), (sanji.attack, sanji.health)),
     )
+    await w.close_everything()
+
+    # a group on its own: its members together
+    await bm.BattleSeasonSynergy.objects.filter(season=season).adelete()
+    crew = h.bd.groups[h.GROUP[CREW]]
+    await bm.BattleSeasonSynergy.objects.acreate(season=season, first_group=crew, percent=20)
+    fight = await w.fight(31, 32, [ZORO, SANJI, "Kaido"], ["Nami"])
+    state = await fight.state()
+    r.check(
+        "a group alone: two of its members in a deck both get it, the outsider next to them does not",
+        [card["synergy_attack"] for card in state["p1_balls"]],
+        [round(zoro.attack * 20 / 100), round(sanji.attack * 20 / 100), 0],
+    )
+    r.check("one member alone in a deck gets nothing", state["p2_balls"][0]["synergy_attack"], 0)
+    await w.close_everything()
+    fight = await w.fight(31, 32, [ZORO, ZORO], ["Kaido"])
+    state = await fight.state()
+    r.check("two cards of the same character are not two members", state["p1_balls"][0]["synergy_attack"], 0)
+    await w.close_everything()
+
+    # a character with a group
+    await bm.BattleSeasonSynergy.objects.filter(season=season).adelete()
+    await bm.BattleSeasonSynergy.objects.acreate(season=season, first=kaido, second_group=crew, percent=30)
+    fight = await w.fight(31, 32, ["Kaido", ZORO, SANJI], [ZORO, SANJI])
+    state = await fight.state()
+    r.check(
+        "a character with a group: the character and every member of the group in its deck get it",
+        [card["synergy_attack"] for card in state["p1_balls"]],
+        [round(b.attack * 30 / 100) for b in (kaido, zoro, sanji)],
+    )
+    r.check(
+        "the members of the group without that character get nothing",
+        [card["synergy_attack"] for card in state["p2_balls"]],
+        [0, 0],
+    )
+    await w.close_everything()
+
+    # a group with a group, read where a turn reads it
+    others = [g for g in h.bd.groups.values() if kaido.pk in g._ball_ids and zoro.pk not in g._ball_ids]
+    if others:
+        row = {"first_group": crew.pk, "second_group": others[0].pk, "percent": 25}
+        snapshot = {"synergies": [row]}
+        both = {zoro.pk, kaido.pk}
+        got = [seasons.synergy_percent(snapshot, pk, both) for pk in (zoro.pk, kaido.pk)]
+        r.check("a group with a group: one of each in the deck and both get it", got, [25, 25])
+        alone = seasons.synergy_percent(snapshot, zoro.pk, {zoro.pk, sanji.pk})
+        r.check("two of the same group and nobody of the other: nothing", alone, 0)
+    else:
+        r.note("Kaido is in no group of his own here: a group with a group is not played")
+    old = {"synergies": [{"first": zoro.pk, "second": sanji.pk, "percent": 50}]}
+    kept = seasons.synergy_percent(old, zoro.pk, {zoro.pk, sanji.pk})
+    r.check("a battle begun before groups could be named keeps its synergy", kept, 50)
 
 
 # -- 5. an ability for the season -------------------------------------------------------------------------
@@ -886,13 +939,13 @@ async def told_by_info(w: h.World):
         "- On its own: **+2000 ATK and +2000 HP**.\n"
         f"- Its Capacity this season, in place of its own: **Sea Stone Grip**: {does}.\n"
         "- Dodges more: **+35%** on top of the usual chance.\n"
-        "- In the same deck as **Roronoa Zoro**: both get **+50%** ATK and HP.\n" + CLOSING
+        "- **Monkey D. Luffy** and **Roronoa Zoro** in the same deck: both get **+50%** ATK and HP.\n" + CLOSING
     )
     got = await season_field(luffy)
     r.check("/battle info character: its bonus on its own, its season ability, its dodge and its synergy", got, wanted)
     wanted = (
         "- Dodges more: **+20%** on top of the usual chance.\n"
-        "- In the same deck as **Monkey D. Luffy**: both get **+50%** ATK and HP.\n" + CLOSING
+        "- **Monkey D. Luffy** and **Roronoa Zoro** in the same deck: both get **+50%** ATK and HP.\n" + CLOSING
     )
     r.check("the crewmate is told the group's dodge and the synergy from its side", await season_field(zoro), wanted)
     nothing = "Nothing in this season touches this character.\n" + CLOSING
