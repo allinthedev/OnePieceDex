@@ -291,11 +291,14 @@ class BattleSeasonDodgeInline(admin.TabularInline):
 class BattleSeasonSynergyInline(admin.TabularInline):
     model = BattleSeasonSynergy
     extra = 0
-    autocomplete_fields = ("first", "second")
+    autocomplete_fields = ("first", "first_group", "second", "second_group")
+    fields = ("first", "first_group", "second", "second_group", "percent")
     verbose_name = "synergy"
     verbose_name_plural = (
-        "Synergies: two characters who both get a % of their own ATK and HP when they are in the same deck. "
-        "E.g. Jango + Kuro, 50."
+        "Synergies: on each side one character OR one group. When a deck has somebody of the first side and "
+        "somebody else of the second, everybody of the deck who is on a side gets a % of their own ATK and "
+        "HP. A group with the second side left empty is its members together: two of them or more. "
+        "E.g. Jango + Kuro 50; Luffy + the Whitebeard Pirates 30; Straw Hats alone 20; Marines + Warlords 25."
     )
 
 

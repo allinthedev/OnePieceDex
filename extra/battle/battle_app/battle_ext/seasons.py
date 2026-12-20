@@ -128,7 +128,14 @@ async def snapshot(season: BattleSeason) -> dict:
         "ball_bonuses": {str(ball_id): bonus async for ball_id, bonus in ball_bonuses},
         "dodges": [{"ball_id": row.ball_id, "group_id": row.group_id, "chance": row.chance} async for row in dodges],
         "synergies": [
-            {"first": row.first_id, "second": row.second_id, "percent": row.percent} async for row in synergies
+            {
+                "first": row.first_id,
+                "first_group": row.first_group_id,
+                "second": row.second_id,
+                "second_group": row.second_group_id,
+                "percent": row.percent,
+            }
+            async for row in synergies
         ],
         "abilities": {
             str(row.ball_id): {
@@ -199,10 +206,24 @@ def synergy_percent(season: dict | None, ball_id: int, deck_ball_ids: set[int]) 
         return 0
     total = 0
     for row in season.get("synergies", []):
-        pair = {row["first"], row["second"]}
-        if ball_id in pair and pair <= deck_ball_ids:
+        first = _side(row.get("first"), row.get("first_group"))
+        # a group on its own is in synergy with itself: two of its members or more
+        alone = not row.get("second") and not row.get("second_group")
+        second = first if alone else _side(row.get("second"), row.get("second_group"))
+        if ball_id not in first and ball_id not in second:
+            continue
+        # somebody of one side and somebody else of the other, both in this deck
+        if any(a != b for a in first & deck_ball_ids for b in second & deck_ball_ids):
             total += row["percent"]
     return total
+
+
+def _side(ball_id: int | None, group_id: int | None) -> set[int]:
+    """The characters one side of a synergy stands for: the one named, or everybody of the group."""
+    if ball_id:
+        return {ball_id}
+    group = groups.get(group_id) if group_id else None
+    return set(group._ball_ids) if group is not None else set()
 
 
 def refusal(season: dict | None, ball_id: int, name: str) -> str | None:

@@ -189,6 +189,17 @@ def side(ball: Ball | None, group: BallGroup | None, start: bool = False) -> str
     return f"{'The' if start else 'the'} **{group}** group"
 
 
+def synergy_text(row: BattleSeasonSynergy) -> str:
+    """A synergy of a season as a player reads it."""
+    gain = f"**+{row.percent}%** ATK and HP"
+    if not row.second_id and not row.second_group_id:
+        return f"Two characters of the **{row.first_group}** group or more in the same deck: each gets {gain}."
+    first, second = side(row.first, row.first_group, start=True), side(row.second, row.second_group)
+    if row.first_id and row.second_id:
+        return f"{first} and {second} in the same deck: both get {gain}."
+    return f"{first} with {second} in the same deck: each of them gets {gain}."
+
+
 def special_name(special) -> str:
     return f"{special.emoji} **{special.name}**" if special.emoji else f"**{special.name}**"
 
@@ -410,10 +421,12 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
         dodge += row.chance
     if dodge:
         lines.append(f"- Dodges more: **+{dodge}%** on top of the usual chance.")
-    synergies = BattleSeasonSynergy.objects.filter(Q(first_id=ball.pk) | Q(second_id=ball.pk), season=season)
-    async for row in synergies.select_related("first", "second").order_by("pk"):
-        mate = row.second if row.first_id == ball.pk else row.first
-        lines.append(f"- In the same deck as **{mate.country}**: both get **+{row.percent}%** ATK and HP.")
+    synergies = BattleSeasonSynergy.objects.filter(
+        Q(first_id=ball.pk) | Q(second_id=ball.pk) | Q(first_group_id__in=mine) | Q(second_group_id__in=mine),
+        season=season,
+    )
+    async for row in synergies.select_related("first", "second", "first_group", "second_group").order_by("pk"):
+        lines.append(f"- {synergy_text(row)}")
     seasonal = EquipAffinity.objects.filter(character_id=ball.pk, season=season).select_related("item", "item_group")
     async for row in seasonal.order_by("-percent", "pk"):
         what = f"**{row.item.country}**" if row.item_id else f"any of **{row.item_group}**"
@@ -539,12 +552,10 @@ async def season_extras(season: BattleSeason, battle_settings: BattleSettings) -
     ]
     if lines:
         blocks.append("**Dodge**\n" + "\n".join(lines))
-    synergies = BattleSeasonSynergy.objects.filter(season=season).select_related("first", "second")
-    lines = [
-        f"- **{row.first.country}** and **{row.second.country}** in the same deck: both get **+{row.percent}%** "
-        "ATK and HP."
-        async for row in synergies.order_by("pk")
-    ]
+    synergies = BattleSeasonSynergy.objects.filter(season=season).select_related(
+        "first", "second", "first_group", "second_group"
+    )
+    lines = [f"- {synergy_text(row)}" async for row in synergies.order_by("pk")]
     if lines:
         blocks.append("**Synergies**\n" + "\n".join(lines))
     season_abilities = BattleSeasonAbility.objects.filter(season=season).select_related("ball")

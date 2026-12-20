@@ -751,27 +751,55 @@ class BattleSeasonDodge(models.Model):
 
 class BattleSeasonSynergy(models.Model):
     """
-    Two characters who are stronger together while the season runs: with both in the same deck, each gets
-    the bonus. Jango and Kuro, +50%.
+    Characters who are stronger together while the season runs. Each side is one character or one group.
+
+    With two sides, the synergy holds when the deck has somebody of the first side and somebody else of the
+    second: Jango and Kuro, Luffy with the Whitebeard Pirates, the Marines with the Warlords. With one group
+    and nothing on the other side, it holds between the members of that group: two Straw Hats or more.
+    Everybody of the deck who is on a side gets the bonus.
     """
 
     season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="synergies")
     season_id: int
-    first = models.ForeignKey(Ball, on_delete=models.CASCADE, related_name="+", verbose_name="character")
-    first_id: int
-    second = models.ForeignKey(Ball, on_delete=models.CASCADE, related_name="+", verbose_name="crewmate")
-    second_id: int
+    first = models.ForeignKey(
+        Ball, on_delete=models.CASCADE, null=True, blank=True, related_name="+", verbose_name="character"
+    )
+    first_id: int | None
+    first_group = models.ForeignKey(
+        BallGroup, on_delete=models.CASCADE, null=True, blank=True, related_name="+", verbose_name="or group"
+    )
+    first_group_id: int | None
+    second = models.ForeignKey(
+        Ball, on_delete=models.CASCADE, null=True, blank=True, related_name="+", verbose_name="with character"
+    )
+    second_id: int | None
+    second_group = models.ForeignKey(
+        BallGroup,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="or with group",
+        help_text="Leave both empty for a group on its own: its members together.",
+    )
+    second_group_id: int | None
     percent = models.PositiveSmallIntegerField(
         default=50,
         validators=(MinValueValidator(1), MaxValueValidator(500)),
         verbose_name="bonus (%)",
-        help_text="What both get on their own attack and health, before what they hold, when the two are in "
-        "the same deck as the fight begins: 50 turns 1000 ATK into 1500. A character in several synergies "
+        help_text="What each of them gets on their own attack and health, before what they hold, when the "
+        "synergy holds as the fight begins: 50 turns 1000 ATK into 1500. A character in several synergies "
         "that hold adds their percentages up.",
     )
 
     def clean(self):
         super().clean()
+        if bool(self.first_id) == bool(self.first_group_id):
+            raise ValidationError("The first side is one character or one group, not both and not neither.")
+        if self.second_id and self.second_group_id:
+            raise ValidationError("The second side is one character or one group, not both.")
+        if self.first_id and not self.second_id and not self.second_group_id:
+            raise ValidationError("A character needs somebody to be in synergy with: fill the second side.")
         if self.first_id and self.first_id == self.second_id:
             raise ValidationError("A synergy takes two different characters.")
 
@@ -780,9 +808,18 @@ class BattleSeasonSynergy(models.Model):
         db_table = "battleseasonsynergy"
         verbose_name = "season synergy"
         verbose_name_plural = "season synergies"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(first__isnull=False, first_group__isnull=True)
+                | Q(first__isnull=True, first_group__isnull=False),
+                name="battleseasonsynergy_first_side",
+            ),
+        ]
 
     def __str__(self) -> str:
-        return f"{self.first} + {self.second}: +{self.percent}%"
+        first = self.first or f"the {self.first_group} group"
+        second = self.second or (f"the {self.second_group} group" if self.second_group_id else "together")
+        return f"{first} + {second}: +{self.percent}%"
 
 
 class BattleSeasonAbility(models.Model):
