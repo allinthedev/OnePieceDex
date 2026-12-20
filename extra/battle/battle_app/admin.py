@@ -7,15 +7,20 @@ from django.utils.html import format_html
 
 from bd_models.models import BallInstance
 
+from . import abilities
 from .models import (
     BattleItem,
     BattlePreset,
     BattleRecord,
     BattleSeason,
+    BattleSeasonAbility,
+    BattleSeasonBallBonus,
+    BattleSeasonDodge,
     BattleSeasonGroupBonus,
     BattleSeasonMatchup,
     BattleSeasonPage,
     BattleSeasonSpecialBonus,
+    BattleSeasonSynergy,
     BattleSession,
     BattleSettings,
     BattleSpecialBonus,
@@ -29,6 +34,22 @@ from .models import (
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
+
+
+def ability_table() -> str:
+    """The catalogue of abilities as the panel shows it next to the fields that tune one."""
+    rows = ""
+    for ability in abilities.CATALOGUE:
+        does = ability.text.format(value="POWER", turns="TURNS", chance="(CHANCE) ", default="the settings' ")
+        rows += (
+            f"<tr><td><b>{ability.label}</b></td><td>{does.replace('**', '')}</td><td>{ability.hint}</td>"
+            f"<td>{ability.turns or '—'}</td><td>{'yes' if ability.rolls else '—'}</td></tr>"
+        )
+    return (
+        "<details><summary><b>The abilities, and what power, turns and chance mean for each</b></summary>"
+        "<table><tr><th>Ability</th><th>What it does</th><th>Power is</th><th>Usual turns</th>"
+        f"<th>Reads chance</th></tr>{rows}</table></details>"
+    )
 
 
 @admin.register(Buff)
@@ -52,8 +73,16 @@ class BuffAdmin(admin.ModelAdmin):
                 "description": "What this treasure's Capacity does in a battle. Its <b>name</b> comes from the "
                 "treasure itself (Treasures, “capacity name”) and every treasure already has one; only "
                 "the effect is set here. Left on the plain special attack, Capacity hits for the default "
-                "multiplier in the battle settings.",
-                "fields": ["capacity_effect", "capacity_value"],
+                "multiplier in the battle settings. An ability is tuned with three numbers: its "
+                "<b>power</b>, how many <b>turns</b> what it leaves behind lasts, and the <b>chance</b> that "
+                "it takes hold." + ability_table(),
+                "fields": [
+                    "capacity_effect",
+                    "capacity_value",
+                    "capacity_turns",
+                    "capacity_chance",
+                    "capacity_message",
+                ],
             },
         ),
     ]
@@ -232,6 +261,51 @@ class BattleSeasonMatchupInline(admin.TabularInline):
     )
 
 
+class BattleSeasonBallBonusInline(admin.TabularInline):
+    model = BattleSeasonBallBonus
+    extra = 0
+    autocomplete_fields = ("ball",)
+    verbose_name = "bonus for a treasure"
+    verbose_name_plural = (
+        "Bonuses for treasures: flat ATK and HP for ONE treasure while the season runs, with no group to "
+        "make for it. E.g. Buggy +2000."
+    )
+
+
+class BattleSeasonDodgeInline(admin.TabularInline):
+    model = BattleSeasonDodge
+    extra = 0
+    autocomplete_fields = ("ball", "group")
+    verbose_name = "dodge"
+    verbose_name_plural = (
+        "Dodge: one character OR one group, and the points added to the dodge chance of the settings "
+        "while the season runs. E.g. Logia +20."
+    )
+
+
+class BattleSeasonSynergyInline(admin.TabularInline):
+    model = BattleSeasonSynergy
+    extra = 0
+    autocomplete_fields = ("first", "second")
+    verbose_name = "synergy"
+    verbose_name_plural = (
+        "Synergies: two characters who both get a % of their own ATK and HP when they are in the same deck. "
+        "E.g. Jango + Kuro, 50."
+    )
+
+
+class BattleSeasonAbilityInline(admin.StackedInline):
+    model = BattleSeasonAbility
+    extra = 0
+    autocomplete_fields = ("ball",)
+    fields = ("ball", "name", "effect", "value", "turns", "chance", "message")
+    verbose_name = "ability"
+    verbose_name_plural = (
+        "Abilities: what a character's Capacity does while the season runs, in place of the one of its "
+        "Buff. It has its own back when the season ends. The list of abilities is on the Buffs page."
+    )
+
+
 @admin.register(BattleSeason)
 class BattleSeasonAdmin(admin.ModelAdmin):
     """
@@ -247,11 +321,16 @@ class BattleSeasonAdmin(admin.ModelAdmin):
     search_fields = ("name", "description")
     ordering = ["-starts_at"]
     readonly_fields = ("state", "banner_preview")
+    autocomplete_fields = ("allowed_group",)
     inlines = [
         BattleSeasonPageInline,
         BattleSeasonSpecialBonusInline,
         BattleSeasonGroupBonusInline,
+        BattleSeasonBallBonusInline,
         BattleSeasonMatchupInline,
+        BattleSeasonDodgeInline,
+        BattleSeasonSynergyInline,
+        BattleSeasonAbilityInline,
     ]
     fieldsets = [
         (
@@ -272,6 +351,14 @@ class BattleSeasonAdmin(admin.ModelAdmin):
                 "<b>/battle leaderboard</b> shows the season's ranking by default while one runs: the "
                 "wins and losses of the battles finished between the two dates.",
                 "fields": ["enabled", "starts_at", "ends_at", "state"],
+            },
+        ),
+        (
+            "Who can fight",
+            {
+                "description": "Leave empty for a season open to every character. Equip affinities, equip "
+                "resistances and battle items can be tied to this season from their own pages.",
+                "fields": ["allowed_group"],
             },
         ),
     ]
@@ -306,11 +393,11 @@ class EquipAffinityAdmin(admin.ModelAdmin):
     item, then a character with a kind of item, then a kind of item for anybody.
     """
 
-    autocomplete_fields = ("character", "item", "item_group")
-    list_display = ("who", "what", "percent", "layer", "note")
+    autocomplete_fields = ("character", "item", "item_group", "season")
+    list_display = ("who", "what", "percent", "layer", "season", "note")
     list_editable = ("percent",)
-    list_filter = ("item_group",)
-    list_select_related = ("character", "item", "item_group")
+    list_filter = ("season", "item_group")
+    list_select_related = ("character", "item", "item_group", "season")
     search_fields = ("character__country", "item__country", "item_group__name", "note")
     list_per_page = 100
 
@@ -335,11 +422,11 @@ class EquipAffinityAdmin(admin.ModelAdmin):
 class EquipResistanceAdmin(admin.ModelAdmin):
     """What a defender's equipment does to the damage coming in, depending on what the attacker wears."""
 
-    autocomplete_fields = ("character", "equipped_item", "against_item", "against_group")
-    list_display = ("__str__", "multiplier", "note")
+    autocomplete_fields = ("character", "equipped_item", "against_item", "against_group", "season")
+    list_display = ("__str__", "multiplier", "season", "note")
     list_editable = ("multiplier",)
-    list_filter = ("against_group",)
-    list_select_related = ("character", "equipped_item", "against_item", "against_group")
+    list_filter = ("season", "against_group")
+    list_select_related = ("character", "equipped_item", "against_item", "against_group", "season")
     search_fields = (
         "character__country",
         "equipped_item__country",
@@ -386,9 +473,10 @@ class BattleRecordAdmin(admin.ModelAdmin):
 
 @admin.register(BattleItem)
 class BattleItemAdmin(admin.ModelAdmin):
-    list_display = ("name", "price", "effect_type", "effect_value", "enabled")
+    autocomplete_fields = ("season",)
+    list_display = ("name", "price", "effect_type", "effect_value", "turns", "season", "enabled")
     list_editable = ("price", "enabled")
-    list_filter = ("effect_type", "enabled")
+    list_filter = ("effect_type", "season", "enabled")
     search_fields = ("name",)
 
 

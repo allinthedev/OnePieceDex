@@ -1,4 +1,5 @@
 from asgiref.sync import sync_to_async
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import F, Q
 from django.db.models.functions import Lower
@@ -6,6 +7,8 @@ from django.forms import ValidationError
 from django.utils import timezone
 
 from bd_models.models import Ball, BallGroup, BallInstance, Player, Special, balls, groups, specials
+
+from . import abilities
 
 
 class BattleCapacityEffect(models.TextChoices):
@@ -44,17 +47,40 @@ class Buff(models.Model):
     attack = models.IntegerField(default=0, help_text="Amount of attack to add")
     capacity_effect = models.CharField(
         max_length=24,
-        choices=BattleCapacityEffect.choices,
+        choices=abilities.CHOICES,
         blank=True,
         default=BattleCapacityEffect.DEFAULT,
-        help_text="What the Capacity action does for this treasure. Left on the plain special attack, it hits "
-        "for the default multiplier set in the battle settings.",
+        verbose_name="ability",
+        help_text="What the Capacity action does for this treasure, picked from the catalogue of abilities. "
+        "Left on the plain special attack, it hits for the default multiplier set in the battle settings.",
     )
     capacity_value = models.FloatField(
         default=0,
-        help_text="The number the effect needs: a percentage healed, an amount of damage, or a multiplier. "
-        "Ignored by the plain special attack. An amount of damage is dealt as written: size it against health "
-        "as the health multiplier of the battle settings leaves it, not as the cards show it.",
+        verbose_name="power",
+        help_text="The power of the ability: a percentage, a multiplier or a count, depending on the ability "
+        "(the list on this page says which). Ignored by the plain special attack. An amount of damage is "
+        "dealt as written: size it against health as the health multiplier of the battle settings leaves it.",
+    )
+    capacity_turns = models.PositiveSmallIntegerField(
+        default=0,
+        verbose_name="turns",
+        help_text="How long what the ability leaves behind lasts: a seal, a burn, a shield. 0 keeps the "
+        "ability's own usual length. Ignored by the abilities that leave nothing behind.",
+    )
+    capacity_chance = models.FloatField(
+        default=100,
+        verbose_name="chance (%)",
+        help_text="The chance that what the ability leaves on the opponent takes hold, once the hit has "
+        "landed: 100 for always, 30 for three times in ten. Only read by the abilities that seal, stun, "
+        "burn, weaken, break armour, block heals or drain.",
+    )
+    capacity_message = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        verbose_name="message",
+        help_text="Said in the battle when the Capacity is used, before what it did. {user} and {target} "
+        "are replaced by the two fighters: '{user} used confusion!'. Left empty, nothing is added.",
     )
 
     @classmethod
@@ -82,6 +108,8 @@ class Buff(models.Model):
 
         if self.capacity_effect and self.capacity_value <= 0:
             raise ValidationError("A capacity effect needs a value above zero to do anything.")
+        if not 0 < self.capacity_chance <= 100:
+            raise ValidationError({"capacity_chance": "A chance is a percentage, above 0 and up to 100."})
 
     def save(self, **kwargs) -> None:
         # The rules above live in clean() so the panel shows them next to the form instead of failing
@@ -108,12 +136,8 @@ class Buff(models.Model):
         """What this row's Capacity does, in words, for the admin list."""
         if not self.capacity_effect:
             return "plain special attack"
-        value = f"{self.capacity_value:g}"
-        if self.capacity_effect == BattleCapacityEffect.HEAL_PERCENT:
-            return f"heals {value}% of max health"
-        if self.capacity_effect == BattleCapacityEffect.FLAT_DAMAGE:
-            return f"{value} fixed damage"
-        return f"attacks at x{value}"
+        told = abilities.describe(self.capacity_effect, self.capacity_value, self.capacity_turns, self.capacity_chance)
+        return told.replace("**", "")
 
     def display(self):
         if self.cached_ball:
@@ -505,12 +529,28 @@ class BattleSeason(models.Model):
         help_text="Turn this off to keep a season from running without deleting it. While two enabled "
         "seasons overlap, only the one that started last runs.",
     )
+    allowed_group = models.ForeignKey(
+        BallGroup,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        verbose_name="only characters of",
+        help_text="Leave empty and every character can fight, as always. With a group, only its characters "
+        "can be put in a deck while the season runs: 'East Blue' for a season played with the East Blue "
+        "cast alone. Weapons and devil fruits are not concerned.",
+    )
+    allowed_group_id: int | None
     created_at = models.DateTimeField(auto_now_add=True, editable=False)
 
     pages: "models.QuerySet[BattleSeasonPage]"
     special_bonuses: "models.QuerySet[BattleSeasonSpecialBonus]"
     group_bonuses: "models.QuerySet[BattleSeasonGroupBonus]"
     matchups: "models.QuerySet[BattleSeasonMatchup]"
+    ball_bonuses: "models.QuerySet[BattleSeasonBallBonus]"
+    dodges: "models.QuerySet[BattleSeasonDodge]"
+    synergies: "models.QuerySet[BattleSeasonSynergy]"
+    abilities: "models.QuerySet[BattleSeasonAbility]"
 
     def clean(self):
         super().clean()
@@ -635,6 +675,166 @@ class BattleSeasonGroupBonus(models.Model):
 
     def __str__(self) -> str:
         return f"{self.group}: +{self.bonus}"
+
+
+class BattleSeasonBallBonus(models.Model):
+    """
+    A bonus one treasure gets while the season runs, without a group having to be made for it: Buggy alone,
+    or one sword, whose bonus goes to whoever holds it.
+    """
+
+    season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="ball_bonuses")
+    season_id: int
+    ball = models.ForeignKey(Ball, on_delete=models.CASCADE, related_name="+", verbose_name="treasure")
+    ball_id: int
+    bonus = models.PositiveIntegerField(
+        default=500,
+        help_text="Added to the attack AND to the health of this treasure, before the health multiplier, on "
+        "top of what its groups and its special get this season. 2000 on Buggy gives him 2000 ATK and, with "
+        "a health multiplier of 3, 6000 HP more.",
+    )
+
+    class Meta:
+        managed = True
+        db_table = "battleseasonballbonus"
+        verbose_name = "season bonus for a treasure"
+        verbose_name_plural = "season bonuses for treasures"
+        constraints = [models.UniqueConstraint(fields=["season", "ball"], name="battleseasonballbonus_season_ball")]
+
+    def __str__(self) -> str:
+        return f"{self.ball}: +{self.bonus}"
+
+
+class BattleSeasonDodge(models.Model):
+    """
+    Extra dodge for one character or every character of a group while the season runs: the Logias nobody
+    could touch before haki. Added to the dodge chance of the battle settings.
+    """
+
+    season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="dodges")
+    season_id: int
+    ball = models.ForeignKey(
+        Ball, null=True, blank=True, on_delete=models.CASCADE, related_name="+", verbose_name="character"
+    )
+    ball_id: int | None
+    group = models.ForeignKey(BallGroup, null=True, blank=True, on_delete=models.CASCADE, related_name="+")
+    group_id: int | None
+    chance = models.PositiveSmallIntegerField(
+        default=15,
+        validators=(MinValueValidator(1), MaxValueValidator(90)),
+        verbose_name="extra dodge (%)",
+        help_text="Added to the dodge chance of the settings, in points: with 15% in the settings, 20 here "
+        "makes 35%. A character touched by several lines adds them up, and never dodges more than 90% of "
+        "the time this way.",
+    )
+
+    def clean(self):
+        super().clean()
+        if bool(self.ball_id) == bool(self.group_id):
+            raise ValidationError("Set either one character or a group, and only one of the two.")
+
+    class Meta:
+        managed = True
+        db_table = "battleseasondodge"
+        verbose_name = "season dodge"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(ball__isnull=False, group__isnull=True) | Q(ball__isnull=True, group__isnull=False),
+                name="battleseasondodge_ball_xor_group",
+            )
+        ]
+
+    def __str__(self) -> str:
+        who = self.ball.country if self.ball_id and self.ball else f"any of {self.group}"
+        return f"{who}: +{self.chance}% dodge"
+
+
+class BattleSeasonSynergy(models.Model):
+    """
+    Two characters who are stronger together while the season runs: with both in the same deck, each gets
+    the bonus. Jango and Kuro, +50%.
+    """
+
+    season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="synergies")
+    season_id: int
+    first = models.ForeignKey(Ball, on_delete=models.CASCADE, related_name="+", verbose_name="character")
+    first_id: int
+    second = models.ForeignKey(Ball, on_delete=models.CASCADE, related_name="+", verbose_name="crewmate")
+    second_id: int
+    percent = models.PositiveSmallIntegerField(
+        default=50,
+        validators=(MinValueValidator(1), MaxValueValidator(500)),
+        verbose_name="bonus (%)",
+        help_text="What both get on their own attack and health, before what they hold, when the two are in "
+        "the same deck as the fight begins: 50 turns 1000 ATK into 1500. A character in several synergies "
+        "that hold adds their percentages up.",
+    )
+
+    def clean(self):
+        super().clean()
+        if self.first_id and self.first_id == self.second_id:
+            raise ValidationError("A synergy takes two different characters.")
+
+    class Meta:
+        managed = True
+        db_table = "battleseasonsynergy"
+        verbose_name = "season synergy"
+        verbose_name_plural = "season synergies"
+
+    def __str__(self) -> str:
+        return f"{self.first} + {self.second}: +{self.percent}%"
+
+
+class BattleSeasonAbility(models.Model):
+    """
+    The ability a character has while the season runs, in place of the one of its Buff. When the season is
+    over the character has its own back, with nothing to delete.
+    """
+
+    season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="abilities")
+    season_id: int
+    ball = models.ForeignKey(Ball, on_delete=models.CASCADE, related_name="+", verbose_name="character")
+    ball_id: int
+    name = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text="What the Capacity is called this season, on its button and in the fight. Left empty, the "
+        "character keeps the name of its own Capacity.",
+    )
+    effect = models.CharField(max_length=24, choices=abilities.CHOICES, blank=True, default="", verbose_name="ability")
+    value = models.FloatField(
+        default=0, verbose_name="power", help_text="The power of the ability, as on a Buff. See the list of abilities."
+    )
+    turns = models.PositiveSmallIntegerField(
+        default=0, help_text="How long what it leaves behind lasts. 0 keeps the ability's own usual length."
+    )
+    chance = models.FloatField(
+        default=100, verbose_name="chance (%)", help_text="The chance that what it leaves on the opponent takes hold."
+    )
+    message = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        help_text="Said when the Capacity is used. {user} and {target} are the two fighters.",
+    )
+
+    def clean(self):
+        super().clean()
+        if self.effect and self.value <= 0:
+            raise ValidationError({"value": "An ability needs a power above zero to do anything."})
+        if not 0 < self.chance <= 100:
+            raise ValidationError({"chance": "A chance is a percentage, above 0 and up to 100."})
+
+    class Meta:
+        managed = True
+        db_table = "battleseasonability"
+        verbose_name = "season ability"
+        verbose_name_plural = "season abilities"
+        constraints = [models.UniqueConstraint(fields=["season", "ball"], name="battleseasonability_season_ball")]
+
+    def __str__(self) -> str:
+        return f"{self.ball}: {abilities.get(self.effect).label}"
 
 
 class BattleSeasonMatchup(models.Model):
@@ -826,6 +1026,17 @@ class EquipAffinity(models.Model):
         help_text="A kind of item: every weapon or fruit of this group. Set this or an exact item, never both.",
     )
     item_group_id: int | None
+    season = models.ForeignKey(
+        "BattleSeason",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="Leave empty for a rule that holds all year. With a season, the rule only holds for the "
+        "battles of that season, and wins over a year-round rule about the same thing; it stops by itself "
+        "when the season ends, with nothing to delete.",
+    )
+    season_id: int | None
     percent = models.PositiveIntegerField(
         default=100,
         help_text="Share of the item's own attack and health added to the character, in percent. 200 for an "
@@ -855,26 +1066,27 @@ class EquipAffinity(models.Model):
                 | Q(item__isnull=True, item_group__isnull=False),
                 name="battleequipaffinity_item_xor_group",
             ),
-            # one line per pair. Written as four partial indexes because a plain unique constraint lets any
+            # one line per pair among the year-round rules; a season may say something else about a pair that
+            # already has its line. Written as four partial indexes because a plain unique constraint lets any
             # number of rows through as soon as one of its columns is empty
             models.UniqueConstraint(
                 fields=["character", "item"],
-                condition=Q(character__isnull=False, item__isnull=False),
+                condition=Q(character__isnull=False, item__isnull=False, season__isnull=True),
                 name="battleequipaffinity_character_item",
             ),
             models.UniqueConstraint(
                 fields=["character", "item_group"],
-                condition=Q(character__isnull=False, item_group__isnull=False),
+                condition=Q(character__isnull=False, item_group__isnull=False, season__isnull=True),
                 name="battleequipaffinity_character_group",
             ),
             models.UniqueConstraint(
                 fields=["item"],
-                condition=Q(character__isnull=True, item__isnull=False),
+                condition=Q(character__isnull=True, item__isnull=False, season__isnull=True),
                 name="battleequipaffinity_anybody_item",
             ),
             models.UniqueConstraint(
                 fields=["item_group"],
-                condition=Q(character__isnull=True, item_group__isnull=False),
+                condition=Q(character__isnull=True, item_group__isnull=False, season__isnull=True),
                 name="battleequipaffinity_anybody_group",
             ),
         ]
@@ -926,6 +1138,17 @@ class EquipResistance(models.Model):
         help_text="The kind of item the attacker wears. Set this or an exact item, never both.",
     )
     against_group_id: int | None
+    season = models.ForeignKey(
+        "BattleSeason",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="Leave empty for a rule that holds all year. With a season, the rule only holds for the "
+        "battles of that season, and wins over a year-round rule about the same thing; it stops by itself "
+        "when the season ends, with nothing to delete.",
+    )
+    season_id: int | None
     multiplier = models.FloatField(
         default=1.0,
         help_text="Applied to the damage the defender takes. 0.5 halves it (a resistance), 1.5 adds half again "
@@ -1001,6 +1224,12 @@ class BattleItemEffect(models.TextChoices):
     EXTRA_HEAL = "extra_heal", "Bonus %% healed on this turn's Heal action"
     ATTACK_BOOST = "attack_boost", "Damage multiplier on this turn's Attack/Crit Gamble"
     GUARANTEED_CRIT = "guaranteed_crit", "This turn's Crit Gamble always lands"
+    ATTACK_UP = "attack_up", "Raises the user's attack by a %% for some turns, then attacks"
+    GUARD = "guard", "The user takes a %% less damage for some turns, then attacks"
+    EVADE = "evade", "The user dodges a %% of what comes for some turns, then attacks"
+    REGEN = "regen", "The user heals a %% of max health each turn for some turns, then attacks"
+    SEAL = "seal", "Seals the opponent's Capacity for some turns, then attacks"
+    CLEANSE = "cleanse", "Lifts every seal, burn and weakness on the user, then attacks"
 
 
 class BattleItem(models.Model):
@@ -1009,6 +1238,21 @@ class BattleItem(models.Model):
     price = models.PositiveIntegerField(help_text="Cost in berries.")
     effect_type = models.CharField(max_length=32, choices=BattleItemEffect.choices)
     effect_value = models.FloatField(help_text="Meaning depends on effect_type (a multiplier, a %%, ...).")
+    turns = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="How long the effect lasts, for the ones that last: 3 for pills that raise the attack over "
+        "three turns, the turn they are taken in included. 0 keeps the effect's own usual length.",
+    )
+    season = models.ForeignKey(
+        "BattleSeason",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Leave empty for an item sold all year. With a season, the shop only sells it while that "
+        "season runs. What a player already bought stays theirs, and usable, afterwards.",
+    )
+    season_id: int | None
     emoji_id = models.BigIntegerField(null=True, blank=True, help_text="Optional custom emoji ID for this item.")
     enabled = models.BooleanField(default=True)
 
