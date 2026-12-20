@@ -1,13 +1,16 @@
 """
 Battle seasons: which one is running, and what it changes in a fight.
 
-A season adds three kinds of modifiers to the permanent rules, and never replaces any of them:
+A season adds modifiers to the permanent rules, and never replaces any of them:
 
 - a flat bonus for the cards of a special, added to the permanent one of `BattleSpecialBonus`;
 - a flat bonus for everything in a group: its characters, and its weapons and devil fruits too, whose
   bonus reaches whoever holds them (see `item_bonus`);
 - matchups between a character or a group and another character or group, whose multiplier is applied on
-  top of what `Matchup` and `GroupMatchup` already say about the two fighters.
+  top of what `Matchup` and `GroupMatchup` already say about the two fighters;
+- a flat bonus for one treasure, extra dodge for a character or a group, a synergy between two characters
+  of the same deck, and an ability a character has for the season in place of its own;
+- optionally, the one group whose characters may fight at all (`refusal`).
 
 A battle belongs to the season running when its fight begins, and keeps it to its end. So the season is
 not looked up turn after turn: what it changes is copied once into the battle's state (`snapshot`), as plain
@@ -23,11 +26,17 @@ exactly.
 
 from dataclasses import dataclass
 
+from bd_models.models import groups
+
 from ..models import (
     BattleSeason,
+    BattleSeasonAbility,
+    BattleSeasonBallBonus,
+    BattleSeasonDodge,
     BattleSeasonGroupBonus,
     BattleSeasonMatchup,
     BattleSeasonSpecialBonus,
+    BattleSeasonSynergy,
     group_ids_of,
     group_sizes,
 )
@@ -105,9 +114,33 @@ async def snapshot(season: BattleSeason) -> dict:
     specials = BattleSeasonSpecialBonus.objects.filter(season=season).values_list("special_id", "bonus")
     group_bonuses = BattleSeasonGroupBonus.objects.filter(season=season).values_list("group_id", "bonus")
     matchups = BattleSeasonMatchup.objects.filter(season=season).order_by("pk")
+    ball_bonuses = BattleSeasonBallBonus.objects.filter(season=season).values_list("ball_id", "bonus")
+    dodges = BattleSeasonDodge.objects.filter(season=season).order_by("pk")
+    synergies = BattleSeasonSynergy.objects.filter(season=season).order_by("pk")
+    season_abilities = BattleSeasonAbility.objects.filter(season=season)
+    allowed = groups.get(season.allowed_group_id) if season.allowed_group_id else None
     return {
         "id": season.pk,
         "name": season.name,
+        # the group whose characters alone may fight, and its name for the sentence that turns one away
+        "allowed_group_id": season.allowed_group_id if allowed is not None else None,
+        "allowed_group": allowed.name if allowed is not None else "",
+        "ball_bonuses": {str(ball_id): bonus async for ball_id, bonus in ball_bonuses},
+        "dodges": [{"ball_id": row.ball_id, "group_id": row.group_id, "chance": row.chance} async for row in dodges],
+        "synergies": [
+            {"first": row.first_id, "second": row.second_id, "percent": row.percent} async for row in synergies
+        ],
+        "abilities": {
+            str(row.ball_id): {
+                "name": row.name,
+                "effect": row.effect,
+                "value": row.value,
+                "turns": row.turns,
+                "chance": row.chance,
+                "message": row.message,
+            }
+            async for row in season_abilities
+        },
         "special_bonuses": {str(special_id): bonus async for special_id, bonus in specials},
         "group_bonuses": {str(group_id): bonus async for group_id, bonus in group_bonuses},
         "matchups": [
@@ -132,18 +165,104 @@ async def running_snapshot(at=None) -> dict | None:
 
 def stat_bonus(season: dict | None, ball_id: int, special_id: int | None) -> int:
     """
-    The flat attack and health a season gives one card: what its special is worth this season, plus the
-    bonus of every boosted group its character belongs to.
+    The flat attack and health a season gives one card: what its treasure and its special are worth this
+    season, plus the bonus of every boosted group its character belongs to.
     """
     if not season:
         return 0
-    bonus = 0
+    bonus = season.get("ball_bonuses", {}).get(str(ball_id), 0)
     if special_id is not None:
         bonus += season.get("special_bonuses", {}).get(str(special_id), 0)
     group_bonuses = season.get("group_bonuses", {})
     if group_bonuses:
         bonus += sum(group_bonuses.get(str(group_id), 0) for group_id in group_ids_of(ball_id))
     return bonus
+
+
+def dodge_bonus(season: dict | None, ball_id: int) -> float:
+    """
+    What a season adds to a character's chance to dodge, as a share (0.2 for twenty points): its own line
+    and the line of every group it belongs to, added up.
+    """
+    if not season or not season.get("dodges"):
+        return 0.0
+    mine = set(group_ids_of(ball_id))
+    points = sum(
+        row["chance"] for row in season["dodges"] if row.get("ball_id") == ball_id or row.get("group_id") in mine
+    )
+    return points / 100
+
+
+def synergy_percent(season: dict | None, ball_id: int, deck_ball_ids: set[int]) -> int:
+    """What the season's synergies are worth to this character in this deck, in percent of its own stats."""
+    if not season:
+        return 0
+    total = 0
+    for row in season.get("synergies", []):
+        pair = {row["first"], row["second"]}
+        if ball_id in pair and pair <= deck_ball_ids:
+            total += row["percent"]
+    return total
+
+
+def refusal(season: dict | None, ball_id: int, name: str) -> str | None:
+    """
+    Why this character may not fight this season, None when it may: the season is played with the
+    characters of one group and this is not one of them.
+    """
+    if not season or not season.get("allowed_group_id"):
+        return None
+    group = groups.get(season["allowed_group_id"])
+    if group is None or ball_id in group._ball_ids:
+        return None
+    return (
+        f"**{name}** sits **{season['name']}** out: this season is played with the characters of "
+        f"**{season.get('allowed_group') or group.name}** only."
+    )
+
+
+def restriction_note(season: dict | None) -> str:
+    """One sentence, with its trailing space, on who this season is played with. Empty when with anybody."""
+    if not season or not season.get("allowed_group_id"):
+        return ""
+    group = groups.get(season["allowed_group_id"])
+    if group is None:
+        return ""
+    name = season.get("allowed_group") or group.name
+    return f"**{season['name']}** is played with the characters of **{name}** only. "
+
+
+def _settle_ability(fighter: BattleBall, ability: dict | None) -> None:
+    """
+    Give a fighter the ability the season has for it, or its own back. Its own is remembered the first
+    time it is replaced, so that a season ending between the deck and the fight leaves nothing behind.
+    """
+    if fighter.own_capacity:
+        (
+            fighter.capacity_name,
+            fighter.capacity_effect,
+            fighter.capacity_value,
+            fighter.capacity_turns,
+            fighter.capacity_chance,
+            fighter.capacity_message,
+        ) = fighter.own_capacity
+        fighter.own_capacity = []
+    if not ability:
+        return
+    fighter.own_capacity = [
+        fighter.capacity_name,
+        fighter.capacity_effect,
+        fighter.capacity_value,
+        fighter.capacity_turns,
+        fighter.capacity_chance,
+        fighter.capacity_message,
+    ]
+    fighter.capacity_name = ability.get("name") or fighter.capacity_name
+    fighter.capacity_effect = ability.get("effect", "")
+    fighter.capacity_value = ability.get("value", 0.0)
+    fighter.capacity_turns = ability.get("turns", 0)
+    fighter.capacity_chance = ability.get("chance", 100.0)
+    fighter.capacity_message = ability.get("message", "")
 
 
 def item_bonus(season: dict | None, ball_id: int) -> int:
@@ -196,7 +315,9 @@ def boosted(season: dict | None, own: list[dict], opposing: list[dict]) -> bool:
     if not season:
         return False
     for fighter in own:
-        if fighter.get("season_bonus", 0) > 0:
+        if fighter.get("season_bonus", 0) > 0 or fighter.get("synergy_attack", 0) > 0:
+            return True
+        if fighter.get("dodge_bonus", 0) > 0 or fighter.get("own_capacity"):
             return True
         if any(entry.get("season_bonus", 0) > 0 for entry in fighter.get("equipment") or []):
             return True
@@ -247,23 +368,49 @@ def enter(state: dict, season: dict | None, health_multiplier: float, full_set_p
     way first: an item of a boosted group was handed over with the bonus of the season running then.
     """
     state["season"] = season
+    season_abilities = (season or {}).get("abilities", {})
     for side in ("p1", "p2"):
+        raws = state.get(f"{side}_balls", [])
+        # a synergy holds between the characters of one deck, as it stands when the fight begins
+        deck = {raw["ball_id"] for raw in raws}
         settled = []
-        for raw in state.get(f"{side}_balls", []):
+        for raw in raws:
             wanted = stat_bonus(season, raw["ball_id"], raw.get("special_id"))
             # every item is settled, none skipped once one has moved: hence the list, not a generator
             moved = [settle_item(entry, season, health_multiplier) for entry in raw.get("equipment") or []]
-            if wanted == raw.get("season_bonus", 0) and not any(moved):
+            dodge = dodge_bonus(season, raw["ball_id"])
+            synergy = synergy_percent(season, raw["ball_id"], deck)
+            ability = season_abilities.get(str(raw["ball_id"]))
+            untouched = (
+                wanted == raw.get("season_bonus", 0)
+                and not any(moved)
+                and dodge == raw.get("dodge_bonus", 0)
+                and not synergy
+                and not raw.get("synergy_attack")
+                and not raw.get("synergy_health")
+                and not ability
+                and not raw.get("own_capacity")
+            )
+            if untouched:
                 settled.append(raw)
                 continue
             fighter = BattleBall.from_dict(raw)
             if not fighter.base_attack and not fighter.base_health:
                 # a fighter written before equipment existed: what it has now is what it brought
                 fighter.base_attack, fighter.base_health = fighter.attack, fighter.max_health
+            # the synergy is a share of everything else the fighter brings: taken back first, counted last
+            fighter.base_attack -= fighter.synergy_attack
+            fighter.base_health -= fighter.synergy_health
             health = round(wanted * health_multiplier)
             fighter.base_attack += wanted - fighter.season_bonus
             fighter.base_health += health - fighter.season_health
             fighter.season_bonus, fighter.season_health = wanted, health
+            fighter.synergy_attack = round(fighter.base_attack * synergy / 100)
+            fighter.synergy_health = round(fighter.base_health * synergy / 100)
+            fighter.base_attack += fighter.synergy_attack
+            fighter.base_health += fighter.synergy_health
+            fighter.dodge_bonus = dodge
+            _settle_ability(fighter, ability)
             apply_equipment(fighter, full_set_percent)
             settled.append(fighter.to_dict())
         state[f"{side}_balls"] = settled

@@ -7,28 +7,54 @@ from django.utils.html import format_html
 
 from bd_models.models import BallInstance
 
+from . import abilities
 from .models import (
     BattleItem,
     BattlePreset,
     BattleRecord,
     BattleSeason,
+    BattleSeasonAbility,
+    BattleSeasonBallBonus,
+    BattleSeasonDodge,
     BattleSeasonGroupBonus,
     BattleSeasonMatchup,
     BattleSeasonPage,
     BattleSeasonSpecialBonus,
+    BattleSeasonSynergy,
     BattleSession,
     BattleSettings,
     BattleSpecialBonus,
+    BattleTournament,
+    BattleTournamentEntry,
+    BattleTournamentMatch,
+    BattleTournamentReward,
     Buff,
     EquipAffinity,
     EquipResistance,
     GroupMatchup,
     Matchup,
     PlayerBattleItem,
+    TournamentStatus,
 )
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
+
+
+def ability_table() -> str:
+    """The catalogue of abilities as the panel shows it next to the fields that tune one."""
+    rows = ""
+    for ability in abilities.CATALOGUE:
+        does = ability.text.format(value="POWER", turns="TURNS", chance="(CHANCE) ", default="the settings' ")
+        rows += (
+            f"<tr><td><b>{ability.label}</b></td><td>{does.replace('**', '')}</td><td>{ability.hint}</td>"
+            f"<td>{ability.turns or '—'}</td><td>{'yes' if ability.rolls else '—'}</td></tr>"
+        )
+    return (
+        "<details><summary><b>The abilities, and what power, turns and chance mean for each</b></summary>"
+        "<table><tr><th>Ability</th><th>What it does</th><th>Power is</th><th>Usual turns</th>"
+        f"<th>Reads chance</th></tr>{rows}</table></details>"
+    )
 
 
 @admin.register(Buff)
@@ -52,8 +78,16 @@ class BuffAdmin(admin.ModelAdmin):
                 "description": "What this treasure's Capacity does in a battle. Its <b>name</b> comes from the "
                 "treasure itself (Treasures, “capacity name”) and every treasure already has one; only "
                 "the effect is set here. Left on the plain special attack, Capacity hits for the default "
-                "multiplier in the battle settings.",
-                "fields": ["capacity_effect", "capacity_value"],
+                "multiplier in the battle settings. An ability is tuned with three numbers: its "
+                "<b>power</b>, how many <b>turns</b> what it leaves behind lasts, and the <b>chance</b> that "
+                "it takes hold." + ability_table(),
+                "fields": [
+                    "capacity_effect",
+                    "capacity_value",
+                    "capacity_turns",
+                    "capacity_chance",
+                    "capacity_message",
+                ],
             },
         ),
     ]
@@ -232,6 +266,51 @@ class BattleSeasonMatchupInline(admin.TabularInline):
     )
 
 
+class BattleSeasonBallBonusInline(admin.TabularInline):
+    model = BattleSeasonBallBonus
+    extra = 0
+    autocomplete_fields = ("ball",)
+    verbose_name = "bonus for a treasure"
+    verbose_name_plural = (
+        "Bonuses for treasures: flat ATK and HP for ONE treasure while the season runs, with no group to "
+        "make for it. E.g. Buggy +2000."
+    )
+
+
+class BattleSeasonDodgeInline(admin.TabularInline):
+    model = BattleSeasonDodge
+    extra = 0
+    autocomplete_fields = ("ball", "group")
+    verbose_name = "dodge"
+    verbose_name_plural = (
+        "Dodge: one character OR one group, and the points added to the dodge chance of the settings "
+        "while the season runs. E.g. Logia +20."
+    )
+
+
+class BattleSeasonSynergyInline(admin.TabularInline):
+    model = BattleSeasonSynergy
+    extra = 0
+    autocomplete_fields = ("first", "second")
+    verbose_name = "synergy"
+    verbose_name_plural = (
+        "Synergies: two characters who both get a % of their own ATK and HP when they are in the same deck. "
+        "E.g. Jango + Kuro, 50."
+    )
+
+
+class BattleSeasonAbilityInline(admin.StackedInline):
+    model = BattleSeasonAbility
+    extra = 0
+    autocomplete_fields = ("ball",)
+    fields = ("ball", "name", "effect", "value", "turns", "chance", "message")
+    verbose_name = "ability"
+    verbose_name_plural = (
+        "Abilities: what a character's Capacity does while the season runs, in place of the one of its "
+        "Buff. It has its own back when the season ends. The list of abilities is on the Buffs page."
+    )
+
+
 @admin.register(BattleSeason)
 class BattleSeasonAdmin(admin.ModelAdmin):
     """
@@ -247,11 +326,16 @@ class BattleSeasonAdmin(admin.ModelAdmin):
     search_fields = ("name", "description")
     ordering = ["-starts_at"]
     readonly_fields = ("state", "banner_preview")
+    autocomplete_fields = ("allowed_group",)
     inlines = [
         BattleSeasonPageInline,
         BattleSeasonSpecialBonusInline,
         BattleSeasonGroupBonusInline,
+        BattleSeasonBallBonusInline,
         BattleSeasonMatchupInline,
+        BattleSeasonDodgeInline,
+        BattleSeasonSynergyInline,
+        BattleSeasonAbilityInline,
     ]
     fieldsets = [
         (
@@ -272,6 +356,14 @@ class BattleSeasonAdmin(admin.ModelAdmin):
                 "<b>/battle leaderboard</b> shows the season's ranking by default while one runs: the "
                 "wins and losses of the battles finished between the two dates.",
                 "fields": ["enabled", "starts_at", "ends_at", "state"],
+            },
+        ),
+        (
+            "Who can fight",
+            {
+                "description": "Leave empty for a season open to every character. Equip affinities, equip "
+                "resistances and battle items can be tied to this season from their own pages.",
+                "fields": ["allowed_group"],
             },
         ),
     ]
@@ -306,11 +398,11 @@ class EquipAffinityAdmin(admin.ModelAdmin):
     item, then a character with a kind of item, then a kind of item for anybody.
     """
 
-    autocomplete_fields = ("character", "item", "item_group")
-    list_display = ("who", "what", "percent", "layer", "note")
+    autocomplete_fields = ("character", "item", "item_group", "season")
+    list_display = ("who", "what", "percent", "layer", "season", "note")
     list_editable = ("percent",)
-    list_filter = ("item_group",)
-    list_select_related = ("character", "item", "item_group")
+    list_filter = ("season", "item_group")
+    list_select_related = ("character", "item", "item_group", "season")
     search_fields = ("character__country", "item__country", "item_group__name", "note")
     list_per_page = 100
 
@@ -335,11 +427,11 @@ class EquipAffinityAdmin(admin.ModelAdmin):
 class EquipResistanceAdmin(admin.ModelAdmin):
     """What a defender's equipment does to the damage coming in, depending on what the attacker wears."""
 
-    autocomplete_fields = ("character", "equipped_item", "against_item", "against_group")
-    list_display = ("__str__", "multiplier", "note")
+    autocomplete_fields = ("character", "equipped_item", "against_item", "against_group", "season")
+    list_display = ("__str__", "multiplier", "season", "note")
     list_editable = ("multiplier",)
-    list_filter = ("against_group",)
-    list_select_related = ("character", "equipped_item", "against_item", "against_group")
+    list_filter = ("season", "against_group")
+    list_select_related = ("character", "equipped_item", "against_item", "against_group", "season")
     search_fields = (
         "character__country",
         "equipped_item__country",
@@ -386,9 +478,10 @@ class BattleRecordAdmin(admin.ModelAdmin):
 
 @admin.register(BattleItem)
 class BattleItemAdmin(admin.ModelAdmin):
-    list_display = ("name", "price", "effect_type", "effect_value", "enabled")
+    autocomplete_fields = ("season",)
+    list_display = ("name", "price", "effect_type", "effect_value", "turns", "season", "enabled")
     list_editable = ("price", "enabled")
-    list_filter = ("effect_type", "enabled")
+    list_filter = ("effect_type", "season", "enabled")
     search_fields = ("name",)
 
 
@@ -478,3 +571,100 @@ class BattlePresetAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request: "HttpRequest", obj: BattlePreset | None = None) -> bool:
         return False
+
+
+class BattleTournamentRewardInline(admin.TabularInline):
+    model = BattleTournamentReward
+    extra = 0
+    autocomplete_fields = ("ball", "special")
+    fields = ("place", "berries", "pass_currency", "war_points", "ball", "special", "amount")
+    verbose_name = "prize"
+    verbose_name_plural = (
+        "Prizes: one line per place, and several lines for one place if need be. Everything filled on a "
+        "line is given: berries, pass currency, crew war points and a card, with or without a special."
+    )
+
+
+class BattleTournamentEntryInline(admin.TabularInline):
+    model = BattleTournamentEntry
+    extra = 0
+    autocomplete_fields = ("player",)
+    fields = ("player", "joined_at", "place")
+    readonly_fields = ("joined_at", "place")
+    verbose_name = "player"
+    verbose_name_plural = "Players: whoever pressed Join. A player can be added or taken out here until the start."
+
+
+class BattleTournamentMatchInline(admin.TabularInline):
+    model = BattleTournamentMatch
+    extra = 0
+    can_delete = False
+    fields = ("round", "position", "player1", "player2", "winner", "status", "note", "deadline")
+    readonly_fields = fields
+    verbose_name = "match"
+    verbose_name_plural = "Bracket: written by the bot as the tournament is played."
+
+    def has_add_permission(self, request, obj=None) -> bool:
+        return False
+
+
+@admin.register(BattleTournament)
+class BattleTournamentAdmin(admin.ModelAdmin):
+    """
+    A knockout tournament the bot runs by itself: fill this page, tick Enabled, and it is announced, drawn,
+    played and paid at the dates given.
+    """
+
+    list_display = ("name", "enabled", "announce_at", "starts_at", "status", "players", "winner")
+    list_editable = ("enabled",)
+    list_filter = ("status", "enabled")
+    search_fields = ("name", "description")
+    autocomplete_fields = ("event_pass",)
+    readonly_fields = ("status", "winner", "players")
+    inlines = [BattleTournamentRewardInline, BattleTournamentEntryInline, BattleTournamentMatchInline]
+    fieldsets = [
+        (
+            None,
+            {
+                "description": "The bot posts the announcement in the channel at the first date, with a "
+                "<b>Join</b> and a <b>Leave</b> button. At the second date registration closes, the bracket "
+                "is drawn at random and each match gets its own thread with a battle plan in it. Winners "
+                "meet in the next round until one is left. With an odd number of players one goes through "
+                "without a match.",
+                "fields": ["name", "description", "enabled", "channel_id", "announce_at", "starts_at"],
+            },
+        ),
+        (
+            "Matches",
+            {
+                "description": "A player who has not pressed Ready when the time is up forfeits: the one "
+                "who was ready goes through, or failing that the only one who put a character in. If "
+                "neither stands out, both are out. A match is an ordinary battle: the season running, the "
+                "turn clock and the daily battle reward all apply. It cannot be cancelled by its players.",
+                "fields": ["deck_size", "pick_minutes", "max_players"],
+            },
+        ),
+        (
+            "Prizes",
+            {
+                "description": "Paid when the last match is over, once. Crew war points go to players who "
+                "are in a crew while a crew war is running, and are skipped otherwise.",
+                "fields": ["event_pass"],
+            },
+        ),
+        ("Where it stands", {"fields": ["status", "players", "winner"]}),
+    ]
+
+    @admin.display(description="Players")
+    def players(self, obj: BattleTournament | None) -> str:
+        if obj is None or obj.pk is None:
+            return "Not saved yet."
+        count = obj.entries.count()
+        return f"{count} / {obj.max_players}" if obj.max_players else str(count)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.status not in (TournamentStatus.DRAFT, TournamentStatus.ANNOUNCED):
+            # played or being played: its dates and its rules no longer move
+            fields += ["channel_id", "announce_at", "starts_at", "deck_size", "max_players"]
+        return fields

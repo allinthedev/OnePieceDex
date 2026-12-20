@@ -22,6 +22,7 @@ from bd_models.models import BallInstance, Player
 from bd_models.models import balls as dex_balls
 from settings.models import settings
 
+from .. import abilities
 from ..models import (
     BattleItem,
     BattlePreset,
@@ -42,7 +43,7 @@ from ..models import (
     retired,
     role_of,
 )
-from . import battle_rules, presets, seasons, sessions
+from . import battle_rules, presets, seasons, sessions, tournaments
 from . import info as battle_info
 from .arguments import (
     CharacterTransform,
@@ -54,7 +55,7 @@ from .arguments import (
     SavedCharacterTransform,
     WeaponTransform,
 )
-from .engine import BattleAction, BattleBall, hp_bar, resolve_action
+from .engine import BattleAction, BattleBall, end_of_turn, hp_bar, resolve_action, skips_turn, status_icons
 from .info import DexCharacterTransform
 from .loadout import (
     ROLE_CHARACTER,
@@ -88,6 +89,8 @@ ITEM_ACTION_FOR_EFFECT = {
     "extra_heal": BattleAction.HEAL,
     "attack_boost": BattleAction.ATTACK,
     "guaranteed_crit": BattleAction.CRIT,
+    # the ones that leave a status: using them is an attack, with the status put on first
+    **{effect: BattleAction.ATTACK for effect in abilities.ITEM_STATUSES},
 }
 
 
@@ -138,6 +141,9 @@ async def serialize_ball(
         # frames, and reading it here is what used to make every Capacity a plain 1.5x attack
         capacity_effect=(buff.capacity_effect if buff else ""),
         capacity_value=(buff.capacity_value if buff else 0.0),
+        capacity_turns=(buff.capacity_turns if buff else 0),
+        capacity_chance=(buff.capacity_chance if buff else 100.0),
+        capacity_message=(buff.capacity_message if buff else ""),
         special_id=countryball.special_id,
         season_bonus=season_bonus,
         season_health=season_health,
@@ -181,14 +187,24 @@ def serialize_item(
     }
 
 
-async def equip_percent(character_ball_id: int, item_ball_id: int, battle_settings: BattleSettings) -> int:
+def in_season(season_id: int | None) -> Q:
+    """The rules that hold all year, and the ones of this season when there is one."""
+    return Q(season__isnull=True) | Q(season_id=season_id) if season_id else Q(season__isnull=True)
+
+
+async def equip_percent(
+    character_ball_id: int, item_ball_id: int, battle_settings: BattleSettings, season_id: int | None = None
+) -> int:
     """
     The share of this item's stats this character gets, from the affinity table: their own line for it,
-    their line for its kind, the line of its kind for anybody, or the default in the settings.
+    their line for its kind, the line of its kind for anybody, or the default in the settings. A line of
+    the season running wins over a year-round one as precise.
     """
     item_groups = group_ids_of(item_ball_id)
-    rows = EquipAffinity.objects.filter(Q(character_id=character_ball_id) | Q(character__isnull=True)).filter(
-        Q(item_id=item_ball_id) | Q(item_group_id__in=item_groups)
+    rows = (
+        EquipAffinity.objects.filter(Q(character_id=character_ball_id) | Q(character__isnull=True))
+        .filter(Q(item_id=item_ball_id) | Q(item_group_id__in=item_groups))
+        .filter(in_season(season_id))
     )
     rules = [
         AffinityRule(
@@ -197,6 +213,7 @@ async def equip_percent(character_ball_id: int, item_ball_id: int, battle_settin
             item_id=row.item_id,
             group_id=row.item_group_id,
             pk=row.pk,
+            seasonal=row.season_id is not None,
         )
         async for row in rows
     ]
@@ -206,7 +223,7 @@ async def equip_percent(character_ball_id: int, item_ball_id: int, battle_settin
 
 
 async def get_equipment_multiplier(
-    attacker: BattleBall, defender: BattleBall, battle_settings: BattleSettings
+    attacker: BattleBall, defender: BattleBall, battle_settings: BattleSettings, season_id: int | None = None
 ) -> float:
     """
     What the defender's equipment does to this hit, given what the attacker wears. 1.0 when the attacker
@@ -214,7 +231,9 @@ async def get_equipment_multiplier(
     """
     if not attacker.equipment:
         return 1.0
-    rows = EquipResistance.objects.filter(Q(character_id=defender.ball_id) | Q(character__isnull=True))
+    rows = EquipResistance.objects.filter(Q(character_id=defender.ball_id) | Q(character__isnull=True)).filter(
+        in_season(season_id)
+    )
     rules = [
         ResistanceRule(
             multiplier=row.multiplier,
@@ -223,6 +242,7 @@ async def get_equipment_multiplier(
             against_item_id=row.against_item_id,
             against_group_id=row.against_group_id,
             pk=row.pk,
+            seasonal=row.season_id is not None,
         )
         async for row in rows
     ]
@@ -287,7 +307,10 @@ def deck_lines(balls: list[dict]) -> str:
             lines.append(f"~~{b['emoji']} {b['name']}~~ 💀")
         else:
             bar = hp_bar(b["health"], b["max_health"])
-            lines.append(f"{b['emoji']} {b['name']} `{bar}` {b['health']}/{b['max_health']}")
+            icons = status_icons(b.get("effects"))
+            lines.append(
+                f"{b['emoji']} {b['name']} `{bar}` {b['health']}/{b['max_health']}" + (f" {icons}" if icons else "")
+            )
             worn = equipment_line(b.get("equipment") or [])
             if worn:
                 lines.append(f"-# ┗ {worn}")
@@ -632,6 +655,73 @@ class Battle(commands.GroupCog):
         for old, text in closed:
             await self._strike_plan(old, text)
 
+    async def open_tournament_plan(
+        self, player1: Player, player2: Player, channel, deck_size: int, match_id: int
+    ) -> tuple[BattleSession | None, list[int]]:
+        """
+        Open the plan of a tournament match where `channel` is, with no command behind it.
+
+        Returns the plan, or None and the players who cannot be put in one: they are in a battle that has
+        started, which is theirs to finish. A plan they had open and had not started is closed for them.
+        """
+        both = (player1.pk, player2.pk)
+        closed: list[BattleSession] = []
+        busy: list[int] = []
+        session = None
+        async with self._starting:
+            open_sessions = BattleSession.objects.filter(
+                Q(player1__in=both) | Q(player2__in=both), status__in=sessions.OPEN
+            )
+            async for old in open_sessions:
+                mine = [pk for pk in both if pk in (old.player1_id, old.player2_id)]
+                casual_plan = old.status == BattleSessionStatus.PROPOSED and not old.state.get("tournament_match")
+                if casual_plan and await sessions.acancel(old.pk, only=(BattleSessionStatus.PROPOSED,)) is not None:
+                    closed.append(old)
+                else:
+                    busy += mine
+            if not busy:
+                session = await BattleSession.objects.acreate(
+                    channel_id=channel.id,
+                    player1=player1,
+                    player2=player2,
+                    wager_amount=0,
+                    status=BattleSessionStatus.PROPOSED,
+                    state={
+                        "deck_size": deck_size,
+                        "rules": {},
+                        "p1_balls": [],
+                        "p2_balls": [],
+                        "p1_ready": False,
+                        "p2_ready": False,
+                        "tournament_match": match_id,
+                    },
+                )
+        for old in closed:
+            await self._strike_plan(old, "Closed: a tournament match of one of its players is starting.")
+        if session is None:
+            return None, sorted(set(busy))
+        name1 = await player_name(self.bot, player1.discord_id)
+        name2 = await player_name(self.bot, player2.discord_id)
+        view = BattleProposalView(session.pk, player1.discord_id, player2.discord_id)
+        self._proposals[session.pk] = view
+        sent = await channel.send(
+            f"<@{player1.discord_id}> <@{player2.discord_id}> your match is open: build your deck with "
+            "`/battle add` and press **Ready**.",
+            embed=self.proposal_embed(session, name1, name2),
+            view=view,
+        )
+        async with self._lock(session.pk):
+            fresh = await self._fetch(session.pk)
+            if fresh is not None:
+                fresh.state["message_id"] = sent.id
+                await self._save(fresh)
+                session = fresh
+        return session, []
+
+    async def close_tournament_plan(self, session_id: int) -> None:
+        """Close the plan of a tournament match nobody will play: its tournament has settled it."""
+        await self._cancel_plan(session_id, by_tournament=True)
+
     async def _in_the_way(
         self, author: Player, opponent: Player, opponent_mention: str
     ) -> tuple[str | None, list[tuple[BattleSession, str]]]:
@@ -651,8 +741,9 @@ class Battle(commands.GroupCog):
             Q(player1__in=(author, opponent)) | Q(player2__in=(author, opponent)), status__in=sessions.OPEN
         )
         async for session in open_sessions:
-            proposed = session.status == BattleSessionStatus.PROPOSED
             state = session.state
+            # the plan of a tournament match is nobody's to close: its tournament does, in its own time
+            proposed = session.status == BattleSessionStatus.PROPOSED and not state.get("tournament_match")
             if proposed and session.updated_at < stale_before:
                 closing.append((session, "This battle plan sat untouched for too long and was closed."))
             elif (
@@ -788,6 +879,9 @@ class Battle(commands.GroupCog):
             return False, self._not_a_fighter(role)
         if reason := battle_rules.refusal(battle_rules.of(state), countryball.countryball):
             return False, reason
+        ball = countryball.countryball
+        if reason := seasons.refusal(await seasons.running_snapshot(), ball.pk, ball.country):
+            return False, reason
 
         balls = side_balls(state, side)
         if len(balls) >= state["deck_size"]:
@@ -825,10 +919,13 @@ class Battle(commands.GroupCog):
                 where = "this character" if other is bearer else f"**{other['name']}**"
                 return False, f"That one is already on {where}. Take it off with `/battle unequip` to move it."
 
-        percent = await equip_percent(bearer["ball_id"], item.ball_id, battle_settings)
+        running = await seasons.running_snapshot()
+        percent = await equip_percent(
+            bearer["ball_id"], item.ball_id, battle_settings, running["id"] if running else None
+        )
         # the season running now, as for a character entering the deck: the Battle Plan shows the figures
         # the fight will be played with
-        season = await seasons.running_snapshot()
+        season = running
         season_bonus = seasons.item_bonus(season, item.ball_id)
         entry = serialize_item(item, slot, percent, self.bot, battle_settings.health_multiplier, season_bonus)
         fighter = BattleBall.from_dict(bearer)
@@ -1058,6 +1155,8 @@ class Battle(commands.GroupCog):
         if session.status == BattleSessionStatus.PROPOSED:
             refused = await self._cancel_plan(session.pk)
             done = "The battle has been cancelled."
+            await interaction.followup.send(refused or done, ephemeral=True)
+            return
         else:
             refused = await self._forfeit(session.pk, interaction.user.id)
             done = "You forfeited the battle."
@@ -1221,7 +1320,10 @@ class Battle(commands.GroupCog):
 
     async def open_shop(self, interaction: discord.Interaction["BallsDexBot"]):
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        items = [x async for x in BattleItem.objects.filter(enabled=True).order_by("price")]
+        season = await BattleSeason.arunning()
+        # an item tied to a season is only on the shelves while that season runs
+        on_sale = Q(season__isnull=True) | Q(season=season) if season else Q(season__isnull=True)
+        items = [x async for x in BattleItem.objects.filter(on_sale, enabled=True).order_by("price")]
         owned = {
             x.item_id: x.quantity
             async for x in PlayerBattleItem.objects.filter(player=player, quantity__gt=0)
@@ -1235,6 +1337,10 @@ class Battle(commands.GroupCog):
         for item in items:
             have = owned.get(item.pk, 0)
             lines.append(f"**{item.name}** — {item.price} {settings.currency_display_plural(self.bot)} (own: {have})")
+            does = abilities.describe_item(item.effect_type, item.effect_value, item.turns)
+            if does:
+                seasonal = f" · {season.name} only" if season and item.season_id == season.pk else ""
+                lines.append(f"-# ┗ {does[0].upper()}{does[1:]}{seasonal}")
         content = (
             f"**Battle Shop**\nBalance: {player.money} {settings.currency_display_plural(self.bot)}\n\n"
             + "\n".join(lines)
@@ -1280,7 +1386,32 @@ class Battle(commands.GroupCog):
         state[f"{side}_balls"] = kept
         return gone
 
-    def _drop_outside_rules(self, session: BattleSession, side: str, battle_settings: BattleSettings) -> list[str]:
+    async def _settle_equip_percents(self, state: dict, battle_settings: BattleSettings, season: dict | None):
+        """
+        Bring the share each fighter gets of what it holds to the season of the fight.
+
+        The share was read when the item was handed over, with the season running then. An affinity tied
+        to a season that began or ended since is counted here, like everything else a season gives.
+        """
+        season_id = season["id"] if season else None
+        for side in ("p1", "p2"):
+            settled = []
+            for raw in side_balls(state, side):
+                moved = False
+                for entry in raw.get("equipment") or []:
+                    percent = await equip_percent(raw["ball_id"], entry["ball_id"], battle_settings, season_id)
+                    if percent != entry.get("percent"):
+                        entry["percent"], moved = percent, True
+                if moved:
+                    fighter = BattleBall.from_dict(raw)
+                    apply_equipment(fighter, battle_settings.full_set_bonus_percent)
+                    raw = fighter.to_dict()
+                settled.append(raw)
+            state[f"{side}_balls"] = settled
+
+    def _drop_outside_rules(
+        self, session: BattleSession, side: str, battle_settings: BattleSettings, season: dict | None = None
+    ) -> list[str]:
         """
         Take out of a deck what the rules of the battle do not allow, and return the names of what went.
 
@@ -1292,7 +1423,10 @@ class Battle(commands.GroupCog):
         """
         state = session.state
         rules = battle_rules.of(state)
-        if not rules:
+        # the season running now may be played with one group of characters only: one that came in before
+        # it began goes out here, like what the rules of the battle forbid
+        restricted = bool(season and season.get("allowed_group_id"))
+        if not rules and not restricted:
             return []
 
         def outside(ball_id: int) -> bool:
@@ -1302,7 +1436,7 @@ class Battle(commands.GroupCog):
         gone: list[str] = []
         kept: list[dict] = []
         for ball in side_balls(state, side):
-            if outside(ball["ball_id"]):
+            if outside(ball["ball_id"]) or seasons.refusal(season, ball["ball_id"], ball["name"]):
                 gone.append(ball["name"])
                 continue
             worn = ball.get("equipment") or []
@@ -1354,12 +1488,13 @@ class Battle(commands.GroupCog):
                 )
                 await self._refresh_proposal_message(interaction, session, interaction.message)
                 return
-            gone = self._drop_outside_rules(session, side, battle_settings)
+            season_now = await seasons.running_snapshot()
+            gone = self._drop_outside_rules(session, side, battle_settings, season_now)
             if gone:
                 await self._save(session)
                 await interaction.response.send_message(
                     f"Outside the rules of this battle, so taken out of your deck: {', '.join(gone)}. "
-                    "Press Ready again once your deck is set.",
+                    f"{seasons.restriction_note(season_now)}Press Ready again once your deck is set.",
                     ephemeral=True,
                 )
                 await self._refresh_proposal_message(interaction, session, interaction.message)
@@ -1385,13 +1520,13 @@ class Battle(commands.GroupCog):
                 )
                 await self._refresh_proposal_message(interaction, session, interaction.message)
                 return
-            gone = self._drop_outside_rules(session, other, battle_settings)
+            gone = self._drop_outside_rules(session, other, battle_settings, season_now)
             if gone:
                 state[f"{other}_ready"] = False
                 await self._save(session)
                 await interaction.response.send_message(
                     f"The other player's deck broke the rules of this battle: {', '.join(gone)} was taken out "
-                    "of it, and they have to press Ready again.",
+                    f"of it, and they have to press Ready again. {seasons.restriction_note(season_now)}".strip(),
                     ephemeral=True,
                 )
                 await self._refresh_proposal_message(interaction, session, interaction.message)
@@ -1399,11 +1534,12 @@ class Battle(commands.GroupCog):
 
             await interaction.response.defer()
             state.update(turn=0, active="p1", log=[])
+            await self._settle_equip_percents(state, battle_settings, season_now)
             # the fight begins here, and so this is where the battle takes its season: the one running now,
             # copied into the state so that nothing done to it in the panel reaches this fight
             seasons.enter(
                 state,
-                await seasons.running_snapshot(),
+                season_now,
                 battle_settings.health_multiplier,
                 battle_settings.full_set_bonus_percent,
             )
@@ -1442,7 +1578,11 @@ class Battle(commands.GroupCog):
             await self._show_turn(session, battle_settings, None, interaction)
 
     async def _cancel_plan(
-        self, session_id: int, interaction: discord.Interaction["BallsDexBot"] | None = None
+        self,
+        session_id: int,
+        interaction: discord.Interaction["BallsDexBot"] | None = None,
+        *,
+        by_tournament: bool = False,
     ) -> str | None:
         """
         Close a battle that has not started. `interaction` is the click on its Cancel button, when that is
@@ -1450,6 +1590,11 @@ class Battle(commands.GroupCog):
         """
         async with self._lock(session_id):
             session = await self._fetch(session_id)
+            if session is not None and session.state.get("tournament_match") and not by_tournament:
+                return (
+                    "This is a tournament match: it cannot be cancelled. A player who is not ready in time "
+                    "forfeits it."
+                )
             if session is None or await sessions.acancel(session_id, only=(BattleSessionStatus.PROPOSED,)) is None:
                 return "This battle is no longer available."
             self._forget(session_id)
@@ -1486,7 +1631,9 @@ class Battle(commands.GroupCog):
             # greyed out once used up, rather than left there to be wasted. A click that still gets
             # through (it was on its way) falls back on a plain attack, as the engine says it does
             view.heal.disabled = ball.get("heal_uses", 0) >= battle_settings.heal_uses_per_battle
-            view.capacity.disabled = ball.get("capacity_uses", 0) >= battle_settings.capacity_uses_per_battle
+            view.capacity.disabled = ball.get("capacity_uses", 0) >= battle_settings.capacity_uses_per_battle or (
+                "sealed" in (ball.get("effects") or {})
+            )
         return view
 
     def battle_embed(self, session: BattleSession, p1_name: str, p2_name: str) -> discord.Embed:
@@ -1780,17 +1927,25 @@ class Battle(commands.GroupCog):
                     return f"**{attacker.name}** has no heals left this battle: **{item.name}** would be wasted."
                 if not await sessions.aspend_item(player.pk, item.pk):
                     return f"You have no **{item.name}** left."
-                item_effect = (item.effect_type, item.effect_value)
+                item_effect = (item.effect_type, item.effect_value, item.turns)
             if action is None:
                 return "That turn could not be played."
 
             matchup = await get_matchup_multiplier(attacker.ball_id, defender.ball_id)
-            # who the fighters are, then what they wear: the two multiply into the one figure the engine takes
-            worn = await get_equipment_multiplier(attacker, defender, battle_settings)
             # then the season this battle began in, read from the copy in its state: it comes on top of
             # the permanent matchups, and a season that ended since still counts for this fight
             season = state.get("season")
+            # who the fighters are, then what they wear: the two multiply into the one figure the engine takes
+            worn = await get_equipment_multiplier(
+                attacker, defender, battle_settings, season.get("id") if season else None
+            )
             seasonal = seasons.matchup_multiplier(season, attacker.ball_id, defender.ball_id)
+            # the rest of the attacker's deck, for the abilities that reach the crew
+            allies = [
+                BattleBall.from_dict(b)
+                for b in side_balls(state, active)
+                if b["instance_id"] != attacker.instance_id and not b["dead"]
+            ]
             result = resolve_action(
                 action,
                 attacker,
@@ -1799,6 +1954,7 @@ class Battle(commands.GroupCog):
                 matchup * worn * seasonal,
                 item_effect,
                 lore=matchup > 1.0,
+                allies=allies,
             )
             if result.damage and worn != 1.0:
                 hint = "🛡️ Resisted" if worn < 1.0 else "💢 Weak point"
@@ -1810,9 +1966,13 @@ class Battle(commands.GroupCog):
                     text=f"{result.text}\n-# 🏆 {season['name']}: this matchup counts x{seasonal:g} this season."
                 )
 
+            # its turn is over: it burns, it regenerates, and what is on it loses a turn
+            aftermath = end_of_turn(attacker)
+
             # write mutated dataclasses back into the raw dict lists
+            changed = {fighter.instance_id: fighter for fighter in (attacker, *allies)}
             state[f"{active}_balls"] = [
-                attacker.to_dict() if b["instance_id"] == attacker.instance_id else b
+                changed[b["instance_id"]].to_dict() if b["instance_id"] in changed else b
                 for b in side_balls(state, active)
             ]
             state[f"{defending}_balls"] = [
@@ -1827,6 +1987,22 @@ class Battle(commands.GroupCog):
             state["turn"] = turn + 1
             log_lines = state.setdefault("log", [])
             log_lines.append(f"Turn {state['turn']}: {result.text}")
+            log_lines.extend(aftermath)
+
+            # a stunned fighter loses the turn that was coming to it: said, counted against its statuses
+            # like a turn it played, and the hand goes straight back
+            next_side = defending
+            stunned = current_ball(state, defending)
+            if stunned is not None and any(not b["dead"] for b in side_balls(state, active)):
+                skipped = BattleBall.from_dict(stunned)
+                if skips_turn(skipped):
+                    log_lines.append(f"💫 **{skipped.name}** cannot move and loses its turn!")
+                    log_lines.extend(end_of_turn(skipped))
+                    state[f"{defending}_balls"] = [
+                        skipped.to_dict() if b["instance_id"] == skipped.instance_id else b
+                        for b in side_balls(state, defending)
+                    ]
+                    next_side = active
             state["log"] = log_lines[-MAX_LOG_LINES:]
 
             winner_side = None
@@ -1840,7 +2016,7 @@ class Battle(commands.GroupCog):
                 await self._finish(session, winner_side, forfeited=False, board=board, interaction=interaction)
                 return None
 
-            state["active"] = defending
+            state["active"] = next_side
             if not await sessions.aadvance(session.pk, turn, state):
                 return "That turn has already been played."
             await self._show_turn(session, battle_settings, board, interaction)
@@ -1871,6 +2047,12 @@ class Battle(commands.GroupCog):
         # still running: the second of two final blows finds it finished and stops here
         if not await sessions.aclose(session.pk, state, winner_player.pk, earnings):
             return False
+        if state.get("tournament_match"):
+            try:
+                await tournaments.record_result(state["tournament_match"], winner_player.pk)
+            except Exception:
+                # the tournament reads the record of the battle on its next round of checks
+                log.exception("Could not tell its tournament that battle %s is over", session.pk)
         session.status = BattleSessionStatus.FINISHED
         board = board or await self._board(session)
         self._forget(session.pk)

@@ -20,7 +20,15 @@ from django.utils import timezone
 
 from bd_models.models import Player
 
-from ..models import BattleItem, BattlePreset, BattleRecord, BattleSession, BattleSessionStatus, PlayerBattleItem
+from ..models import (
+    BattleItem,
+    BattlePreset,
+    BattleRecord,
+    BattleSeason,
+    BattleSession,
+    BattleSessionStatus,
+    PlayerBattleItem,
+)
 from .presets import named
 
 OPEN = (BattleSessionStatus.PROPOSED, BattleSessionStatus.ACTIVE)
@@ -177,6 +185,11 @@ def buy(player_id: int, item_id: int) -> tuple[BattleItem, int, int]:
         item = BattleItem.objects.filter(pk=item_id, enabled=True).first()
         if item is None:
             raise ItemGone
+        if item.season_id is not None:
+            # sold for the length of its season: a menu left open past the end sells nothing
+            running = BattleSeason.running()
+            if running is None or running.pk != item.season_id:
+                raise ItemGone
         if item.price:
             balance = adjust_money(player_id, -item.price, reason=Reason.BATTLE_ITEM_BUY, description=item.name)
         owned, _ = PlayerBattleItem.objects.get_or_create(player_id=player_id, item=item)

@@ -21,12 +21,16 @@ from ballsdex.core.utils.menus import ItemFormatter, ListSource, Menu
 from bd_models.models import Ball, BallGroup, balls, groups
 from settings.models import settings
 
+from .. import abilities
 from ..models import (
-    BattleCapacityEffect,
     BattleSeason,
+    BattleSeasonAbility,
+    BattleSeasonBallBonus,
+    BattleSeasonDodge,
     BattleSeasonGroupBonus,
     BattleSeasonMatchup,
     BattleSeasonSpecialBonus,
+    BattleSeasonSynergy,
     BattleSettings,
     BattleSpecialBonus,
     Buff,
@@ -161,15 +165,11 @@ def band_label(index: int, bounds: list) -> str:
     return f"T{number(low)} to T{number(bounds[index])}"
 
 
-def capacity_text(effect: str, value: float, battle_settings: BattleSettings) -> str:
-    """What a Capacity does, from the same two values the engine branches on."""
-    if effect == BattleCapacityEffect.HEAL_PERCENT and value > 0:
-        return f"heals **{number(value)}%** of its own max health"
-    if effect == BattleCapacityEffect.FLAT_DAMAGE and value > 0:
-        return f"deals **{number(value)}** damage whatever its attack (rarity and matchups still count)"
-    if effect == BattleCapacityEffect.DAMAGE_MULTIPLIER and value > 0:
-        return f"an attack at **x{number(value)}**"
-    return f"a special attack at **x{number(battle_settings.default_capacity_multiplier)}**"
+def capacity_text(
+    effect: str, value: float, battle_settings: BattleSettings, turns: int = 0, chance: float = 100
+) -> str:
+    """What a Capacity does, from the catalogue the engine reads and the same numbers."""
+    return abilities.describe(effect, value, turns, chance, battle_settings.default_capacity_multiplier)
 
 
 def uses(count: int) -> str:
@@ -250,13 +250,18 @@ def _stats_field(ball: Ball, buff: Buff | None, battle_settings: BattleSettings)
 def _capacity_field(buff: Buff | None, battle_settings: BattleSettings) -> str:
     effect = buff.capacity_effect if buff else ""
     value = buff.capacity_value if buff else 0.0
-    text = capacity_text(effect, value, battle_settings)
+    turns = buff.capacity_turns if buff else 0
+    chance = buff.capacity_chance if buff else 100
+    text = capacity_text(effect, value, battle_settings, turns, chance)
     return f"{text[0].upper()}{text[1:]}. Usable {uses(battle_settings.capacity_uses_per_battle)} per battle."
 
 
 async def _equipment_field(ball: Ball, battle_settings: BattleSettings) -> str:
     default = battle_settings.default_equip_percent
-    rows = EquipAffinity.objects.filter(character_id=ball.pk).select_related("item", "item_group")
+    # the rules of a season are told with the season, further down: here, what holds all year
+    rows = EquipAffinity.objects.filter(character_id=ball.pk, season__isnull=True).select_related(
+        "item", "item_group"
+    )
     own: list[tuple[int, str]] = []
     mastered: list[tuple[int, str]] = []
     poor: list[tuple[int, str]] = []
@@ -297,7 +302,8 @@ async def _resistance_lines(ball: Ball, battle_settings: BattleSettings) -> list
         character_id=ball.pk, item__isnull=False, percent__gte=battle_settings.default_equip_percent
     ).values_list("item_id", flat=True)
     rows = EquipResistance.objects.filter(
-        Q(character_id=ball.pk) | Q(character__isnull=True, equipped_item_id__in=[pk async for pk in own_items])
+        Q(character_id=ball.pk) | Q(character__isnull=True, equipped_item_id__in=[pk async for pk in own_items]),
+        season__isnull=True,
     ).select_related("equipped_item", "against_item", "against_group")
     lines = []
     async for row in rows.order_by("multiplier", "pk"):
@@ -386,6 +392,40 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
     mine = group_ids_of(ball.pk)
     lines: list[str] = []
     held: list[str] = []
+    if season.allowed_group_id and season.allowed_group_id not in mine and season.allowed_group_id in groups:
+        lines.append(
+            f"- **Sits this season out**: it is played with the characters of "
+            f"**{groups[season.allowed_group_id].name}** only."
+        )
+    own_bonus = await BattleSeasonBallBonus.objects.filter(season=season, ball_id=ball.pk).afirst()
+    if own_bonus is not None and own_bonus.bonus:
+        lines.append(f"- On its own: {flat(own_bonus.bonus)}.")
+    ability = await BattleSeasonAbility.objects.filter(season=season, ball_id=ball.pk).afirst()
+    if ability is not None:
+        told = capacity_text(ability.effect, ability.value, battle_settings, ability.turns, ability.chance)
+        named = f"**{ability.name}**: " if ability.name else ""
+        lines.append(f"- Its Capacity this season, in place of its own: {named}{told}.")
+    dodge = 0
+    async for row in BattleSeasonDodge.objects.filter(Q(ball_id=ball.pk) | Q(group_id__in=mine), season=season):
+        dodge += row.chance
+    if dodge:
+        lines.append(f"- Dodges more: **+{dodge}%** on top of the usual chance.")
+    synergies = BattleSeasonSynergy.objects.filter(Q(first_id=ball.pk) | Q(second_id=ball.pk), season=season)
+    async for row in synergies.select_related("first", "second").order_by("pk"):
+        mate = row.second if row.first_id == ball.pk else row.first
+        lines.append(f"- In the same deck as **{mate.country}**: both get **+{row.percent}%** ATK and HP.")
+    seasonal = EquipAffinity.objects.filter(character_id=ball.pk, season=season).select_related("item", "item_group")
+    async for row in seasonal.order_by("-percent", "pk"):
+        what = f"**{row.item.country}**" if row.item_id else f"any of **{row.item_group}**"
+        lines.append(f"- Holding {what}: **{row.percent}%** of the item's stats this season.")
+    resisting = EquipResistance.objects.filter(character_id=ball.pk, season=season).select_related(
+        "equipped_item", "against_item", "against_group"
+    )
+    async for row in resisting.order_by("multiplier", "pk"):
+        worn = f"holding **{row.equipped_item.country}**" if row.equipped_item_id else "whatever it holds"
+        against = f"**{row.against_item.country}**" if row.against_item_id else f"any of **{row.against_group}**"
+        factor = number(row.multiplier)
+        lines.append(f"- This season, {worn}: takes **x{factor}** damage from whoever wields {against}.")
     group_rows = BattleSeasonGroupBonus.objects.filter(season=season).select_related("group")
     async for row in group_rows.order_by("pk"):
         if not row.bonus:
@@ -478,6 +518,53 @@ def group_bonus_line(group: BallGroup, bonus: int, battle_settings: BattleSettin
     return f"- Every character of **{group}**: {flat(bonus)}."
 
 
+async def season_extras(season: BattleSeason, battle_settings: BattleSettings) -> list[str]:
+    """The rest of what a season changes: single treasures, dodge, synergies, abilities, who may fight."""
+    blocks: list[str] = []
+    if season.allowed_group_id and season.allowed_group_id in groups:
+        blocks.insert(
+            0,
+            "**Who can fight**\n- Only the characters of "
+            f"**{groups[season.allowed_group_id].name}** can be put in a deck this season.",
+        )
+    rows = BattleSeasonBallBonus.objects.filter(season=season).select_related("ball")
+    rows = rows.order_by("-bonus", "pk")
+    lines = [f"- **{row.ball.country}**: {flat(row.bonus)}." async for row in rows if row.bonus]
+    if lines:
+        blocks.append("**Treasures**\n" + "\n".join(lines))
+    dodges = BattleSeasonDodge.objects.filter(season=season).select_related("ball", "group")
+    lines = [
+        f"- {side(row.ball, row.group, start=True)}: **+{row.chance}%** chance to dodge."
+        async for row in dodges.order_by("-chance", "pk")
+    ]
+    if lines:
+        blocks.append("**Dodge**\n" + "\n".join(lines))
+    synergies = BattleSeasonSynergy.objects.filter(season=season).select_related("first", "second")
+    lines = [
+        f"- **{row.first.country}** and **{row.second.country}** in the same deck: both get **+{row.percent}%** "
+        "ATK and HP."
+        async for row in synergies.order_by("pk")
+    ]
+    if lines:
+        blocks.append("**Synergies**\n" + "\n".join(lines))
+    season_abilities = BattleSeasonAbility.objects.filter(season=season).select_related("ball")
+    lines = []
+    async for row in season_abilities.order_by("ball__country"):
+        told = capacity_text(row.effect, row.value, battle_settings, row.turns, row.chance)
+        named = f" (**{row.name}**)" if row.name else ""
+        lines.append(f"- **{row.ball.country}**{named}: {told}.")
+    if lines:
+        blocks.append("**Abilities this season**\n" + "\n".join(lines))
+    affinities = await EquipAffinity.objects.filter(season=season).acount()
+    resistances = await EquipResistance.objects.filter(season=season).acount()
+    if affinities or resistances:
+        blocks.append(
+            "**Equipment**\n- Some items are held better or resisted differently this season: "
+            "`/battle info character:` says which for a character."
+        )
+    return blocks
+
+
 async def season_modifiers(season: BattleSeason, battle_settings: BattleSettings) -> str:
     """What a season changes, in plain words: the text of the last page of `/battle info`."""
     blocks: list[str] = []
@@ -514,6 +601,7 @@ async def season_modifiers(season: BattleSeason, battle_settings: BattleSettings
     ]
     if lines:
         blocks.append("**Matchups**\n" + "\n".join(lines))
+    blocks += await season_extras(season, battle_settings)
 
     if not blocks:
         return "This season changes nothing in the fights themselves: battles are played by the usual rules."

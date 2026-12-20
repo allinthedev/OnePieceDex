@@ -34,6 +34,8 @@ class AffinityRule:
     item_id: int | None = None
     group_id: int | None = None
     pk: int = 0
+    # a rule of the season the battle is played in: between two rules as precise, it is the one that holds
+    seasonal: bool = False
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,7 @@ class ResistanceRule:
     against_item_id: int | None = None
     against_group_id: int | None = None
     pk: int = 0
+    seasonal: bool = False
 
 
 def _narrowest(group_id: int | None, group_sizes: dict[int, int]) -> int:
@@ -69,7 +72,7 @@ def affinity_percent(
     different groups, the narrower group wins, and a remaining tie goes to the rule entered first.
     """
     groups = set(item_group_ids)
-    best: tuple[int, int, int] | None = None
+    best: tuple[int, int, int, int] | None = None
     chosen = default
     for rule in rules:
         if rule.character_id is not None and rule.character_id != character_id:
@@ -81,7 +84,7 @@ def affinity_percent(
             continue
         # lower is better on every axis: the character's own rule, then an exact item, then a narrow group
         rank = (0 if rule.character_id is not None else 1) * 2 + (0 if rule.item_id is not None else 1)
-        key = (rank, _narrowest(rule.group_id, group_sizes), rule.pk)
+        key = (rank, 0 if rule.seasonal else 1, _narrowest(rule.group_id, group_sizes), rule.pk)
         if best is None or key < best:
             best, chosen = key, rule.percent
     return chosen
@@ -117,7 +120,7 @@ def resistance_multiplier(
     total = 1.0
     for item_id, item_group_ids in attacker_items:
         groups = set(item_group_ids)
-        best: tuple[int, int, int] | None = None
+        best: tuple[int, int, int, int] | None = None
         chosen = 1.0
         for rule in rules:
             if rule.character_id is not None and rule.character_id != defender_id:
@@ -134,7 +137,7 @@ def resistance_multiplier(
                 + (0 if rule.against_item_id is not None else 2)
                 + (0 if rule.equipped_item_id is not None else 1)
             )
-            key = (rank, _narrowest(rule.against_group_id, group_sizes), rule.pk)
+            key = (rank, 0 if rule.seasonal else 1, _narrowest(rule.against_group_id, group_sizes), rule.pk)
             if best is None or key < best:
                 best, chosen = key, rule.multiplier
         total *= chosen

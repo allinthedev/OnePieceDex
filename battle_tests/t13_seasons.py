@@ -1485,8 +1485,17 @@ def panel():
     )
     page = registry[bm.BattleSeason]
     inlines = [inline.model.__name__ for inline in page.get_inline_instances(admin_request())]
-    wanted = ["BattleSeasonPage", "BattleSeasonSpecialBonus", "BattleSeasonGroupBonus", "BattleSeasonMatchup"]
-    r.check("a season is set up on one page: its four tables are inlines", inlines, wanted)
+    wanted = [
+        "BattleSeasonPage",
+        "BattleSeasonSpecialBonus",
+        "BattleSeasonGroupBonus",
+        "BattleSeasonBallBonus",
+        "BattleSeasonMatchup",
+        "BattleSeasonDodge",
+        "BattleSeasonSynergy",
+        "BattleSeasonAbility",
+    ]
+    r.check("a season is set up on one page: its tables are inlines", inlines, wanted)
     described = [
         name
         for name, options in registry[bm.BattleSettings].fieldsets

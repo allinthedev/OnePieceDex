@@ -19,7 +19,7 @@ from django.db.models.functions import Lower
 from ballsdex.core.utils.transformers import BallInstanceTransformer
 from bd_models.models import BallInstance, groups, special_filter, specials
 
-from ..models import BattlePreset, BattleSession, BattleSessionStatus, BattleSettings, role_group_ids
+from ..models import BattlePreset, BattleSeason, BattleSession, BattleSessionStatus, BattleSettings, role_group_ids
 from . import battle_rules, presets
 
 if TYPE_CHECKING:
@@ -86,6 +86,13 @@ class RoleTransformer(BallInstanceTransformer):
         if self.for_deck:
             # nothing to narrow without a plan, or with a plan that has no rules: the filters are empty
             queryset = queryset.filter(**battle_rules.lookups(await plan_rules(interaction.user.id)))
+            if "character" in self.roles:
+                # a season played with one group of characters lists no other; `/battle add` says why
+                # for one typed by hand
+                season = await BattleSeason.arunning()
+                allowed = groups.get(season.allowed_group_id) if season and season.allowed_group_id else None
+                if allowed is not None:
+                    queryset = queryset.filter(ball_id__in=allowed._ball_ids)
         if value.startswith("="):
             queryset = queryset.filter(ball__country__iexact=value[1:])
         else:

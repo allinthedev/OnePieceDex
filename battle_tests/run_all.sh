@@ -4,7 +4,7 @@
 #   bash battle_tests/run_all.sh            everything
 #   bash battle_tests/run_all.sh t04 t07    only the files whose name starts with one of these
 #
-# The two pure suites run on the host (no Django). Everything else runs in the throwaway container of run.sh,
+# The pure suites run on the host (no Django). Everything else runs in the throwaway container of run.sh,
 # against the scratch database "battle_test" and nothing else. The full output of each file is kept in
 # battle_tests/out/<file>.txt.
 #
@@ -47,7 +47,7 @@ add_row() { # name total passed failed bugs
 }
 
 # -- pure rules, on the host -------------------------------------------------------------------------------
-for name in test_loadout test_capacity; do
+for name in test_loadout test_capacity test_abilities; do
   selected "$name" || continue
   # -B: these two import engine.py and loadout.py straight from extra/, and must leave no .pyc there
   "$PYTHON" -I -B "battle_tests/$name.py" . >"$OUT/$name.txt" 2>&1
