@@ -43,7 +43,7 @@ from ..models import (
     retired,
     role_of,
 )
-from . import battle_rules, presets, seasons, sessions
+from . import battle_rules, presets, seasons, sessions, tournaments
 from . import info as battle_info
 from .arguments import (
     CharacterTransform,
@@ -655,6 +655,73 @@ class Battle(commands.GroupCog):
         for old, text in closed:
             await self._strike_plan(old, text)
 
+    async def open_tournament_plan(
+        self, player1: Player, player2: Player, channel, deck_size: int, match_id: int
+    ) -> tuple[BattleSession | None, list[int]]:
+        """
+        Open the plan of a tournament match where `channel` is, with no command behind it.
+
+        Returns the plan, or None and the players who cannot be put in one: they are in a battle that has
+        started, which is theirs to finish. A plan they had open and had not started is closed for them.
+        """
+        both = (player1.pk, player2.pk)
+        closed: list[BattleSession] = []
+        busy: list[int] = []
+        session = None
+        async with self._starting:
+            open_sessions = BattleSession.objects.filter(
+                Q(player1__in=both) | Q(player2__in=both), status__in=sessions.OPEN
+            )
+            async for old in open_sessions:
+                mine = [pk for pk in both if pk in (old.player1_id, old.player2_id)]
+                casual_plan = old.status == BattleSessionStatus.PROPOSED and not old.state.get("tournament_match")
+                if casual_plan and await sessions.acancel(old.pk, only=(BattleSessionStatus.PROPOSED,)) is not None:
+                    closed.append(old)
+                else:
+                    busy += mine
+            if not busy:
+                session = await BattleSession.objects.acreate(
+                    channel_id=channel.id,
+                    player1=player1,
+                    player2=player2,
+                    wager_amount=0,
+                    status=BattleSessionStatus.PROPOSED,
+                    state={
+                        "deck_size": deck_size,
+                        "rules": {},
+                        "p1_balls": [],
+                        "p2_balls": [],
+                        "p1_ready": False,
+                        "p2_ready": False,
+                        "tournament_match": match_id,
+                    },
+                )
+        for old in closed:
+            await self._strike_plan(old, "Closed: a tournament match of one of its players is starting.")
+        if session is None:
+            return None, sorted(set(busy))
+        name1 = await player_name(self.bot, player1.discord_id)
+        name2 = await player_name(self.bot, player2.discord_id)
+        view = BattleProposalView(session.pk, player1.discord_id, player2.discord_id)
+        self._proposals[session.pk] = view
+        sent = await channel.send(
+            f"<@{player1.discord_id}> <@{player2.discord_id}> your match is open: build your deck with "
+            "`/battle add` and press **Ready**.",
+            embed=self.proposal_embed(session, name1, name2),
+            view=view,
+        )
+        async with self._lock(session.pk):
+            fresh = await self._fetch(session.pk)
+            if fresh is not None:
+                fresh.state["message_id"] = sent.id
+                await self._save(fresh)
+                session = fresh
+        return session, []
+
+    async def close_tournament_plan(self, session_id: int) -> None:
+        """Close the plan of a tournament match nobody will play: its tournament has settled it."""
+        await self._cancel_plan(session_id, by_tournament=True)
+
     async def _in_the_way(
         self, author: Player, opponent: Player, opponent_mention: str
     ) -> tuple[str | None, list[tuple[BattleSession, str]]]:
@@ -674,8 +741,9 @@ class Battle(commands.GroupCog):
             Q(player1__in=(author, opponent)) | Q(player2__in=(author, opponent)), status__in=sessions.OPEN
         )
         async for session in open_sessions:
-            proposed = session.status == BattleSessionStatus.PROPOSED
             state = session.state
+            # the plan of a tournament match is nobody's to close: its tournament does, in its own time
+            proposed = session.status == BattleSessionStatus.PROPOSED and not state.get("tournament_match")
             if proposed and session.updated_at < stale_before:
                 closing.append((session, "This battle plan sat untouched for too long and was closed."))
             elif (
@@ -1087,6 +1155,8 @@ class Battle(commands.GroupCog):
         if session.status == BattleSessionStatus.PROPOSED:
             refused = await self._cancel_plan(session.pk)
             done = "The battle has been cancelled."
+            await interaction.followup.send(refused or done, ephemeral=True)
+            return
         else:
             refused = await self._forfeit(session.pk, interaction.user.id)
             done = "You forfeited the battle."
@@ -1508,7 +1578,11 @@ class Battle(commands.GroupCog):
             await self._show_turn(session, battle_settings, None, interaction)
 
     async def _cancel_plan(
-        self, session_id: int, interaction: discord.Interaction["BallsDexBot"] | None = None
+        self,
+        session_id: int,
+        interaction: discord.Interaction["BallsDexBot"] | None = None,
+        *,
+        by_tournament: bool = False,
     ) -> str | None:
         """
         Close a battle that has not started. `interaction` is the click on its Cancel button, when that is
@@ -1516,6 +1590,11 @@ class Battle(commands.GroupCog):
         """
         async with self._lock(session_id):
             session = await self._fetch(session_id)
+            if session is not None and session.state.get("tournament_match") and not by_tournament:
+                return (
+                    "This is a tournament match: it cannot be cancelled. A player who is not ready in time "
+                    "forfeits it."
+                )
             if session is None or await sessions.acancel(session_id, only=(BattleSessionStatus.PROPOSED,)) is None:
                 return "This battle is no longer available."
             self._forget(session_id)
@@ -1968,6 +2047,12 @@ class Battle(commands.GroupCog):
         # still running: the second of two final blows finds it finished and stops here
         if not await sessions.aclose(session.pk, state, winner_player.pk, earnings):
             return False
+        if state.get("tournament_match"):
+            try:
+                await tournaments.record_result(state["tournament_match"], winner_player.pk)
+            except Exception:
+                # the tournament reads the record of the battle on its next round of checks
+                log.exception("Could not tell its tournament that battle %s is over", session.pk)
         session.status = BattleSessionStatus.FINISHED
         board = board or await self._board(session)
         self._forget(session.pk)

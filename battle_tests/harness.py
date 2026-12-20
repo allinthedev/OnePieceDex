@@ -358,6 +358,23 @@ class FakeChannel:
         self.messages: dict[int, FakeMessage] = {}
         # True makes every new message fail, as in a channel the bot has lost its rights in
         self.broken = False
+        self.name = ""
+        self.threads: list["FakeChannel"] = []
+
+    async def create_thread(self, *, name: str, **kwargs) -> "FakeChannel":
+        """A thread is a channel of its own, which the bot finds by its id like any other."""
+        await self.world.lag()
+        if self.broken:
+            raise forbidden()
+        thread = FakeChannel(self.world, next(FakeMessage._ids))
+        thread.name = name
+        self.threads.append(thread)
+        self.world.threads[thread.id] = thread
+        return thread
+
+    def texts(self) -> list[str]:
+        """What was written here, oldest first."""
+        return [message.content or "" for message in self.messages.values()]
 
     async def fetch_message(self, message_id: int) -> FakeMessage:
         message = self.messages.get(message_id)
@@ -447,8 +464,9 @@ class FakeInteraction:
         self.world = world
         self.client = world.bot
         self.user = user
-        self.channel = world.channel
-        self.channel_id = world.channel.id
+        # a click happens where its message is, which for a tournament match is a thread
+        self.channel = message.channel if message is not None else world.channel
+        self.channel_id = self.channel.id
         self.guild_id = GUILD_ID
         self.guild = None
         self.message = message
@@ -517,6 +535,7 @@ class FakeBot:
         self.users: dict[int, FakeUser] = {}
         self.cogs: dict[str, object] = {}
         self.unknown_users: set[int] = set()
+        self.views: list[tuple] = []
         # False is the bot at startup, before it has connected; True is a reload of the package
         self.ready = True
 
@@ -539,7 +558,16 @@ class FakeBot:
         return user
 
     def get_channel(self, id: int):
-        return self.world.channel if id == self.world.channel.id else None
+        return self.world.channel if id == self.world.channel.id else self.world.threads.get(id)
+
+    async def fetch_channel(self, id: int):
+        channel = self.get_channel(id)
+        if channel is None:
+            raise not_found()
+        return channel
+
+    def add_view(self, view, *, message_id=None):
+        self.views.append((view, message_id))
 
     def get_cog(self, name: str):
         return self.cogs.get(name)
@@ -631,6 +659,7 @@ class World:
         self.base = ID_ROOT + block * 1000
         self.store = FakeStore(self)
         self.bot = FakeBot(self)
+        self.threads: dict[int, FakeChannel] = {}
         self.channel = FakeChannel(self, self.base + 900)
         self.cog = cog.Battle(self.bot)
         self.bot.cogs["Battle"] = self.cog

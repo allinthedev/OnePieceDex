@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 
 from . import sessions
 from .cog import Battle
+from .tournaments import Tournaments
 
 if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
@@ -47,3 +48,4 @@ async def setup(bot: "BallsDexBot"):
     else:
         await _refund_orphaned_sessions()
     await bot.add_cog(cog)
+    await bot.add_cog(Tournaments(bot))

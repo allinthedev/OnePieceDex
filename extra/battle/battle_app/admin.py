@@ -24,12 +24,17 @@ from .models import (
     BattleSession,
     BattleSettings,
     BattleSpecialBonus,
+    BattleTournament,
+    BattleTournamentEntry,
+    BattleTournamentMatch,
+    BattleTournamentReward,
     Buff,
     EquipAffinity,
     EquipResistance,
     GroupMatchup,
     Matchup,
     PlayerBattleItem,
+    TournamentStatus,
 )
 
 if TYPE_CHECKING:
@@ -566,3 +571,100 @@ class BattlePresetAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request: "HttpRequest", obj: BattlePreset | None = None) -> bool:
         return False
+
+
+class BattleTournamentRewardInline(admin.TabularInline):
+    model = BattleTournamentReward
+    extra = 0
+    autocomplete_fields = ("ball", "special")
+    fields = ("place", "berries", "pass_currency", "war_points", "ball", "special", "amount")
+    verbose_name = "prize"
+    verbose_name_plural = (
+        "Prizes: one line per place, and several lines for one place if need be. Everything filled on a "
+        "line is given: berries, pass currency, crew war points and a card, with or without a special."
+    )
+
+
+class BattleTournamentEntryInline(admin.TabularInline):
+    model = BattleTournamentEntry
+    extra = 0
+    autocomplete_fields = ("player",)
+    fields = ("player", "joined_at", "place")
+    readonly_fields = ("joined_at", "place")
+    verbose_name = "player"
+    verbose_name_plural = "Players: whoever pressed Join. A player can be added or taken out here until the start."
+
+
+class BattleTournamentMatchInline(admin.TabularInline):
+    model = BattleTournamentMatch
+    extra = 0
+    can_delete = False
+    fields = ("round", "position", "player1", "player2", "winner", "status", "note", "deadline")
+    readonly_fields = fields
+    verbose_name = "match"
+    verbose_name_plural = "Bracket: written by the bot as the tournament is played."
+
+    def has_add_permission(self, request, obj=None) -> bool:
+        return False
+
+
+@admin.register(BattleTournament)
+class BattleTournamentAdmin(admin.ModelAdmin):
+    """
+    A knockout tournament the bot runs by itself: fill this page, tick Enabled, and it is announced, drawn,
+    played and paid at the dates given.
+    """
+
+    list_display = ("name", "enabled", "announce_at", "starts_at", "status", "players", "winner")
+    list_editable = ("enabled",)
+    list_filter = ("status", "enabled")
+    search_fields = ("name", "description")
+    autocomplete_fields = ("event_pass",)
+    readonly_fields = ("status", "winner", "players")
+    inlines = [BattleTournamentRewardInline, BattleTournamentEntryInline, BattleTournamentMatchInline]
+    fieldsets = [
+        (
+            None,
+            {
+                "description": "The bot posts the announcement in the channel at the first date, with a "
+                "<b>Join</b> and a <b>Leave</b> button. At the second date registration closes, the bracket "
+                "is drawn at random and each match gets its own thread with a battle plan in it. Winners "
+                "meet in the next round until one is left. With an odd number of players one goes through "
+                "without a match.",
+                "fields": ["name", "description", "enabled", "channel_id", "announce_at", "starts_at"],
+            },
+        ),
+        (
+            "Matches",
+            {
+                "description": "A player who has not pressed Ready when the time is up forfeits: the one "
+                "who was ready goes through, or failing that the only one who put a character in. If "
+                "neither stands out, both are out. A match is an ordinary battle: the season running, the "
+                "turn clock and the daily battle reward all apply. It cannot be cancelled by its players.",
+                "fields": ["deck_size", "pick_minutes", "max_players"],
+            },
+        ),
+        (
+            "Prizes",
+            {
+                "description": "Paid when the last match is over, once. Crew war points go to players who "
+                "are in a crew while a crew war is running, and are skipped otherwise.",
+                "fields": ["event_pass"],
+            },
+        ),
+        ("Where it stands", {"fields": ["status", "players", "winner"]}),
+    ]
+
+    @admin.display(description="Players")
+    def players(self, obj: BattleTournament | None) -> str:
+        if obj is None or obj.pk is None:
+            return "Not saved yet."
+        count = obj.entries.count()
+        return f"{count} / {obj.max_players}" if obj.max_players else str(count)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None and obj.status not in (TournamentStatus.DRAFT, TournamentStatus.ANNOUNCED):
+            # played or being played: its dates and its rules no longer move
+            fields += ["channel_id", "announce_at", "starts_at", "deck_size", "max_players"]
+        return fields

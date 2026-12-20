@@ -1375,3 +1375,205 @@ class BattlePreset(models.Model):
 
     def __str__(self) -> str:
         return f"{self.name} (player {self.player_id})"
+
+
+# -- tournaments --------------------------------------------------------------------------------------------
+
+
+class TournamentStatus(models.TextChoices):
+    DRAFT = "draft", "Not announced yet"
+    ANNOUNCED = "announced", "Open for registration"
+    RUNNING = "running", "Being played"
+    FINISHED = "finished", "Over"
+    CANCELLED = "cancelled", "Called off"
+
+
+class TournamentPlace(models.IntegerChoices):
+    WINNER = 1, "The winner"
+    FINALIST = 2, "The finalist (lost the final)"
+    SEMI_FINALISTS = 4, "The semi-finalists (lost a semi-final)"
+    EVERYONE = 0, "Everyone who was in the bracket"
+
+
+class TournamentMatchStatus(models.TextChoices):
+    PENDING = "pending", "Waiting for its battle to open"
+    OPEN = "open", "Being played"
+    DONE = "done", "Over"
+
+
+class BattleTournament(models.Model):
+    """
+    A knockout tournament the bot runs by itself: announced at one date with a Join button, drawn and
+    played at another, one thread per match, and paid when the last match is over.
+    """
+
+    name = models.CharField(max_length=64)
+    description = models.TextField(blank=True, help_text="Shown in the announcement, under the name.")
+    enabled = models.BooleanField(
+        default=False, help_text="Nothing is announced or started while this is off. Tick it once all is set."
+    )
+    channel_id = models.BigIntegerField(
+        verbose_name="channel id",
+        help_text="The text channel the announcement goes in. The threads of the matches are opened in it.",
+    )
+    announce_at = models.DateTimeField(
+        verbose_name="announced at", help_text="When the announcement is posted, with its Join and Leave buttons."
+    )
+    starts_at = models.DateTimeField(
+        help_text="When registration closes, the bracket is drawn and the first matches open."
+    )
+    deck_size = models.PositiveSmallIntegerField(
+        default=3, validators=[MinValueValidator(1)], help_text="Characters per deck in every match."
+    )
+    max_players = models.PositiveIntegerField(default=0, help_text="0 for no limit.")
+    pick_minutes = models.PositiveSmallIntegerField(
+        default=10,
+        validators=[MinValueValidator(1)],
+        verbose_name="minutes to get ready",
+        help_text="From the opening of a match: a player who has not pressed Ready by then forfeits.",
+    )
+    event_pass = models.ForeignKey(
+        "eventpass_app.EventPass",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Only needed when a reward pays pass currency: the pass whose currency it is.",
+    )
+    status = models.CharField(max_length=16, choices=TournamentStatus.choices, default=TournamentStatus.DRAFT)
+    message_id = models.BigIntegerField(null=True, blank=True, editable=False)
+    round = models.PositiveSmallIntegerField(default=0, editable=False)
+    winner = models.ForeignKey(Player, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    finished_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    class Meta:
+        managed = True
+        db_table = "battletournament"
+        ordering = ["-starts_at"]
+        verbose_name = "tournament"
+
+    def __str__(self) -> str:
+        return self.name
+
+    def clean(self):
+        if self.announce_at and self.starts_at and self.announce_at > self.starts_at:
+            raise ValidationError({"starts_at": "A tournament starts after it has been announced."})
+
+
+class BattleTournamentReward(models.Model):
+    """What one place of a tournament pays. Every kind of prize on a line is given, all at once."""
+
+    tournament = models.ForeignKey(BattleTournament, on_delete=models.CASCADE, related_name="rewards")
+    place = models.PositiveSmallIntegerField(choices=TournamentPlace.choices, default=TournamentPlace.WINNER)
+    berries = models.PositiveBigIntegerField(default=0)
+    pass_currency = models.PositiveIntegerField(
+        default=0, help_text="Of the pass named on the tournament."
+    )
+    war_points = models.PositiveIntegerField(
+        default=0,
+        verbose_name="crew war points",
+        help_text="Given if a crew war is running and the player is in a crew when the tournament ends.",
+    )
+    ball = models.ForeignKey(
+        Ball,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="card",
+        help_text="A card of this treasure, created for the player.",
+    )
+    special = models.ForeignKey(
+        Special,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The special that card wears. Empty for a plain one.",
+    )
+    amount = models.PositiveSmallIntegerField(
+        default=1, validators=[MinValueValidator(1)], verbose_name="copies", help_text="How many of that card."
+    )
+
+    class Meta:
+        managed = True
+        db_table = "battletournamentreward"
+        ordering = ["place", "pk"]
+
+    def __str__(self) -> str:
+        return f"{self.get_place_display()} of {self.tournament}"
+
+    def clean(self):
+        if self.special_id and not self.ball_id:
+            raise ValidationError({"special": "A special needs the card that wears it."})
+
+
+class BattleTournamentEntry(models.Model):
+    """A player who pressed Join. `place` is written when the tournament ends."""
+
+    tournament = models.ForeignKey(BattleTournament, on_delete=models.CASCADE, related_name="entries")
+    player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="+")
+    joined_at = models.DateTimeField(auto_now_add=True)
+    place = models.PositiveSmallIntegerField(null=True, blank=True)
+
+    class Meta:
+        managed = True
+        db_table = "battletournamententry"
+        ordering = ["joined_at", "pk"]
+        verbose_name_plural = "entries"
+        constraints = [
+            models.UniqueConstraint(fields=("tournament", "player"), name="battletournamententry_once"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.player} in {self.tournament}"
+
+
+class BattleTournamentMatch(models.Model):
+    """One match of a bracket. No second player is a bye: its only player goes through."""
+
+    tournament = models.ForeignKey(BattleTournament, on_delete=models.CASCADE, related_name="matches")
+    round = models.PositiveSmallIntegerField()
+    position = models.PositiveSmallIntegerField()
+    player1 = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="+")
+    player2 = models.ForeignKey(Player, on_delete=models.CASCADE, null=True, blank=True, related_name="+")
+    winner = models.ForeignKey(Player, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    status = models.CharField(
+        max_length=16, choices=TournamentMatchStatus.choices, default=TournamentMatchStatus.PENDING
+    )
+    thread_id = models.BigIntegerField(null=True, blank=True)
+    # a plain id: battles are swept away with their players, and a match must outlive its battle
+    session_id = models.BigIntegerField(null=True, blank=True)
+    deadline = models.DateTimeField(null=True, blank=True)
+    note = models.CharField(max_length=128, blank=True)
+
+    class Meta:
+        managed = True
+        db_table = "battletournamentmatch"
+        ordering = ["round", "position"]
+        verbose_name_plural = "matches"
+        constraints = [
+            models.UniqueConstraint(fields=("tournament", "round", "position"), name="battletournamentmatch_slot"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.tournament} · round {self.round} · match {self.position + 1}"
+
+
+class BattleTournamentPayout(models.Model):
+    """A reward line handed to a player. It exists so that nothing is ever paid twice."""
+
+    reward = models.ForeignKey(BattleTournamentReward, on_delete=models.CASCADE, related_name="payouts")
+    player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="+")
+    summary = models.CharField(max_length=256, blank=True)
+    paid_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = True
+        db_table = "battletournamentpayout"
+        constraints = [
+            models.UniqueConstraint(fields=("reward", "player"), name="battletournamentpayout_once"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.reward} to {self.player}"
