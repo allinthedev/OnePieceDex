@@ -29,7 +29,8 @@ from auction_house_app.models import (
 from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils.buttons import ConfirmChoiceView
 from ballsdex.core.utils.menus.old import FieldPageSource, Pages
-from ballsdex.core.utils.transformers import BallEnabledTransform, BallInstanceTransform
+from ballsdex.core.utils.short_numbers import ShortAmount
+from ballsdex.core.utils.transformers import BallInstanceTransform, BallObtainableTransform
 from ballsdex.core.utils.utils import can_mention
 from bd_models.models import BallInstance, GuildConfig, Player
 from settings.models import settings
@@ -231,7 +232,7 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
         self,
         interaction: discord.Interaction["BallsDexBot"],
         countryball: BallInstanceTransform,
-        price: app_commands.Range[int, 1],
+        price: app_commands.Transform[int, ShortAmount(1)],
         hours: app_commands.Range[int, 0, 72] = 0,
         minutes: app_commands.Range[int, 0, 59] = 0,
     ):
@@ -419,7 +420,7 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
     async def browse(
         self,
         interaction: discord.Interaction["BallsDexBot"],
-        treasure: BallEnabledTransform | None = None,
+        treasure: BallObtainableTransform | None = None,
         sort: app_commands.Choice[str] | None = None,
     ):
         """
@@ -481,7 +482,10 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
     @app_commands.command(name="bid")
     @app_commands.rename(listing_id="listing")
     async def bid(
-        self, interaction: discord.Interaction["BallsDexBot"], listing_id: int, amount: app_commands.Range[int, 1]
+        self,
+        interaction: discord.Interaction["BallsDexBot"],
+        listing_id: int,
+        amount: app_commands.Transform[int, ShortAmount(1)],
     ):
         """
         Bid on a treasure listed on Buggy's Auction House. Your coins are held until the seller decides.
@@ -765,6 +769,17 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
             won_context = EventContext(instances=[instance], price=offer.amount, server_id=listing.server_id)
             winner_id = offer.buyer_id
             transaction.on_commit(lambda: bus.dispatch_soon(winner_id, Event.AUCTION_WON, context=won_context))
+            # the other side of the same sale: listing a treasure is free, selling one is not, so the seller
+            # gets an event of their own rather than sharing the buyer's
+            sold_context = EventContext(
+                instances=[instance],
+                price=offer.amount,
+                amount=offer.amount,
+                partner_discord_id=offer.buyer.discord_id,
+                server_id=listing.server_id,
+            )
+            seller_id = listing.seller_id
+            transaction.on_commit(lambda: bus.dispatch_soon(seller_id, Event.AUCTION_SOLD, context=sold_context))
 
             others = AuctionOffer.objects.filter(listing=listing, status=AuctionOffer.Status.PENDING).exclude(
                 pk=offer.pk
@@ -816,7 +831,7 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
     async def shop(
         self,
         interaction: discord.Interaction["BallsDexBot"],
-        treasure: BallEnabledTransform | None = None,
+        treasure: BallObtainableTransform | None = None,
         sort: app_commands.Choice[str] | None = None,
     ):
         """
@@ -988,11 +1003,11 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
         self,
         interaction: discord.Interaction["BallsDexBot"],
         title: app_commands.Range[str, 1, 100],
-        starting_bid: app_commands.Range[int, 1],
+        starting_bid: app_commands.Transform[int, ShortAmount(1)],
         channel: discord.TextChannel,
         duration_hours: app_commands.Range[int, 0, 168] = 0,
         duration_minutes: app_commands.Range[int, 0, 59] = 0,
-        min_bid_increment: app_commands.Range[int, 1] = 1,
+        min_bid_increment: app_commands.Transform[int, ShortAmount(1)] = 1,
     ):
         """
         Start a Featured Auction (mod/admin only) — add items to it with /auction featured additem.

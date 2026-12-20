@@ -171,6 +171,7 @@ class CurrencySettingsAdmin(admin.ModelAdmin):
 class DailyBonusRoleInline(admin.TabularInline):
     model = DailyBonusRole
     extra = 1
+    fields = ("role_id", "bonus_amount", "pass_currency_amount")
 
 
 @admin.register(DailyBonusServer)

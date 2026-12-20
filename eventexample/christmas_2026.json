@@ -1,0 +1,1674 @@
+{
+  "name": "Christmas 2026",
+  "emoji": "🎄",
+  "description": "Snow on the deck, a calendar on the mast, a parcel with your name on it and a war between the crews. Six steps, close to a hundred and twenty quests, and a month of snowflakes to spend before the sleigh leaves on the 26th.",
+  "colour": "#C8102E",
+  "starts_at": "2026-12-01T00:01:00Z",
+  "ends_at": "2026-12-26T23:59:00Z",
+  "claim_until": "2027-01-05T23:59:00Z",
+  "position": 0,
+  "card_special": "Christmas 2026",
+  "currency_name": "Snowflakes",
+  "currency_emoji": "❄️",
+  "daily_currency": 10,
+  "final_reward": {
+    "cards": [
+      "Edward Newgate (Whitebeard)"
+    ],
+    "currency": 300,
+    "berries": 30000
+  },
+  "final_message": "Every step climbed, every door opened, every crew fed. The old man with the white beard came down the chimney himself. Merry Christmas, and mind the ice. 🎅",
+  "notes": "Christmas 2026 event pass, 1 to 26 December, claims open until 5 January. 118 quests in six steps. Before it goes live: (1) the Christmas 2026 special needs its artwork and a rarity above 0, or no catch-a-Christmas quest can be done; (2) run scripts/setup_christmas_2026.py, which creates what the quests lean on: the Christmas shop (boosts and Christmas cards, sold for snowflakes), the advent calendar, the Winter War, the wanted posters and the hunt; (3) the same special has to be picked in the Secret Santa and the sleigh in the admin. The pass loads as a DRAFT: only staff see it on /pass view until it is set Active. How it is built: the first step is a tour of the commands and pays almost nothing. Steps 1 and 2 ask for the step before; steps 3 to 5 open on a date once enough quests are done (20, 34, 48), so that a feature that is not running (no war, no hunt, no boss) can never lock a player out of the rest. For the same reason only the quests a player can always do alone are mandatory: catching, the calendar, the daily claim, favourites, being in a crew. Everything that needs a feature, a partner or luck is optional and pays more. Eleven quests are hidden and never count towards a step. Two come back every day and one every week. Snowflakes handed out: about 2100 on the mandatory path with the daily claim, up to about 6780 for a player who does everything every day, against shop prices from 60 to 2500. Advent catch-up counts towards the door quests, except Every Door on Its Day, which asks for 20 doors opened on their own day and is optional for that reason. The step 5 reward is a choice of one legend among three; the player picks it on /pass view, whenever they want before the claims close. Battles: sixteen quests ask something of the battle itself, with the conditions a battle quest can carry: a character that has to be in the deck (The Reindeer Fights), a team made up entirely of one group (The Whole Crew Fights), the rarity of the whole team in both directions (Common Folk, every rarity at 100 or above; Only the Finest, every rarity at 20 or below), the size of the deck (Snowball Duel, One Against All), a deck rarer than one's own on average (David in the Snow), no heal and no item of the battle shop (No Doctor in the House, Three Against the Storm), a wager (Stakes on Ice), different opponents (Different Snowmen, Seven Snowmen), Capacities used (A Capacity for Trouble, Capacity Crowd) and the battle season (Fighting Season, Blessed by the Season). All of them are optional or hidden: a battle needs somebody to fight, and the two about the season only move while the staff run a battle season. Rarity runs backwards, a lower number is a rarer treasure, and every description that names a rarity says so. Four more optional quests use types the pass left aside: A Little Sharper (augment), Sold! (auction_sold), Seven Parcels (pack_streak) and Frozen Assets (catch_currency).",
+  "tiers": [
+    {
+      "name": "Deck the Deck",
+      "emoji": "🎀",
+      "description": "Before the snow: one look at every command this month is played with. Nothing here takes more than a minute.",
+      "reward": {
+        "cards": [
+          "Wapol"
+        ],
+        "currency": 30,
+        "berries": 1000
+      },
+      "announce": "public",
+      "completion_message": "You know your way around the ship. Wapol came aboard and is already eating the decorations. 🎀",
+      "quests": [
+        {
+          "name": "Read the Notice",
+          "emoji": "📜",
+          "description": "Everything this month is on one page: open it with /pass view.",
+          "type": "command",
+          "command": "pass view",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "Pocket Money",
+          "emoji": "🪙",
+          "description": "Berries every day, and ten snowflakes on top while the snow lasts: /berry daily.",
+          "type": "command",
+          "command": "berry daily",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "Count Your Flakes",
+          "emoji": "❄️",
+          "description": "Snowflakes are the money of the month. See how many you hold with /shop balance.",
+          "type": "command",
+          "command": "shop balance",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "The Calendar on the Mast",
+          "emoji": "🗓️",
+          "description": "Somebody nailed an advent calendar to the mast. Look at it: /advent view.",
+          "type": "command",
+          "command": "advent view",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "Window Shopping",
+          "emoji": "🛍️",
+          "description": "The Christmas shop takes snowflakes and nothing else. Browse it with /merchant global shop.",
+          "type": "command",
+          "command": "merchant global shop",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "Know Your Flags",
+          "emoji": "🏴‍☠️",
+          "description": "Crews go to war this month. Meet them with /crew info.",
+          "type": "command",
+          "command": "crew info",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "A Look at the Sleigh",
+          "emoji": "🛷",
+          "description": "It will not fly until the crews have filled it. See how full it is: /sleigh view.",
+          "type": "command",
+          "command": "sleigh view",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "Mind the Gaps",
+          "emoji": "🧭",
+          "description": "What are you still missing? /treasures completion knows.",
+          "type": "command",
+          "command": "treasures completion",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "Stones in the Snow",
+          "emoji": "🗿",
+          "description": "Poneglyphs turn up in the strangest weather. Check on the hunt with /hunt.",
+          "type": "command",
+          "command": "hunt",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "The War Board",
+          "emoji": "⚔️",
+          "description": "The table every crew is looking at: /crew war.",
+          "type": "command",
+          "command": "crew war",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "The Recipe Book",
+          "emoji": "📖",
+          "description": "Collector cards are crafted, not caught. /collector list shows the recipes.",
+          "type": "command",
+          "command": "collector list",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "Who Hits Hardest",
+          "emoji": "🥊",
+          "description": "Battles have a table too: /battle leaderboard.",
+          "type": "command",
+          "command": "battle leaderboard",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "The First Snow",
+      "emoji": "🌨️",
+      "description": "The sea goes quiet, the rigging goes white. Open a door, catch what falls, and put your name on Santa's list.",
+      "locked_message": "Finish Deck the Deck first: it is only a look at the commands.",
+      "reward": {
+        "cards": [
+          "Dr. Kureha",
+          "Doctor Hiriluk"
+        ],
+        "currency": 50,
+        "berries": 3000
+      },
+      "announce": "public",
+      "completion_message": "The first snow has settled, and Drum's two doctors are arguing in your sick bay. ❄️",
+      "requirements": [
+        "finish_previous"
+      ],
+      "quests": [
+        {
+          "name": "The First Door",
+          "emoji": "🚪",
+          "description": "One door a day, no peeking. Open today's with /advent open.",
+          "type": "advent_open",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 15
+          }
+        },
+        {
+          "name": "Snow Patrol",
+          "emoji": "🔭",
+          "description": "Somebody has to keep watch in this weather. Catch 25 treasures.",
+          "type": "catch",
+          "goal": 25,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20,
+            "berries": 1500
+          }
+        },
+        {
+          "name": "Something in the Snow",
+          "emoji": "🎁",
+          "description": "It is not a seagull. Catch a Christmas 2026 treasure.",
+          "type": "catch",
+          "special": "Christmas 2026",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Miss Merry Christmas (Drophy)"
+            ],
+            "currency": 20
+          }
+        },
+        {
+          "name": "Five in a Row",
+          "emoji": "🔥",
+          "description": "Claim your daily berries five days running. The fire must not go out.",
+          "type": "currency_streak",
+          "goal": 5,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 25
+          }
+        },
+        {
+          "name": "Keep Them Close",
+          "emoji": "⭐",
+          "description": "Mark three treasures as favourites: nobody trades those away by accident.",
+          "type": "favorite",
+          "goal": 3,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 10
+          }
+        },
+        {
+          "name": "Free Wrapping",
+          "emoji": "🎀",
+          "description": "The daily pack costs nothing. Open three of them with /pack daily.",
+          "type": "command",
+          "command": "pack daily",
+          "goal": 3,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 15
+          }
+        },
+        {
+          "name": "On the List",
+          "emoji": "📝",
+          "description": "Sign up for the Secret Santa with /santa join. Somebody will be wrapping for you.",
+          "type": "santa_join",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20
+          }
+        },
+        {
+          "name": "Dear Santa",
+          "emoji": "✉️",
+          "description": "Fill three lines of your wishlist with /santa wish, or expect socks.",
+          "type": "santa_wish",
+          "goal": 3,
+          "after": [
+            "On the List"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20
+          }
+        },
+        {
+          "name": "Load the Sleigh",
+          "emoji": "🛷",
+          "description": "Three treasures into the sleigh with /sleigh give. It counts for your crew.",
+          "type": "sleigh_give",
+          "goal": 3,
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Mogu Mogu no Mi (Mole Mole)"
+            ],
+            "currency": 20
+          }
+        },
+        {
+          "name": "A Friend for the Cold",
+          "emoji": "🧣",
+          "description": "Nobody should spend December alone. Add a friend.",
+          "type": "friend",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 15
+          }
+        },
+        {
+          "name": "Your Name on the Tag",
+          "emoji": "🏷️",
+          "description": "One treasure has been drawn for you and for nobody else. Catch it.",
+          "type": "catch",
+          "group": "Characters",
+          "min_rarity": 140,
+          "draw_treasure": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30,
+            "berries": 2000
+          }
+        },
+        {
+          "name": "First Snowball",
+          "emoji": "☃️",
+          "description": "Take part in a battle, win or lose. Snowballs count.",
+          "type": "battle_played",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 15
+          }
+        },
+        {
+          "name": "A Vote for Santa",
+          "emoji": "🗳️",
+          "description": "Vote for the dex on Top.gg with /vote. Every day, if you like.",
+          "type": "vote",
+          "reset": "daily",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5
+          }
+        },
+        {
+          "name": "Shovel the Deck",
+          "emoji": "🧹",
+          "description": "Ten treasures caught today keeps the deck clear. Comes back every day.",
+          "type": "catch",
+          "goal": 10,
+          "reset": "daily",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 5,
+            "berries": 300
+          }
+        },
+        {
+          "name": "Snowball Duel",
+          "emoji": "🤾",
+          "description": "Take part in a battle with a deck of three characters or fewer. A small team throws just as hard.",
+          "type": "battle_played",
+          "max_deck_size": 3,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20
+          }
+        },
+        {
+          "name": "Blizzard Runner",
+          "emoji": "🌬️",
+          "description": "",
+          "type": "catch",
+          "goal": 5,
+          "max_catch_seconds": 7,
+          "hidden": true,
+          "completion_message": "Five catches in under seven seconds each. Faster than the snow.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40
+          }
+        }
+      ]
+    },
+    {
+      "name": "Drum Kingdom",
+      "emoji": "🏔️",
+      "description": "An island of snow, a castle on a mountain and a doctor who shoots at visitors. Climb it, find a crew on the way up, and spend your first snowflakes.",
+      "locked_message": "Drum Kingdom opens on the 5th, once The First Snow is finished.",
+      "reward": {
+        "cards": [
+          "Tony Tony Chopper"
+        ],
+        "currency": 80,
+        "berries": 6000
+      },
+      "announce": "public",
+      "completion_message": "The drum mountains are behind you, and a reindeer with a blue nose walks down with you. 🦌",
+      "requirements": [
+        "finish_previous",
+        {
+          "date": "2026-12-05T00:01:00Z"
+        }
+      ],
+      "quests": [
+        {
+          "name": "Drum Rock Climb",
+          "emoji": "🥁",
+          "description": "Straight up, no ropes: catch 60 treasures.",
+          "type": "catch",
+          "goal": 60,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30,
+            "berries": 3000
+          }
+        },
+        {
+          "name": "Snowstorm",
+          "emoji": "🌨️",
+          "description": "They come down thick up here. Catch 3 Christmas 2026 treasures.",
+          "type": "catch",
+          "goal": 3,
+          "special": "Christmas 2026",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Dalton"
+            ],
+            "currency": 25
+          }
+        },
+        {
+          "name": "Eight Doors Down",
+          "emoji": "🚪",
+          "description": "Keep at the calendar: 8 doors open in all.",
+          "type": "advent_open",
+          "goal": 8,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40
+          }
+        },
+        {
+          "name": "Ten Favourites",
+          "emoji": "💝",
+          "description": "Have ten favourites at the same time. The ones you would never give up.",
+          "type": "own_favorites",
+          "goal": 10,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Iceburg"
+            ],
+            "currency": 20
+          }
+        },
+        {
+          "name": "The Quack Doctor",
+          "emoji": "🌸",
+          "description": "He wanted the whole country to see cherry blossoms. Catch Doctor Hiriluk.",
+          "type": "catch",
+          "ball": "Doctor Hiriluk",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20,
+            "berries": 4000
+          }
+        },
+        {
+          "name": "Join a Crew",
+          "emoji": "🏴‍☠️",
+          "description": "A war is coming and nobody fights it alone. Pick your flag.",
+          "type": "in_crew",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 25
+          }
+        },
+        {
+          "name": "Shopping Trip",
+          "emoji": "🛍️",
+          "description": "Snowflakes are for spending: buy something from the Christmas shop with /merchant global buy.",
+          "type": "event_shop_buy",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20,
+            "berries": 2000
+          }
+        },
+        {
+          "name": "The Castle Stone",
+          "emoji": "🗿",
+          "description": "Hand in the set a poneglyph asks for and claim your first stone.",
+          "type": "hunt_stone",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Bison"
+            ],
+            "currency": 30
+          }
+        },
+        {
+          "name": "Trade Winds",
+          "emoji": "🤝",
+          "description": "Trade with three different players. The same friend three times is one player.",
+          "type": "trade_partners",
+          "goal": 3,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30,
+            "berries": 2500
+          }
+        },
+        {
+          "name": "Secret Helpers",
+          "emoji": "🎅",
+          "description": "Give treasures to three different players.",
+          "type": "give_partners",
+          "goal": 3,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 25,
+            "berries": 2000
+          }
+        },
+        {
+          "name": "Chopper's Medicine",
+          "emoji": "💊",
+          "description": "Mix a remedy: claim a collector card with /collector claim.",
+          "type": "craft",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30,
+            "berries": 3000
+          }
+        },
+        {
+          "name": "Snowball Fight",
+          "emoji": "☃️",
+          "description": "Win two battles.",
+          "type": "battle_win",
+          "goal": 2,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30,
+            "berries": 3000
+          }
+        },
+        {
+          "name": "Monet's Snowfall",
+          "emoji": "❄️",
+          "description": "Eight treasures in the sleigh. The snow harpy is watching you load it.",
+          "type": "sleigh_give",
+          "goal": 8,
+          "after": [
+            "Load the Sleigh"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Monet"
+            ],
+            "currency": 30
+          }
+        },
+        {
+          "name": "The King's Appetite",
+          "emoji": "🍽️",
+          "description": "Wapol eats anything. Sell five treasures to Buggy and call it dinner.",
+          "type": "sell",
+          "goal": 5,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20
+          }
+        },
+        {
+          "name": "Two Trophies",
+          "emoji": "🏅",
+          "description": "Unlock two achievements.",
+          "type": "achievement_unlock",
+          "goal": 2,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 25
+          }
+        },
+        {
+          "name": "Weekly Delivery",
+          "emoji": "📦",
+          "description": "The weekly pack, every week of the event.",
+          "type": "pack_weekly",
+          "reset": "weekly",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20
+          }
+        },
+        {
+          "name": "The Reindeer Fights",
+          "emoji": "🦌",
+          "description": "Win a battle with Tony Tony Chopper in your deck. He is a doctor, not a pet.",
+          "type": "battle_win",
+          "ball": "Tony Tony Chopper",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30,
+            "berries": 3000
+          }
+        },
+        {
+          "name": "No Doctor in the House",
+          "emoji": "🩹",
+          "description": "Win two battles without healing once.",
+          "type": "battle_win",
+          "goal": 2,
+          "max_heals": 0,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30,
+            "berries": 2500
+          }
+        },
+        {
+          "name": "A Capacity for Trouble",
+          "emoji": "✨",
+          "description": "Use a Capacity five times in battle, over as many battles as it takes, won or lost.",
+          "type": "battle_capacity",
+          "goal": 5,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 25
+          }
+        },
+        {
+          "name": "A Little Sharper",
+          "emoji": "🔧",
+          "description": "Augment a treasure with /augment.",
+          "type": "augment",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20
+          }
+        },
+        {
+          "name": "Not a Scratch",
+          "emoji": "🛡️",
+          "description": "",
+          "type": "battle_win",
+          "max_lost": 0,
+          "hidden": true,
+          "completion_message": "A battle won without losing a single character. Forfeits do not count, you earned it.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        },
+        {
+          "name": "Wanted, in This Weather",
+          "emoji": "📌",
+          "description": "",
+          "type": "bounty_claim",
+          "hidden": true,
+          "completion_message": "First to the wanted poster. The whole sea was looking for that one.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 100,
+            "berries": 10000
+          }
+        }
+      ]
+    },
+    {
+      "name": "The Winter War",
+      "emoji": "⚔️",
+      "description": "One week, every crew, one table. Whatever you catch, craft or win scores for the flag you fly. The war opens on the 12th at 19:00 UTC.",
+      "locked_message": "The Winter War opens on the 12th, once you have finished 20 quests.",
+      "reward": {
+        "cards": [
+          "Perona"
+        ],
+        "currency": 100,
+        "berries": 9000
+      },
+      "announce": "public",
+      "completion_message": "The snow on the battlefield has settled. A ghost princess liked how you fought. 👻",
+      "requirements": [
+        {
+          "date": "2026-12-12T00:01:00Z"
+        },
+        {
+          "quests_count": 20
+        }
+      ],
+      "quests": [
+        {
+          "name": "Fly a Flag",
+          "emoji": "🏴‍☠️",
+          "description": "Be in a crew when the war opens. No flag, no points.",
+          "type": "in_crew",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30
+          }
+        },
+        {
+          "name": "Avalanche",
+          "emoji": "🏔️",
+          "description": "Catch 110 treasures. Every one of them scores for your crew during the war.",
+          "type": "catch",
+          "goal": 110,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40,
+            "berries": 5000
+          }
+        },
+        {
+          "name": "Flurry",
+          "emoji": "🌨️",
+          "description": "Catch 6 Christmas 2026 treasures.",
+          "type": "catch",
+          "goal": 6,
+          "special": "Christmas 2026",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Baku Baku no Mi (Munch Munch)"
+            ],
+            "currency": 30
+          }
+        },
+        {
+          "name": "Fourteen Doors",
+          "emoji": "🚪",
+          "description": "Fourteen doors open. More than half the calendar.",
+          "type": "advent_open",
+          "goal": 14,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        },
+        {
+          "name": "Ten Days Running",
+          "emoji": "🔥",
+          "description": "Ten daily claims in a row.",
+          "type": "currency_streak",
+          "goal": 10,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40
+          }
+        },
+        {
+          "name": "For the Flag",
+          "emoji": "🚩",
+          "description": "Score 100 war points for your crew. Catching, crafting, fighting: it all counts.",
+          "type": "crew_points",
+          "measure": "amount",
+          "goal": 100,
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Carrot"
+            ],
+            "currency": 40
+          }
+        },
+        {
+          "name": "War Chest",
+          "emoji": "🧰",
+          "description": "500 war points to your name.",
+          "type": "crew_points",
+          "measure": "amount",
+          "goal": 500,
+          "after": [
+            "For the Flag"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Bepo"
+            ],
+            "currency": 60
+          }
+        },
+        {
+          "name": "Top of the Board",
+          "emoji": "🥇",
+          "description": "Be in a crew ranked in the first three of the war.",
+          "type": "crew_rank",
+          "place": 3,
+          "for_crew": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60
+          }
+        },
+        {
+          "name": "Victory Bells",
+          "emoji": "🔔",
+          "description": "Win the war with your crew.",
+          "type": "crew_war_win",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Uta Uta no Mi (Sing Sing)"
+            ],
+            "currency": 100
+          }
+        },
+        {
+          "name": "All Hands",
+          "emoji": "⚓",
+          "description": "500 treasures caught by your whole crew, together. Every member's catch counts.",
+          "type": "catch",
+          "goal": 500,
+          "shared_with_crew": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50,
+            "berries": 5000
+          }
+        },
+        {
+          "name": "A Sleigh for the Crew",
+          "emoji": "🛷",
+          "description": "Fifteen treasures in the sleigh.",
+          "type": "sleigh_give",
+          "goal": 15,
+          "after": [
+            "Monet's Snowfall"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Hito Hito no Mi (Human Human)"
+            ],
+            "currency": 50
+          }
+        },
+        {
+          "name": "Snowball Champion",
+          "emoji": "🥊",
+          "description": "Win five battles.",
+          "type": "battle_win",
+          "goal": 5,
+          "after": [
+            "Snowball Fight"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40,
+            "berries": 4000
+          }
+        },
+        {
+          "name": "Clean Sweep",
+          "emoji": "🧊",
+          "description": "Win two battles without losing a single character.",
+          "type": "battle_win",
+          "goal": 2,
+          "max_lost": 0,
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Uta"
+            ],
+            "currency": 40
+          }
+        },
+        {
+          "name": "The Winter Giant",
+          "emoji": "👹",
+          "description": "Take a swing at a boss. Surviving is optional.",
+          "type": "boss_played",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 30,
+            "berries": 3000
+          }
+        },
+        {
+          "name": "Stones for the Crew",
+          "emoji": "🗿",
+          "description": "Claim two stones for your crew.",
+          "type": "hunt_stone",
+          "goal": 2,
+          "for_crew": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        },
+        {
+          "name": "Open the Market",
+          "emoji": "🔨",
+          "description": "List a treasure at the auction house.",
+          "type": "auction_create",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 20
+          }
+        },
+        {
+          "name": "Spoils of War",
+          "emoji": "💰",
+          "description": "Win a listing at the auction house.",
+          "type": "auction_won",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 25,
+            "berries": 2000
+          }
+        },
+        {
+          "name": "Flake Spender",
+          "emoji": "🧾",
+          "description": "Spend 500 snowflakes in the Christmas shop.",
+          "type": "event_shop_buy",
+          "measure": "amount",
+          "goal": 500,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 0,
+            "berries": 6000
+          }
+        },
+        {
+          "name": "The Whole Crew Fights",
+          "emoji": "🏴‍☠️",
+          "description": "Win two battles with a team made up entirely of Straw Hats. One outsider in the deck and it does not count.",
+          "type": "battle_win",
+          "goal": 2,
+          "group": "Straw Hats",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50,
+            "berries": 4000
+          }
+        },
+        {
+          "name": "Different Snowmen",
+          "emoji": "⛄",
+          "description": "Win a battle against three different players. Beating the same one three times counts once.",
+          "type": "battle_opponents",
+          "goal": 3,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50,
+            "berries": 4000
+          }
+        },
+        {
+          "name": "Common Folk",
+          "emoji": "🧤",
+          "description": "Win two battles with a team of T100 or more common characters only: every rarity at 100 or above. The lower the number, the rarer the treasure, so this one keeps the rare cards on the bench.",
+          "type": "battle_win",
+          "goal": 2,
+          "min_rarity": 100,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40,
+            "berries": 3000
+          }
+        },
+        {
+          "name": "Stakes on Ice",
+          "emoji": "💰",
+          "description": "Win a battle with at least 5,000 berries staked.",
+          "type": "battle_win",
+          "min_currency": 5000,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40
+          }
+        },
+        {
+          "name": "Sold!",
+          "emoji": "🔨",
+          "description": "Sell a treasure on the auction house: list it, then accept an offer.",
+          "type": "auction_sold",
+          "after": [
+            "Open the Market"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 25,
+            "berries": 2000
+          }
+        },
+        {
+          "name": "Raid Party",
+          "emoji": "🎯",
+          "description": "",
+          "type": "royale_played",
+          "in_crew_war": true,
+          "hidden": true,
+          "completion_message": "You played a crew war raid in Grand Line Royale. The flag saw it.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        }
+      ]
+    },
+    {
+      "name": "The Great Feast",
+      "emoji": "🍖",
+      "description": "The war is over and everybody is hungry. Presents to wrap, a table to fill, and a sleigh that still is not full.",
+      "locked_message": "The Great Feast opens on the 18th, once you have finished 34 quests.",
+      "reward": {
+        "cards": [
+          "Charlotte Linlin (Big Mom)"
+        ],
+        "currency": 120,
+        "berries": 12000
+      },
+      "announce": "public",
+      "completion_message": "The table is cleared and the Emperor is fed. She is staying for dessert. 🍰",
+      "requirements": [
+        {
+          "date": "2026-12-18T00:01:00Z"
+        },
+        {
+          "quests_count": 34
+        }
+      ],
+      "quests": [
+        {
+          "name": "Feast Preparations",
+          "emoji": "🍽️",
+          "description": "This many mouths need this many treasures: catch 170.",
+          "type": "catch",
+          "goal": 170,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50,
+            "berries": 8000
+          }
+        },
+        {
+          "name": "Candy Rain",
+          "emoji": "🍬",
+          "description": "It is snowing sweets. Catch 10 Christmas 2026 treasures.",
+          "type": "catch",
+          "goal": 10,
+          "special": "Christmas 2026",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Yuki Yuki no Mi (Snow Snow)"
+            ],
+            "currency": 40
+          }
+        },
+        {
+          "name": "Nineteen Doors",
+          "emoji": "🚪",
+          "description": "Nineteen doors open, six to go.",
+          "type": "advent_open",
+          "goal": 19,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60
+          }
+        },
+        {
+          "name": "Seventeen Days",
+          "emoji": "🔥",
+          "description": "Seventeen daily claims in a row.",
+          "type": "currency_streak",
+          "goal": 17,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60
+          }
+        },
+        {
+          "name": "Wrap the Parcel",
+          "emoji": "🎁",
+          "description": "Your Secret Santa is waiting on you. Wrap the present with /santa gift.",
+          "type": "santa_gift",
+          "after": [
+            "On the List"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 80
+          }
+        },
+        {
+          "name": "The Whole Crew at the Table",
+          "emoji": "🍖",
+          "description": "Own every Straw Hat at once. Brook brings the music.",
+          "type": "complete_group",
+          "group": "Straw Hats",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Soul Solid"
+            ],
+            "currency": 80
+          }
+        },
+        {
+          "name": "Stocking Full",
+          "emoji": "🧦",
+          "description": "Own fifteen Christmas 2026 treasures at the same time.",
+          "type": "own_treasures",
+          "goal": 15,
+          "special": "Christmas 2026",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "St. Ethanbaron V. Nusjuro"
+            ],
+            "currency": 80
+          }
+        },
+        {
+          "name": "The Cold Rider",
+          "emoji": "🐎",
+          "description": "Ten treasures of T60 or rarer, caught by your own hand.",
+          "type": "catch",
+          "goal": 10,
+          "max_rarity": 60,
+          "after": [
+            "Feast Preparations",
+            "Candy Rain"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Bakotsu"
+            ],
+            "currency": 60
+          }
+        },
+        {
+          "name": "A Third of the Sea",
+          "emoji": "🗺️",
+          "description": "Reach 30% completion of the dex.",
+          "type": "completion",
+          "goal": 30,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60,
+            "berries": 5000
+          }
+        },
+        {
+          "name": "Deep Pockets",
+          "emoji": "💰",
+          "description": "Hold 50,000 berries at once. Spending them afterwards does not undo it.",
+          "type": "own_currency",
+          "goal": 50000,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        },
+        {
+          "name": "Big Spender",
+          "emoji": "🧾",
+          "description": "Spend 100,000 berries, anywhere.",
+          "type": "spend_currency",
+          "measure": "amount",
+          "goal": 100000,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60
+          }
+        },
+        {
+          "name": "A Pile of Presents",
+          "emoji": "🎁",
+          "description": "Buy six packs.",
+          "type": "pack_buy",
+          "goal": 6,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40,
+            "berries": 4000
+          }
+        },
+        {
+          "name": "The Elemental Course",
+          "emoji": "🔥",
+          "description": "Claim an Elemental collector card.",
+          "type": "craft",
+          "craft_type": "Elemental",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60,
+            "berries": 6000
+          }
+        },
+        {
+          "name": "Generous Soul",
+          "emoji": "🎅",
+          "description": "Give treasures to six different players.",
+          "type": "give_partners",
+          "goal": 6,
+          "after": [
+            "Secret Helpers"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        },
+        {
+          "name": "Trophy Shelf",
+          "emoji": "🏆",
+          "description": "Unlock five achievements.",
+          "type": "achievement_unlock",
+          "goal": 5,
+          "after": [
+            "Two Trophies"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        },
+        {
+          "name": "The Last Stone",
+          "emoji": "🗿",
+          "description": "Hold every stone of a hunt.",
+          "type": "hunt_complete",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Okuchi no Makami"
+            ],
+            "currency": 100
+          }
+        },
+        {
+          "name": "Full Sleigh",
+          "emoji": "🛷",
+          "description": "Be one of those who filled the sleigh when it finally leaves.",
+          "type": "sleigh_full",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 80,
+            "berries": 8000
+          }
+        },
+        {
+          "name": "On the Podium",
+          "emoji": "📈",
+          "description": "Be in the first hundred of the berry leaderboard.",
+          "type": "leaderboard_rank",
+          "place": 100,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60
+          }
+        },
+        {
+          "name": "David in the Snow",
+          "emoji": "🪨",
+          "description": "Win two battles against a deck rarer than yours. The two decks are compared on the average rarity of their characters, and the lower the number, the rarer.",
+          "type": "battle_win",
+          "goal": 2,
+          "rarer_opponent": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60,
+            "berries": 5000
+          }
+        },
+        {
+          "name": "Three Against the Storm",
+          "emoji": "🌨️",
+          "description": "Win two battles with three characters or fewer, without healing and without an item of the battle shop.",
+          "type": "battle_win",
+          "goal": 2,
+          "max_deck_size": 3,
+          "max_heals": 0,
+          "max_items": 0,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60,
+            "berries": 6000
+          }
+        },
+        {
+          "name": "Capacity Crowd",
+          "emoji": "🎆",
+          "description": "Use a Capacity twenty-five times in battle.",
+          "type": "battle_capacity",
+          "goal": 25,
+          "after": [
+            "A Capacity for Trouble"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        },
+        {
+          "name": "Fighting Season",
+          "emoji": "📯",
+          "description": "Take part in three battles while a battle season is running.",
+          "type": "battle_played",
+          "goal": 3,
+          "in_season": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40
+          }
+        },
+        {
+          "name": "Seven Parcels",
+          "emoji": "📦",
+          "description": "Claim your daily pack seven days in a row.",
+          "type": "pack_streak",
+          "goal": 7,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 40
+          }
+        },
+        {
+          "name": "Giant Slayer",
+          "emoji": "👹",
+          "description": "",
+          "type": "boss_win",
+          "hidden": true,
+          "completion_message": "You landed the blow that brought the boss down. One player in the whole server does.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 120,
+            "berries": 10000
+          }
+        },
+        {
+          "name": "Blessed by the Season",
+          "emoji": "🌟",
+          "description": "",
+          "type": "battle_win",
+          "season_boosted": true,
+          "hidden": true,
+          "completion_message": "A battle won with a character the season's modifiers apply to. You read the rules, and it paid.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60
+          }
+        }
+      ]
+    },
+    {
+      "name": "Christmas Morning",
+      "emoji": "🎅",
+      "description": "The parcels can be opened, the last doors are waiting and the sleigh leaves on the 26th. Last push.",
+      "locked_message": "Christmas Morning opens on the 23rd, once you have finished 48 quests.",
+      "reward": {
+        "mode": "choice",
+        "pick": 1,
+        "cards": [
+          "Loki",
+          "Ratatoskr",
+          "Hie Hie no Mi (Chilly Chilly)"
+        ],
+        "currency": 200,
+        "berries": 20000
+      },
+      "announce": "public",
+      "completion_message": "Christmas, done properly. One legend of the ice is yours to choose: pick it on /pass view. 🧊",
+      "requirements": [
+        {
+          "date": "2026-12-23T00:01:00Z"
+        },
+        {
+          "quests_count": 48
+        }
+      ],
+      "quests": [
+        {
+          "name": "Twenty-Three Doors",
+          "emoji": "🚪",
+          "description": "Twenty-three doors open. A missed one can still be bought open with /advent catchup.",
+          "type": "advent_open",
+          "goal": 23,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 80
+          }
+        },
+        {
+          "name": "The Last Mile",
+          "emoji": "🧭",
+          "description": "The month asks for one more push: catch 250 treasures.",
+          "type": "catch",
+          "goal": 250,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 80,
+            "berries": 12000
+          }
+        },
+        {
+          "name": "Snow Mountain",
+          "emoji": "⛰️",
+          "description": "Fifteen Christmas 2026 treasures, caught by your own hand.",
+          "type": "catch",
+          "goal": 15,
+          "special": "Christmas 2026",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Yamato"
+            ],
+            "currency": 60
+          }
+        },
+        {
+          "name": "Twenty-Three Days",
+          "emoji": "🔥",
+          "description": "Twenty-three daily claims in a row. Nearly the whole month.",
+          "type": "currency_streak",
+          "goal": 23,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 80
+          }
+        },
+        {
+          "name": "Christmas Morning",
+          "emoji": "🎁",
+          "description": "It has your name on it. Open your parcel with /santa open.",
+          "type": "santa_open",
+          "after": [
+            "On the List"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 100
+          }
+        },
+        {
+          "name": "Every Door on Its Day",
+          "emoji": "🗓️",
+          "description": "Twenty doors opened on the very day they were meant to be. Catching up does not count here.",
+          "type": "advent_open",
+          "goal": 20,
+          "on_time": true,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 100,
+            "berries": 8000
+          }
+        },
+        {
+          "name": "The Whole Calendar",
+          "emoji": "🎄",
+          "description": "Open the last door of the calendar.",
+          "type": "advent_complete",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Tony Tony Chopper"
+            ],
+            "currency": 150
+          }
+        },
+        {
+          "name": "Santa's Workshop",
+          "emoji": "🛠️",
+          "description": "Claim three collector cards.",
+          "type": "craft",
+          "goal": 3,
+          "after": [
+            "Chopper's Medicine"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60,
+            "berries": 6000
+          }
+        },
+        {
+          "name": "Around the Tree",
+          "emoji": "🎄",
+          "description": "Trade with eight different players.",
+          "type": "trade_partners",
+          "goal": 8,
+          "after": [
+            "Trade Winds"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60
+          }
+        },
+        {
+          "name": "Fifteen Rounds",
+          "emoji": "🥊",
+          "description": "Take part in fifteen battles.",
+          "type": "battle_played",
+          "goal": 15,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 60,
+            "berries": 5000
+          }
+        },
+        {
+          "name": "Boxing Day",
+          "emoji": "🥊",
+          "description": "The day after. Catch 5 Christmas 2026 treasures before the snow melts.",
+          "type": "catch",
+          "goal": 5,
+          "special": "Christmas 2026",
+          "starts_at": "2026-12-26T00:01:00Z",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 80,
+            "berries": 8000
+          }
+        },
+        {
+          "name": "Seven Snowmen",
+          "emoji": "☃️",
+          "description": "Win a battle against seven different players.",
+          "type": "battle_opponents",
+          "goal": 7,
+          "after": [
+            "Different Snowmen"
+          ],
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 80,
+            "berries": 6000
+          }
+        },
+        {
+          "name": "Only the Finest",
+          "emoji": "💎",
+          "description": "Win a battle with a team of T20 or rarer characters only: every rarity at 20 or below. The lower the number, the rarer the treasure.",
+          "type": "battle_win",
+          "max_rarity": 20,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 70,
+            "berries": 5000
+          }
+        },
+        {
+          "name": "Frozen Assets",
+          "emoji": "🪙",
+          "description": "Get berries from a catch fifteen times.",
+          "type": "catch_currency",
+          "goal": 15,
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 50
+          }
+        },
+        {
+          "name": "Snow Baron",
+          "emoji": "👑",
+          "description": "",
+          "type": "own_treasures",
+          "goal": 40,
+          "special": "Christmas 2026",
+          "hidden": true,
+          "completion_message": "Forty Christmas treasures in one hold. Nobody out-collected you this winter.",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Kuzan"
+            ],
+            "currency": 150
+          }
+        },
+        {
+          "name": "War Hero",
+          "emoji": "🎖️",
+          "description": "",
+          "type": "crew_points",
+          "measure": "amount",
+          "goal": 1500,
+          "hidden": true,
+          "completion_message": "Fifteen hundred war points. You did not join the war, you were it.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 150,
+            "berries": 15000
+          }
+        },
+        {
+          "name": "Nobody Asked You To",
+          "emoji": "🎅",
+          "description": "",
+          "type": "give_treasures",
+          "goal": 25,
+          "with_friend": true,
+          "hidden": true,
+          "completion_message": "Twenty-five presents given to friends. Merry Christmas from the whole crew. 🎄",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Charlotte Pudding"
+            ],
+            "currency": 100
+          }
+        },
+        {
+          "name": "King of the Hill",
+          "emoji": "🏔️",
+          "description": "",
+          "type": "leaderboard_rank",
+          "place": 25,
+          "hidden": true,
+          "completion_message": "Top twenty-five of the berry leaderboard. The view is good from up here.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 150
+          }
+        },
+        {
+          "name": "One Against All",
+          "emoji": "🗡️",
+          "description": "",
+          "type": "battle_win",
+          "max_deck_size": 1,
+          "hidden": true,
+          "completion_message": "A battle won with a single character in the deck. Brave, or stubborn.",
+          "announce": "ephemeral",
+          "reward": {
+            "currency": 80
+          }
+        }
+      ]
+    }
+  ]
+}

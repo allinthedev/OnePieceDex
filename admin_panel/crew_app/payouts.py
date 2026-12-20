@@ -3,8 +3,9 @@ Handing out the rewards of a crew war, exactly once per rung per player.
 
 Every payout writes a `CrewWarPayout` row first, under a unique constraint on (rung, player), so
 running the payout twice hands nothing over twice: the second run loses the insert and moves on.
-The berries and the cards are given after that row exists and inside the same transaction, so a
-failure takes the row with it rather than leaving a rung marked paid for nothing.
+The berries, the pass currency and the cards are given after that row exists and inside the same
+transaction, so a failure on any of them takes the row and the others with it rather than leaving a
+rung marked paid for nothing, or half paid: the next run finds no row and pays the whole rung.
 
 Everything here is synchronous, because it is driven from the admin panel: a war is paid out once,
 by a person, after they have read the preview.
@@ -20,6 +21,8 @@ from currency_app.ledger import adjust_money
 from currency_app.models import BerryTransaction
 from django.db import IntegrityError, transaction
 from django.db.models import Sum
+from eventpass_app import wallet
+from eventpass_app.models import PassWalletEntry
 
 from bd_models.models import BallInstance, frame_entry, mark_no_frame, wants_no_frame
 from settings.models import settings
@@ -28,6 +31,10 @@ from settings.utils import format_currency
 from .models import CrewMembership, CrewWar, CrewWarEntry, CrewWarPayout, CrewWarReward, CrewWarRewardCard
 
 log = logging.getLogger("ballsdex.crew_war")
+
+# What a wallet line written by a war carries as its reason. A value of its own, so that nothing reading the
+# ledger of a pass can take a war's payout for what the pass handed out for its quests, or for an admin's hand.
+WALLET_REASON = "crew_war"
 
 
 @dataclass
@@ -90,7 +97,8 @@ def plan(war: CrewWar) -> list[Owed]:
     the deeds themselves. That is deliberate: the points a player brought a crew stay that crew's,
     but the reward for winning goes to the people wearing the flag at the end.
     """
-    rewards = list(war.rewards.prefetch_related("cards"))
+    # the pass comes along so that a rung can name its currency without another query per player
+    rewards = list(war.rewards.select_related("event_pass").prefetch_related("cards"))
     player_rungs = sorted(
         (reward for reward in rewards if not reward.is_crew_reward), key=lambda reward: reward.threshold, reverse=True
     )
@@ -175,6 +183,31 @@ def give(war: CrewWar, reward: CrewWarReward, owed: Owed) -> bool:
                 description=f"{war.name}: {reward.name}"[: BerryTransaction.DESCRIPTION_MAX_LENGTH],
             )
             lines.append(format_currency(reward.money, False))
+        if reward.tokens:
+            # Straight into the player's own wallet, like the berries: a crew rung pays each member, there
+            # is no pot. Nothing is asked of the pass, neither its dates nor its status: the wallet is what
+            # its shop reads, and a war that ends after the pass must still pay what its ladder promised.
+            event_pass = reward.event_pass
+            if event_pass is None:
+                # the table forbids it, so this is a rung nobody can explain. Raising undoes the row above
+                # and the berries with it, and the next run pays the whole rung once it has been put right
+                raise ValueError(f"The rung {reward.name!r} of {war.name} pays a pass currency and names no pass")
+            if not (event_pass.currency_name or "").strip():
+                log.warning(
+                    "crew war: %s pays %s of the currency of %s, which no longer names one. It is credited "
+                    "all the same and can be spent once the pass names its currency again.",
+                    reward.name,
+                    reward.tokens,
+                    event_pass.name,
+                )
+            wallet.adjust(
+                owed.player_id,
+                event_pass.pk,
+                reward.tokens,
+                reason=WALLET_REASON,
+                description=f"{war.name}: {reward.name}"[: PassWalletEntry.DESCRIPTION_MAX_LENGTH],
+            )
+            lines.append(wallet.format_tokens(event_pass, reward.tokens))
         for card in reward.cards.all():
             give_cards(card, owed.player_id)
             lines.append(card.label)

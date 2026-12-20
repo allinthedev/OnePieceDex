@@ -3,11 +3,16 @@ import random
 from typing import TYPE_CHECKING
 
 import discord
+from asgiref.sync import sync_to_async
 from currency_app.models import BerryTransaction
 from discord import app_commands
 from discord.ext import commands, tasks
 from discord.utils import format_dt
+from django.db import transaction
 from django.utils import timezone
+from eventpass_app import wallet
+from eventpass_app.models import EventPass, PassWalletEntry
+from eventshop_app.boosts import explain
 from merchant_app.models import (
     GlobalShop,
     MerchantInstance,
@@ -21,11 +26,11 @@ from ballsdex.core.utils import checks
 from ballsdex.core.utils.broadcast import announce_to_spawn_channels
 from ballsdex.core.utils.buttons import ConfirmChoiceView
 from ballsdex.core.utils.menus.old import FieldPageSource, Pages
-from bd_models.models import BallInstance, Player
+from bd_models.models import BallInstance, Player, specials
 from settings.models import settings
 from settings.utils import format_currency
 
-from .components import BuyItemView
+from .components import BuyItemView, shelf_order
 from .purchase import PurchaseError, buy_item, purchase_message
 from .transformers import GlobalShopTransform
 
@@ -199,7 +204,7 @@ class Merchant(commands.GroupCog):
             instance.rotation_ends_at = timezone.now() + merchant_settings.rotation_delta
             await instance.asave(update_fields=("rotation_ends_at",))
         else:
-            items = [x async for x in instance.items.all()]
+            items = [x async for x in instance.items.select_related("event_pass", "boost").all()]
 
         entries: list[tuple[str, str]] = [(x.name, self._price_text(x)) for x in items if x.enabled]
         source = FieldPageSource(entries, per_page=merchant_settings.items, inline=True, clear_description=False)
@@ -252,11 +257,11 @@ class Merchant(commands.GroupCog):
         await interaction.response.defer(thinking=True, ephemeral=True)
 
         try:
-            ball_instance = await buy_item(self.bot, player, item, server_id=interaction.guild_id)
+            bought = await buy_item(self.bot, player, item, server_id=interaction.guild_id)
         except PurchaseError as error:
             await interaction.followup.send(str(error))
             return
-        await interaction.followup.send(purchase_message(self.bot, item, ball_instance))
+        await interaction.followup.send(await purchase_message(self.bot, item, bought))
 
     @global_group.command(name="shop")
     async def global_shop(self, interaction: discord.Interaction["BallsDexBot"], shop: GlobalShopTransform):
@@ -270,7 +275,14 @@ class Merchant(commands.GroupCog):
         """
         await interaction.response.defer(thinking=True)
         discount = shop.discount_now()
-        entries: list[tuple[str, str]] = [(x.name, self._price_text(x, discount)) async for x in shop.items.all()]
+        # what has ended is gone for good. A sold out item or one that has yet to start stays, and says so
+        items = [x async for x in shop.items.select_related("event_pass", "boost").all() if not x.ended]
+        if not items:
+            await interaction.followup.send(f"{shop.name} has nothing on sale right now.")
+            return
+        entries: list[tuple[str, str]] = [
+            (x.name, self._price_text(x, discount)) for x in sorted(items, key=shelf_order)
+        ]
         source = FieldPageSource(entries, per_page=3, inline=True)
         source.embed.title = f"{settings.bot_name} {shop.name}"
         source.embed.set_image(url=f"{settings.site_base_url}/media/{shop.banner.name}")
@@ -292,23 +304,36 @@ class Merchant(commands.GroupCog):
         shop: GlobalShop
             The shop that you want to buy items
         """
-        items = [x async for x in shop.items.all() if x.enabled]
+        items = [x async for x in shop.items.select_related("event_pass", "boost").all() if x.enabled]
         if not items:
             await interaction.response.send_message(f"{shop.name} doesn't any active items.", ephemeral=True)
             return
 
-        paginator = BuyItemView(interaction, shop, items)
+        paginator = BuyItemView(interaction, shop, sorted(items, key=shelf_order))
         await paginator.start(ephemeral=True)
 
     @app_commands.command()
-    async def convert_token(self, interaction: discord.Interaction["BallsDexBot"], amount: int = 1):
+    @app_commands.choices(
+        token=[
+            app_commands.Choice(name="Plain tokens, into berries", value="plain"),
+            app_commands.Choice(name="Event tokens, into the event currency", value="event"),
+        ]
+    )
+    async def convert_token(
+        self,
+        interaction: discord.Interaction["BallsDexBot"],
+        amount: int = 1,
+        token: app_commands.Choice[str] | None = None,
+    ):
         """
-        Convert a token into coins.
+        Convert tokens into berries, or event tokens into the event currency.
 
         Parameters
         ----------
         amount: int
             Number of tokens to convert.
+        token: app_commands.Choice[str]
+            Which tokens: the plain ones (berries) or the ones of the running event (its currency).
         """
         merchant_settings = await self.get_merchant_settings()
         if not merchant_settings.cached_token_ball:
@@ -319,10 +344,20 @@ class Merchant(commands.GroupCog):
             return
 
         await interaction.response.defer(ephemeral=True, thinking=True)
+        if token is not None and token.value == "event":
+            await self.convert_event_tokens(interaction, merchant_settings, amount)
+            return
 
         token_ball = merchant_settings.cached_token_ball
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         query = BallInstance.objects.filter(player=player, special_id__isnull=True, ball_id=token_ball.pk)
+        # a token marked by a frame alone wears no special: it is an event token all the same, and is kept out
+        # of the berries so that the two never mix
+        fresh = await MerchantSettings.aload()
+        if fresh.event_tokens_on and fresh.token_ball_id == token_ball.pk:
+            # by id: excluding on a key of extra_data would also drop every card that has no such key
+            marked = BallInstance.objects.filter(player=player, **fresh.event_token_filter())
+            query = query.exclude(pk__in=marked.values("pk"))
         if (count := await query.acount()) < amount:
             await interaction.followup.send(
                 f"You can't convert **{amount} tokens** because you don't have that amount.\n"
@@ -370,6 +405,88 @@ class Merchant(commands.GroupCog):
                 ephemeral=True,
             )
 
+    async def convert_event_tokens(
+        self, interaction: discord.Interaction["BallsDexBot"], merchant_settings: MerchantSettings, amount: int
+    ):
+        """
+        Turn tokens wearing the event's special into the currency of its pass.
+
+        The settings are read afresh rather than from the cog's copy, so a rate changed in the panel is the rate
+        paid. The tokens are deleted and the wallet credited in one transaction: either both happen or neither.
+        """
+        fresh = await MerchantSettings.aload()
+        if not fresh.event_tokens_on or not fresh.token_ball_id:
+            await interaction.followup.send("There are no event tokens to convert right now.", ephemeral=True)
+            return
+        event_pass = await EventPass.objects.filter(pk=fresh.event_token_pass_id).afirst()
+        if event_pass is None:
+            await interaction.followup.send("There are no event tokens to convert right now.", ephemeral=True)
+            return
+        special = specials.get(fresh.event_token_special_id) if fresh.event_token_special_id else None
+        # named by its frame when one is asked for, since that is what the player sees on the card
+        frame_name = await sync_to_async(fresh.event_token_frame_name)() if fresh.event_token_frame else ""
+        special_name = frame_name or (special.name if special is not None else "event")
+        token_ball = merchant_settings.cached_token_ball
+        token_name = token_ball.country if token_ball is not None else "token"
+
+        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        owned = BallInstance.objects.filter(player=player, **fresh.event_token_filter())
+        if (count := await owned.acount()) < amount:
+            await interaction.followup.send(
+                f"You can't convert **{amount}** {special_name} {token_name}: you have **{count}**.", ephemeral=True
+            )
+            return
+
+        total = fresh.event_token_rate * amount
+        view = ConfirmChoiceView(
+            interaction, accept_message=f"Confirmed, converting {amount}...", cancel_message="Request cancelled."
+        )
+        await interaction.followup.send(
+            f"Convert **{amount}** {special_name} {token_name} into **{wallet.format_tokens(event_pass, total)}**?\n"
+            f"-# {wallet.format_tokens(event_pass, fresh.event_token_rate)} each. The tokens are gone for good.",
+            view=view,
+            ephemeral=True,
+        )
+        await view.wait()
+        if not view.value:
+            return
+
+        def convert() -> int | None:
+            with transaction.atomic():
+                ids = list(owned.order_by("-catch_date").values_list("id", flat=True)[:amount])
+                if len(ids) < amount:
+                    return None
+                deleted, _ = BallInstance.objects.filter(id__in=ids, player=player).delete()
+                if deleted < amount:
+                    # some of them left in the meantime, in a trade or another conversion: nothing is taken
+                    transaction.set_rollback(True)
+                    return None
+                return wallet.adjust(
+                    player.pk,
+                    event_pass.pk,
+                    total,
+                    reason=PassWalletEntry.Reason.TOKEN,
+                    description=f"Converted {amount} {special_name} {token_name}",
+                )
+
+        try:
+            balance = await sync_to_async(convert)()
+        except Exception:
+            log.exception("Failed to convert event tokens.")
+            await interaction.followup.send("An error occurred while converting. Nothing was taken.", ephemeral=True)
+            return
+        if balance is None:
+            await interaction.followup.send(
+                "Some of those tokens are no longer yours. Nothing was converted.", ephemeral=True
+            )
+            return
+        await interaction.followup.send(
+            f"Converted **{amount}** {special_name} {token_name} into "
+            f"**{wallet.format_tokens(event_pass, total)}**.\n"
+            f"You now have **{wallet.format_tokens(event_pass, balance)}**.",
+            ephemeral=True,
+        )
+
     @buy.autocomplete("item_id")
     async def item_autocomplete(
         self, interaction: discord.Interaction["BallsDexBot"], current: str
@@ -393,7 +510,7 @@ class Merchant(commands.GroupCog):
             instance.rotation_ends_at = timezone.now() + merchant_settings.rotation_delta
             await instance.asave(update_fields=("rotation_ends_at",))
         else:
-            items = [x async for x in instance.items.all()]
+            items = [x async for x in instance.items.select_related("event_pass", "boost").all()]
 
         return [
             app_commands.Choice(
@@ -405,14 +522,41 @@ class Merchant(commands.GroupCog):
             if current.lower() in x.name.lower()
         ]
 
+    def _amount_text(self, item: MerchantItem, amount: int) -> str:
+        """
+        One amount, written in the currency the item is paid in.
+
+        The event pass is read straight off the item, so every place that lists items has to load it
+        with select_related: touching it lazily from async code is what Django refuses.
+        """
+        if item.paid_in_currency:
+            return wallet.format_tokens(item.event_pass, amount)
+        return format_currency(amount, False, self.bot)
+
     def _price_text(self, item: MerchantItem, discount: int = 0) -> str:
-        if discount and item.prize:
-            paid = GlobalShop.discounted(item.prize, discount)
-            text = f"~~{format_currency(item.prize, False, self.bot)}~~ {format_currency(paid, False, self.bot)}"
+        asked = item.price_currency if item.paid_in_currency else item.prize
+        if discount and asked:
+            paid = GlobalShop.discounted(asked, discount)
+            text = f"~~{self._amount_text(item, asked)}~~ {self._amount_text(item, paid)}"
         else:
-            text = format_currency(item.prize or 0, False, self.bot)
+            text = self._amount_text(item, asked or 0)
+        if item.is_pack:
+            # read from the cache only: the special is not loaded with the item, and a lazy fetch here would
+            # be a query on the event loop
+            special = specials.get(item.special_id) if item.special_id else None
+            text += f"\n-# One random treasure, {item.pack_range_text}" + (
+                f", always {special.name}" if special else ""
+            )
+        # only a boost loaded with the item: fetching it here would be a query on the event loop
+        if item.is_boost and item._state.fields_cache.get("boost") is not None:
+            text += f"\n-# {explain(item.boost)}"
         if item.stock is not None:
             text += f"\n-# {item.stock_text}"
+        if not item.enabled and not item.sold_out:
+            # the buy menu leaves it out: say so here rather than let players look for it
+            text += "\n-# Not on sale yet"
+            if item.start_date:
+                text += f", starts {format_dt(item.start_date, style='R')}"
         return text
 
     async def _get_random_items(self, amount: int) -> list[MerchantItem] | None:

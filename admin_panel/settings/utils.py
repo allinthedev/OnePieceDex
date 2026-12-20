@@ -1,3 +1,5 @@
+import re
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from .models import settings
@@ -38,8 +40,24 @@ def format_currency(amount: int, shortened: bool = True, bot: "BallsDexBot | Non
 _CURRENCY_SEPARATORS = str.maketrans("", "", ", _\N{NO-BREAK SPACE}\N{NARROW NO-BREAK SPACE}")
 
 
+# 15k, 1.5m, 2b: what the letter at the end of a shortened amount multiplies it by
+_SHORT_SUFFIXES = {"": 1, "k": 1_000, "m": 1_000_000, "b": 1_000_000_000, "t": 1_000_000_000_000}
+_AMOUNT = re.compile(r"([+-]?)(\d+(?:\.\d+)?)([kmbt]?)")
+
+
 def parse_currency(text: str) -> int:
     """
     Parse a user-supplied amount back into an integer, raising `ValueError` if it is not one.
+
+    Understands the shortened forms players write, in either case and with or without a space: "15k", "15 K",
+    "1.5m", "2b". A decimal point only makes sense in front of a letter and only when the result comes out
+    whole: "1.5k" is 1500, while "1.5" and "1.2345k" are not amounts.
     """
-    return int(text.strip().translate(_CURRENCY_SEPARATORS))
+    found = _AMOUNT.fullmatch(text.strip().translate(_CURRENCY_SEPARATORS).lower())
+    # the length is capped before the digits are read: an amount nobody could hold is not worth the arithmetic
+    if found is None or len(found[2]) > 30:
+        raise ValueError(f"invalid amount: {text!r}")
+    value = Decimal(found[2]) * _SHORT_SUFFIXES[found[3]]
+    if value != value.to_integral_value():
+        raise ValueError(f"invalid amount: {text!r}")
+    return -int(value) if found[1] == "-" else int(value)

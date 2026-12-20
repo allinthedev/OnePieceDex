@@ -1,8 +1,10 @@
 from typing import TYPE_CHECKING
 
 import discord
+from discord.ext import commands
 
 from ballsdex.core.discord import View
+from ballsdex.core.utils.short_numbers import read_amount
 from settings.models import settings
 from settings.utils import format_currency
 
@@ -46,11 +48,7 @@ class MyBidsView(View):
         outbid = top_amount is not None and top_amount >= offer.amount
 
         embed = discord.Embed(title=f"Bid {self.index + 1}/{len(self.offers)}", color=AUCTION_COLOR)
-        embed.add_field(
-            name="Listing",
-            value=f"#{listing.id} — {listing.instance.short_description()}",
-            inline=False,
-        )
+        embed.add_field(name="Listing", value=f"#{listing.id} — {listing.instance.short_description()}", inline=False)
         embed.add_field(name="Your bid", value=format_currency(offer.amount, False, self.bot), inline=True)
         embed.add_field(
             name="Status",
@@ -117,16 +115,16 @@ class AddBidModal(discord.ui.Modal, title="Add to your bid"):
         self.view_ref = view
         self.offer_id = offer_id
         self.amount_input: discord.ui.TextInput = discord.ui.TextInput(
-            label="Amount to add", placeholder="e.g. 500", required=True, max_length=15
+            label="Amount to add", placeholder="e.g. 500 or 15k", required=True, max_length=15
         )
         self.add_item(self.amount_input)
 
     async def on_submit(self, interaction: discord.Interaction["BallsDexBot"]):
-        raw = self.amount_input.value.strip().replace(",", "")
-        if not raw.isdigit() or int(raw) <= 0:
-            await interaction.response.send_message("Enter a positive whole number.", ephemeral=True)
+        try:
+            additional = read_amount(self.amount_input.value, 1)
+        except commands.BadArgument as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
             return
-        additional = int(raw)
         try:
             updated = await self.view_ref.cog.increase_offer(self.offer_id, interaction.user.id, additional)
         except RuntimeError as error:
@@ -158,12 +156,10 @@ class ListingOffersView(View):
 
         for offer in top_offers[: self.MAX_LISTINGS]:
             accept_button: discord.ui.Button = discord.ui.Button(
-                style=discord.ButtonStyle.success,
-                emoji="\N{HEAVY CHECK MARK}\N{VARIATION SELECTOR-16}",
+                style=discord.ButtonStyle.success, emoji="\N{HEAVY CHECK MARK}\N{VARIATION SELECTOR-16}"
             )
             reject_button: discord.ui.Button = discord.ui.Button(
-                style=discord.ButtonStyle.danger,
-                emoji="\N{HEAVY MULTIPLICATION X}\N{VARIATION SELECTOR-16}",
+                style=discord.ButtonStyle.danger, emoji="\N{HEAVY MULTIPLICATION X}\N{VARIATION SELECTOR-16}"
             )
             accept_button.callback = self._make_callback(offer.id, accept=True)
             reject_button.callback = self._make_callback(offer.id, accept=False)
@@ -215,11 +211,11 @@ class FeaturedBidModal(discord.ui.Modal, title="Place your bid"):
         self.add_item(self.amount_input)
 
     async def on_submit(self, interaction: discord.Interaction["BallsDexBot"]):
-        raw = self.amount_input.value.strip().replace(",", "")
-        if not raw.isdigit():
-            await interaction.response.send_message("Enter a whole number.", ephemeral=True)
+        try:
+            amount = read_amount(self.amount_input.value)
+        except commands.BadArgument as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
             return
-        amount = int(raw)
         try:
             auction, _, _, extension = await self.cog.place_featured_bid(self.auction_id, interaction.user.id, amount)
         except RuntimeError as error:
@@ -265,9 +261,7 @@ class FeaturedAuctionView(View):
         ):
             await interaction.response.send_message("You're not allowed to bid on the auction house.", ephemeral=True)
             return
-        minimum = (
-            auction.current_bid + auction.min_bid_increment if auction.current_bid else auction.starting_bid
-        )
+        minimum = auction.current_bid + auction.min_bid_increment if auction.current_bid else auction.starting_bid
         await interaction.response.send_modal(FeaturedBidModal(self.cog, self.auction_id, minimum))
 
     @discord.ui.button(label="Accept now", style=discord.ButtonStyle.primary)
@@ -278,9 +272,7 @@ class FeaturedAuctionView(View):
         except RuntimeError as error:
             await interaction.response.send_message(str(error), ephemeral=True)
             return
-        await interaction.response.send_message(
-            "Accepted — sold to the current highest bidder!", ephemeral=True
-        )
+        await interaction.response.send_message("Accepted — sold to the current highest bidder!", ephemeral=True)
         await self.cog._render_featured_close(auction)
 
     @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger)

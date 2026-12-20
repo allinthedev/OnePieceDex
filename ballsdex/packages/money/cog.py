@@ -11,10 +11,13 @@ from discord.utils import format_dt
 from django.db import transaction
 from django.db.models import Count, Sum
 from django.utils import timezone
+from eventpass_app import wallet as pass_wallet
+from eventpass_app.transformers import EventPassTransform
 
 from ballsdex.core.game_events import Event, EventContext, bus, command_did_nothing
 from ballsdex.core.utils.buttons import ConfirmChoiceView
 from ballsdex.core.utils.leaderboard import EXTRA_ROWS, LEADERBOARD_SIZE, send_leaderboard
+from ballsdex.core.utils.short_numbers import ShortAmount
 from ballsdex.core.utils.utils import can_mention, member_role_ids
 from bd_models.enums import BerryPolicy
 from bd_models.models import Player, Trade
@@ -29,6 +32,21 @@ class NotEnoughMoney(RuntimeError):
     """
     The sender's balance dropped below the donated amount before the transaction locked it.
     """
+
+
+async def claims_in_a_row(player_id: int, grace: timedelta) -> int:
+    """
+    How many daily claims the player has made without a break, up to their last one, read from the berry ledger.
+
+    Only for a player whose streak was not being counted yet: from then on it is kept with their other data.
+    """
+    count, newer = 0, None
+    dates = BerryTransaction.objects.filter(player_id=player_id, reason=BerryTransaction.Reason.DAILY)
+    async for claimed_at in dates.order_by("-created_at").values_list("created_at", flat=True):
+        if newer is not None and newer - claimed_at > grace:
+            break
+        count, newer = count + 1, claimed_at
+    return count
 
 
 class Money(commands.GroupCog):
@@ -108,7 +126,13 @@ class Money(commands.GroupCog):
         return Trade.objects.create(player1=sender, player2=recipient, player1_money=amount)
 
     @app_commands.command()
-    async def give(self, interaction: discord.Interaction["BallsDexBot"], user: discord.User, amount: int):
+    async def give(
+        self,
+        interaction: discord.Interaction["BallsDexBot"],
+        user: discord.User,
+        amount: app_commands.Transform[int, ShortAmount(1)],
+        event_pass: EventPassTransform | None = None,
+    ):
         """
         Give money to a player.
 
@@ -117,8 +141,24 @@ class Money(commands.GroupCog):
         user: discord.User
             The player you want to give money to.
         amount: int
-            The amount to give.
+            The amount to give: 15000, 15k or 1.5m.
+        event_pass: EventPass
+            Give that event's own currency instead of berries.
         """
+        if event_pass is not None and not event_pass.currency_name:
+            await interaction.response.send_message(
+                f"**{event_pass.name}** has no currency of its own to give.", ephemeral=True
+            )
+            return
+
+        def worth(value: int) -> str:
+            """The amount written in whichever of the two is being given."""
+            if event_pass is not None:
+                return pass_wallet.format_tokens(event_pass, value)
+            return format_currency(value, bot=self.bot)
+
+        currency = event_pass.currency_name if event_pass is not None else settings.currency_display_plural(self.bot)
+
         if amount < 1:
             await interaction.response.send_message("Amount must be strictly positive.", ephemeral=True)
             return
@@ -126,17 +166,18 @@ class Money(commands.GroupCog):
             await interaction.response.send_message("You cannot donate to bots.", ephemeral=True)
             return
         if user == interaction.user:
-            await interaction.response.send_message(
-                f"You cannot give {settings.currency_display_plural(self.bot)} to yourself.", ephemeral=True
-            )
+            await interaction.response.send_message(f"You cannot give {currency} to yourself.", ephemeral=True)
             return
 
         await interaction.response.defer()
         old_player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        if not old_player.can_afford(amount):
-            await interaction.followup.send(
-                f"You do not have enough {settings.currency_display_plural(self.bot)}.", ephemeral=True
-            )
+        if event_pass is not None:
+            held = await pass_wallet.abalance(old_player.pk, event_pass.pk)
+            enough = held >= amount
+        else:
+            enough = old_player.can_afford(amount)
+        if not enough:
+            await interaction.followup.send(f"You do not have enough {currency}.", ephemeral=True)
             return
 
         new_player, _ = await Player.objects.aget_or_create(discord_id=user.id)
@@ -148,14 +189,12 @@ class Money(commands.GroupCog):
             await interaction.followup.send("You cannot donate to a blacklisted user.", ephemeral=True)
             return
 
-        currency = settings.currency_display_plural(self.bot)
+        # the policy is about who may send a player money, not about which money it is, so it guards both
         if new_player.berry_policy == BerryPolicy.ALWAYS_DENY:
             await interaction.followup.send(f"This player does not accept {currency}.", ephemeral=True)
             return
         if new_player.berry_policy == BerryPolicy.FRIENDS_ONLY and not await new_player.is_friend(old_player):
-            await interaction.followup.send(
-                f"This player only accepts {currency} from friends.", ephemeral=True
-            )
+            await interaction.followup.send(f"This player only accepts {currency} from friends.", ephemeral=True)
             return
         if new_player.berry_policy == BerryPolicy.REQUEST_APPROVAL:
             view = ConfirmChoiceView(
@@ -165,8 +204,7 @@ class Money(commands.GroupCog):
                 cancel_message="Declined.",
             )
             await interaction.followup.send(
-                f"{user.mention}, {interaction.user.mention} wants to send you "
-                f"{format_currency(amount, bot=self.bot)}. Do you accept?",
+                f"{user.mention}, {interaction.user.mention} wants to send you {worth(amount)}. Do you accept?",
                 view=view,
                 allowed_mentions=await can_mention([new_player]),
             )
@@ -176,18 +214,37 @@ class Money(commands.GroupCog):
             # the balance can move while the prompt is open, so it is checked again below
             await old_player.arefresh_from_db(fields=("money",))
 
-        try:
-            await sync_to_async(self.perform_donation)(old_player, new_player, amount)
-        except NotEnoughMoney:
-            await interaction.followup.send(
-                f"Your balance changed, you do not have enough {settings.currency_display_plural(self.bot)} anymore.",
-                ephemeral=True,
-            )
-            return
+        if event_pass is not None:
+            try:
+                await pass_wallet.agive_to_player(
+                    old_player.pk,
+                    new_player.pk,
+                    event_pass.pk,
+                    amount,
+                    # adjust() trims it to what the ledger column holds
+                    label=f"{interaction.user} to {user}",
+                )
+            except pass_wallet.NotEnough as error:
+                await interaction.followup.send(
+                    f"Your balance changed, you only hold {worth(error.held)} now.", ephemeral=True
+                )
+                return
+        else:
+            try:
+                await sync_to_async(self.perform_donation)(old_player, new_player, amount)
+            except NotEnoughMoney:
+                await interaction.followup.send(
+                    f"Your balance changed, you do not have enough {currency} anymore.", ephemeral=True
+                )
+                return
+
         await interaction.followup.send(
-            f"You just gave {format_currency(amount, bot=self.bot)} to {user.mention}!",
-            allowed_mentions=await can_mention([new_player]),
+            f"You just gave {worth(amount)} to {user.mention}!", allowed_mentions=await can_mention([new_player])
         )
+        if event_pass is not None:
+            # the berry quests read `amount` and `received_currency` as berries, so a gift in an event's own
+            # currency stays out of them rather than counting as money it is not
+            return
         bus.dispatch_soon(
             new_player.pk,
             Event.CURRENCY_RECEIVED,
@@ -224,10 +281,18 @@ class Money(commands.GroupCog):
         # streak advances if claimed again within streak_grace_hours of the last claim, else resets to day 1
         raw_last_claim = player.extra_data.get("daily_last_claim_at", None)
         last_claim = datetime.fromisoformat(raw_last_claim) if raw_last_claim else None
-        if last_claim is not None and now - last_claim <= timedelta(hours=currency_settings.streak_grace_hours):
-            streak_day = player.extra_data.get("daily_streak_day", 0) % 7 + 1
+        # `streak_day` is the day of the seven-day table of bonuses and goes back to 1 after 7. `streak` is how
+        # long the player has really kept at it, which is what a quest asking for ten days in a row reads
+        grace = timedelta(hours=currency_settings.streak_grace_hours)
+        if last_claim is not None and now - last_claim <= grace:
+            reached = player.extra_data.get("daily_streak_day", 0)
+            streak_day = reached % 7 + 1
+            streak = player.extra_data.get("daily_streak_total")
+            if streak is None:
+                streak = max(await claims_in_a_row(player.pk, grace), reached)
+            streak += 1
         else:
-            streak_day = 1
+            streak_day = streak = 1
         streak_bonus = getattr(currency_settings, f"day{streak_day}_reward")
 
         # a player with several qualifying roles gets every matching bonus added together
@@ -241,12 +306,14 @@ class Money(commands.GroupCog):
                 )
             ]
         role_bonus = sum(candidate.bonus_amount for candidate in matching_roles)
+        role_pass_bonus = sum(candidate.pass_currency_amount for candidate in matching_roles)
         total = currency_settings.base_daily_amount + streak_bonus + role_bonus
 
         cooldown_end = now + timedelta(hours=24)
         player.extra_data["berry_daily_cooldown"] = cooldown_end.isoformat()
         player.extra_data["daily_last_claim_at"] = now.isoformat()
         player.extra_data["daily_streak_day"] = streak_day
+        player.extra_data["daily_streak_total"] = streak
         await player.add_money(
             total,
             reason=BerryTransaction.Reason.DAILY,
@@ -257,7 +324,7 @@ class Money(commands.GroupCog):
         await bus.dispatch(
             player,
             Event.CURRENCY_STREAK,
-            context=EventContext(streak=streak_day, amount=total, server_id=interaction.guild_id),
+            context=EventContext(streak=streak, amount=total, server_id=interaction.guild_id),
             channel_id=interaction.channel_id,
         )
 
@@ -265,10 +332,24 @@ class Money(commands.GroupCog):
             # through the shared formatter, so the daily shows the symbol and the emoji like
             # everything else rather than picking one of them on its own
             f"**{format_currency(currency_settings.base_daily_amount, bot=self.bot)}** claimed!",
-            f"+{streak_bonus:,} bonus for streak - {streak_day}/7 days streak \N{FIRE}",
+            f"+{streak_bonus:,} bonus for streak - {streak_day}/7 days streak \N{FIRE}"
+            + (f" ({streak} days in a row)" if streak > 7 else ""),
         ]
         for candidate in matching_roles:
-            lines.append(f"+{candidate.bonus_amount:,} bonus applied for being a <@&{candidate.role_id}> supporter")
+            if candidate.bonus_amount:
+                lines.append(
+                    f"+{candidate.bonus_amount:,} bonus applied for being a <@&{candidate.role_id}> supporter"
+                )
+        # whatever event is running pays its own currency alongside the berries, which is what
+        # replaces a paid track: everybody who shows up daily earns the event's shop money
+        # the roles that pay in the event's currency add to that same grant, and say so on its line
+        for event_pass, extra in await pass_wallet.adaily_grant(
+            player.pk, label=f"Daily claim, day {streak_day}/7", bonus=role_pass_bonus
+        ):
+            line = f"+{pass_wallet.format_tokens(event_pass, extra)} from **{event_pass.name}**"
+            if role_pass_bonus:
+                line += f" (+{role_pass_bonus:,} for your roles)"
+            lines.append(line)
         lines.append(f"Come back tomorrow {format_dt(cooldown_end, 'R')}")
 
         embed = discord.Embed(description="\n".join(lines), color=settings.embed_colour)

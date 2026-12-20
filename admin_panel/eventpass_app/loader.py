@@ -13,8 +13,10 @@ from collections import defaultdict
 from datetime import datetime
 from typing import Any
 
+from achievement_app.models import AchievementCategory, TimeUnit
 from collector_app.models import Collector, CollectorTierLevel
 from currency_app.models import Item
+from django.apps import apps
 from django.db import models
 from django.utils.dateparse import parse_datetime
 from merchant_app.models import MerchantItem
@@ -23,6 +25,7 @@ from ballsdex.core.game_events import normalize_command
 from bd_models.models import Ball, BallGroup, Economy, Regime, Special, frame_entry, wants_no_frame
 
 from .models import (
+    SOLITARY_TYPES,
     AccessKind,
     Announce,
     BonusMode,
@@ -58,6 +61,9 @@ PASS_KEYS = {
     "notes",
     "token",
     "card_special",
+    "currency_name",
+    "currency_emoji",
+    "daily_currency",
     "access",
     "access_logic",
     "access_message",
@@ -100,8 +106,12 @@ QUEST_KEYS = {
     "ends_at",
     "notes",
     "reward",
+    "after",
+    "after_logic",
+    "shared_with_crew",
+    "draw_treasure",
 }
-REWARD_KEYS = {"cards", "tokens", "berries", "mode", "pick", "offer", "pool", "frame_key"}
+REWARD_KEYS = {"cards", "tokens", "currency", "berries", "mode", "pick", "offer", "pool", "frame_key"}
 POOL_KEYS = {"group", "regime", "economy", "min_rarity", "max_rarity", "exclude", "quantity"}
 
 # quest settings whose name in the file differs from the model field
@@ -110,8 +120,18 @@ ALIASES = {
     "command": "command_name",
     "craft_type": "tier_level",
     "only_if_it_worked": "require_command_effect",
+    "category": "achievement_category",
+    "place": "max_place",
+    "unit": "time_unit",
+    "season": "season_id",
 }
 FILTER_NAMES = set(PARAMETER_FIELDS) | set(ALIASES)
+
+# the settings of the battle quests, checked when the file is read: a typo here ("max_heals": "none") would
+# otherwise be saved as it is and only show as a quest nobody can complete. The figure is the lowest value
+# that means something: no deck holds fewer than one character, while "at most 0 heals" is the whole point
+WHOLE_NUMBERS = {"min_deck_size": 1, "max_deck_size": 1, "max_heals": 0, "max_items": 0, "season_id": 1}
+SWITCHES = ("rarer_opponent", "in_season", "season_boosted")
 
 
 class PassLoader:
@@ -128,6 +148,9 @@ class PassLoader:
         self.token: Ball | None = None
         self.card_special: Special | None = None
         self._tokens: defaultdict[str, int] = defaultdict(int)
+        # the quest chains, kept aside until every quest of the pass exists: a quest may wait on one declared
+        # further down the file, in a later tier
+        self._chains: list[tuple[Quest, list[str]]] = []
 
     # -- lookups -----------------------------------------------------------------------------------------------------
 
@@ -218,6 +241,9 @@ class PassLoader:
                 "main_server_id": data.get("main_server_id"),
                 "main_server_only": data.get("main_server_only", False),
                 "final_message": data.get("final_message", ""),
+                "currency_name": data.get("currency_name", ""),
+                "currency_emoji": data.get("currency_emoji", ""),
+                "daily_currency": data.get("daily_currency", 0),
                 "position": data.get("position", 0),
                 "notes": data.get("notes", ""),
             },
@@ -231,11 +257,56 @@ class PassLoader:
 
         for position, tier_data in enumerate(data.get("tiers", []), start=1):
             self._tier(event_pass, position, tier_data)
+        self._link_chains(event_pass)
 
         token_lines = [f"{tier} {count}" for tier, count in self._tokens.items()]
         if token_lines:
             self.report.append(f"Tokens given: {', '.join(token_lines)} ({sum(self._tokens.values())} in total).")
         return event_pass
+
+    def _link_chains(self, event_pass: EventPass) -> None:
+        """
+        Attach each quest to the quests it waits for, now that all of them exist.
+
+        Done in one pass at the end so a quest can wait on one declared further down the file. A quest that
+        waits on itself, directly or through a loop, would never open, so the loop is refused rather than
+        loaded: a tier nobody can finish is worse than a file that will not load.
+        """
+        if not self._chains:
+            return
+        by_name = {quest.name: quest for quest in Quest.objects.filter(event_pass=event_pass)}
+        waits: dict[int, set[int]] = {}
+        for quest, names in self._chains:
+            found = []
+            for name in names:
+                other = by_name.get(name)
+                if other is None:
+                    self._missing("quest", name)
+                elif other.pk == quest.pk:
+                    self.errors.append(f'Quest "{quest.name}" cannot wait for itself.')
+                else:
+                    found.append(other)
+            quest.after.set(found)
+            waits[quest.pk] = {other.pk for other in found}
+            if found:
+                self.report.append(f"  {quest.name} opens after {', '.join(other.name for other in found)}.")
+
+        # a loop is found by walking each chain back through everything it waits for
+        names = {quest.pk: quest.name for quest in by_name.values()}
+        for start, earliest in waits.items():
+            seen: set[int] = set()
+            stack = list(earliest)
+            while stack:
+                current = stack.pop()
+                if current == start:
+                    self.errors.append(
+                        f'Quest "{names.get(start, start)}" is in a loop of quests waiting for each other.'
+                    )
+                    break
+                if current in seen:
+                    continue
+                seen.add(current)
+                stack.extend(waits.get(current, ()))
 
     def _tier(self, event_pass: EventPass, position: int, data: dict[str, Any]) -> None:
         name = data.get("name", "")
@@ -337,7 +408,8 @@ class PassLoader:
             if field_name not in definition.fields:
                 self.errors.append(f'{where}: a "{definition.type.label}" quest has no "{key}" setting.')
                 continue
-            fields[field_name] = self._filter_value(field_name, value)
+            fields[field_name] = self._filter_value(field_name, value, where, key)
+        self._check_ranges(fields, where)
 
         measure = data.get("measure", definition.measures[0])
         if measure not in definition.measures:
@@ -345,6 +417,32 @@ class PassLoader:
         for key, choices in (("reset", Reset), ("announce", Announce)):
             if key in data and data[key] not in choices.values:
                 self.errors.append(f"{where}: {key} is one of {', '.join(choices.values)}.")
+
+        after_logic = data.get("after_logic", Logic.ALL)
+        if after_logic not in Logic.values:
+            self.errors.append(f"{where}: after_logic is one of {', '.join(Logic.values)}.")
+            after_logic = Logic.ALL
+        shared = data.get("shared_with_crew", False)
+        if shared and quest_type in SOLITARY_TYPES:
+            self.errors.append(
+                f'{where}: a "{definition.type.label}" quest reads what the player has or ranks at, which '
+                "cannot be added up across a crew."
+            )
+            shared = False
+        drawn = data.get("draw_treasure", False)
+        if drawn:
+            if quest_type not in Quest.DRAWABLE:
+                self.errors.append(f"{where}: only a catch, obtain or own quest can draw a target.")
+                drawn = False
+            elif not (data.get("group") or data.get("min_rarity") or data.get("max_rarity")):
+                self.errors.append(
+                    f"{where}: say what to draw from — a group, a rarity range, or both. Drawing out of the "
+                    "whole dex gives players a target nobody could reasonably catch."
+                )
+                drawn = False
+            elif shared:
+                self.errors.append(f"{where}: a target drawn per player cannot be counted for a whole crew.")
+                drawn = False
 
         hidden = data.get("hidden", False)
         reward_spec = data.get("reward")
@@ -368,15 +466,69 @@ class PassLoader:
                 "starts_at": self._date(data.get("starts_at"), where),
                 "ends_at": self._date(data.get("ends_at"), where),
                 "notes": data.get("notes", ""),
+                "after_logic": after_logic,
+                "shared_with_crew": shared,
+                "draw_treasure": drawn,
                 "reward": (
                     self._reward(f"{event_pass.name} · {name}", reward_spec, tokens_counted_in) if reward_spec else None
                 ),
             }
         )
         quest, _ = Quest.objects.update_or_create(event_pass=event_pass, name=name, defaults=fields)
+        # a chain removed from the file is removed from the quest, like every other setting
+        after = data.get("after") or []
+        if isinstance(after, str):
+            after = [after]
+        self._chains.append((quest, list(after)))
         return quest
 
-    def _filter_value(self, field_name: str, value: Any) -> Any:
+    def _check_ranges(self, fields: dict[str, Any], where: str) -> None:
+        """
+        Two bounds the wrong way round make a quest nothing can ever count for, which the file should say
+        rather than the players. Only compared when both are numbers: a value already refused is left alone.
+        """
+        for low, high, what in (
+            ("min_rarity", "max_rarity", "rarity"),
+            ("min_deck_size", "max_deck_size", "deck size"),
+        ):
+            smallest, largest = fields.get(low), fields.get(high)
+            if not isinstance(smallest, int | float) or not isinstance(largest, int | float):
+                continue
+            if smallest > largest:
+                self.errors.append(
+                    f"{where}: {low} ({smallest:g}) is above {high} ({largest:g}), so no {what} fits both."
+                    + (
+                        " A lower rarity number is a rarer treasure: min_rarity is the rarest allowed, "
+                        "max_rarity the most common."
+                        if what == "rarity"
+                        else ""
+                    )
+                )
+
+    def _number(self, field_name: str, value: Any, where: str, key: str) -> int | None:
+        """A whole number at or above the lowest value that means something for this setting."""
+        lowest = WHOLE_NUMBERS[field_name]
+        # a boolean is a number to Python, and "max_heals": true is not "at most one heal"
+        if isinstance(value, bool) or not isinstance(value, int) or value < lowest:
+            self.errors.append(f'{where}: "{key}" is a whole number, {lowest} or more, not {value!r}.')
+            return None
+        if field_name == "season_id" and apps.is_installed("battle_app"):
+            # only checked where the battle package is installed: without it there is no table to look in,
+            # and the quest could not progress anyway, which the integration check already says
+            if not apps.get_model("battle_app", "BattleSeason").objects.filter(pk=value).exists():
+                self.errors.append(
+                    f"{where}: no battle season has the id {value}. The ids are in the list of seasons of the panel."
+                )
+        return value
+
+    def _filter_value(self, field_name: str, value: Any, where: str = "The quest", key: str = "") -> Any:
+        if field_name in WHOLE_NUMBERS:
+            return self._number(field_name, value, where, key or field_name)
+        if field_name in SWITCHES:
+            if not isinstance(value, bool):
+                self.errors.append(f'{where}: "{key or field_name}" is true or false, not {value!r}.')
+                return False
+            return value
         match field_name:
             case "ball":
                 return self._ball(value)
@@ -394,6 +546,13 @@ class PassLoader:
                 return self._by_name(CollectorTierLevel, "craft type", value)
             case "command_name":
                 return normalize_command(value)
+            case "achievement_category":
+                return self._by_name(AchievementCategory, "achievement category", value)
+            case "time_unit":
+                if value not in TimeUnit.values:
+                    self.errors.append(f"The time unit is one of {', '.join(TimeUnit.values)}, not {value!r}.")
+                    return TimeUnit.DAYS
+                return value
         return value
 
     def _access(self, event_pass: EventPass, data: dict[str, Any]) -> None:
@@ -524,6 +683,12 @@ class PassLoader:
             )
             if counted_in:
                 self._tokens[counted_in] += tokens
+        if currency := spec.get("currency", 0):
+            if not self.data.get("currency_name"):
+                self.errors.append(
+                    f'Reward "{name}" hands out the pass currency, but the pass sets no "currency_name".'
+                )
+            lines.append(RewardLine(reward=reward, kind=RewardKind.TOKENS, amount=currency))
         if berries := spec.get("berries", 0):
             lines.append(RewardLine(reward=reward, kind=RewardKind.BERRIES, amount=berries))
         for position, line in enumerate(lines, start=1):

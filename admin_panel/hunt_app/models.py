@@ -75,10 +75,10 @@ class Hunt(models.Model):
     announce_to = models.CharField(
         max_length=8,
         choices=AnnouncementScope.choices,
-        default=AnnouncementScope.ALL,
+        default=AnnouncementScope.MAIN,
         help_text="Where this hunt announces itself: a poneglyph surfacing, and a crew finishing the hunt. "
-        "A hunt run for your own server only needs the main server; set it to nowhere and the poneglyphs "
-        "appear with no warning at all.",
+        "The main server by default: every spawn channel means one notification per server a player is in. "
+        "Set it to nowhere and the poneglyphs appear with no warning at all.",
     )
     poneglyph_emoji = models.CharField(
         max_length=64,
@@ -126,7 +126,7 @@ class Hunt(models.Model):
         help_text="Said on finishing the hunt. Left empty, it simply congratulates.",
     )
     announce_completion = models.BooleanField(
-        default=True,
+        default=False,
         help_text="Announce it when someone finishes this hunt, wherever the setting above sends it. On a "
         "crew hunt that is one announcement per crew; on an individual one it is one per player, so turn it "
         "off if that would be too much noise.",

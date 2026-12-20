@@ -9,7 +9,9 @@ authors = [
 readme = "README.md"
 
 dependencies = [
-    "topggpy @ git+https://github.com/Top-gg-Community/python-sdk.git@master",
+    # nothing in this package imports it any more: the webhook is read by vote_ext/webhook.py itself. Kept for
+    # the scripts that post the server count, and pinned to a commit: tracking master is what broke the votes
+    "topggpy @ git+https://github.com/Top-gg-Community/python-sdk.git@7938da5f1cc254530eacba7ae510e2de7ef8a68e",
 ]
 
 [project.urls]

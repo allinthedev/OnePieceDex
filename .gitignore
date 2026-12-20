@@ -34,6 +34,8 @@ backup_opdex.zip
 *.sql.gz
 # the dumps in eventexample are documentation, not database backups
 !eventexample/*.sql
+# and so is the script that sorts the weapons into groups for the battle mode
+!battle_equipment/*.sql
 
 # static
 static
@@ -65,4 +67,15 @@ extra/*
 !extra/auction_house
 !extra/frames
 !extra/boss
+!extra/v2_completion
 .gitmodules
+
+# Local-only: kept on the machine that runs the stack, never pushed
+docker-compose.local.yml
+SETUP-REPO-PRIVE.md
+post_topgg_stats_once.py
+scripts/check_crew_war_ready.py
+scripts/setup_crew_war_s1_rewards.py
+
+# Output of battle_tests/run_all.sh, rewritten at every run
+battle_tests/out/

@@ -1,0 +1,8 @@
+<ul>
+  {% for link in links %}
+  <li>
+    <a href="{{ link.url }}"{% if link.current %} aria-current="page"{% endif %}>{{ link.name }}{% if link.badge %} <span class="opx-badge">{{ link.badge }}</span>{% endif %}</a>
+    {% if link.add_url %}<a class="opx-nav-add" href="{{ link.add_url }}" title="Add {{ link.name }}" aria-label="Add {{ link.name }}">+</a>{% endif %}
+  </li>
+  {% endfor %}
+</ul>

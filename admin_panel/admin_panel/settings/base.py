@@ -63,9 +63,14 @@ INSTALLED_APPS = [
     "merchant_app",
     "achievement_app",
     "eventpass_app",
+    "eventshop_app",
+    "advent_app",
+    "sleigh_app",
+    "santa_app",
     "crew_app",
     "hunt_app",
     "royale_app",
+    "anticheat_app",
     "media_management",
 ]
 

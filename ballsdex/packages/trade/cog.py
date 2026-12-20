@@ -17,9 +17,9 @@ from ballsdex.core.utils.buttons import ConfirmChoiceView
 from ballsdex.core.utils.menus import Menu, ModelSource
 from ballsdex.core.utils.sorting import FilteringChoices, SortingChoices, filter_balls, sort_balls
 from ballsdex.core.utils.transformers import (
-    BallEnabledTransform,
     BallGroupTransform,
     BallInstanceTransform,
+    BallObtainableTransform,
     SpecialEnabledTransform,
     TradeCommandType,
 )
@@ -239,7 +239,7 @@ class Trade(commands.GroupCog):
         sorting: Literal["Newest", "Oldest"] = "Newest",
         trade_user: discord.User | None = None,
         days: int | None = None,
-        countryball: BallEnabledTransform | None = None,
+        countryball: BallObtainableTransform | None = None,
         special: SpecialEnabledTransform | None = None,
         group: BallGroupTransform | None = None,
         currency: bool = False,
@@ -354,7 +354,7 @@ class Trade(commands.GroupCog):
     async def bulk_add(
         self,
         interaction: Interaction,
-        countryball: BallEnabledTransform | None = None,
+        countryball: BallObtainableTransform | None = None,
         sort: SortingChoices | None = None,
         reverse: bool = False,
         special: SpecialEnabledTransform | None = None,

@@ -570,7 +570,12 @@ class BallsDexBot(commands.AutoShardedBot):
                 )
 
             case app_commands.TransformerError():
-                await context.send("One of the arguments provided cannot be parsed.", ephemeral=True)
+                # a transformer that knows what is wrong says so with a BadArgument, which discord.py wraps
+                reason = exception.__cause__
+                if isinstance(reason, commands.BadArgument) and reason.args:
+                    await context.send(str(reason.args[0]), ephemeral=True)
+                else:
+                    await context.send("One of the arguments provided cannot be parsed.", ephemeral=True)
                 log.debug("Failed running converter", exc_info=exception)
 
             case commands.CheckFailure() | app_commands.CheckFailure():
