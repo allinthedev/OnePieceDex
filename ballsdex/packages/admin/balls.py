@@ -18,6 +18,7 @@ from django.db.models import Q
 from django.urls import reverse
 
 from ballsdex.core.bot import BallsDexBot
+from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils import checks
 from ballsdex.core.utils.buttons import ConfirmChoiceView
 from bd_models.models import (
@@ -35,7 +36,7 @@ from bd_models.models import balls as balls_cache
 from settings.models import settings
 from settings.utils import format_currency
 
-from .flags import BallsCountFlags, BulkGiveFlags, CreateFlags, GiveBallFlags, SpawnFlags
+from .flags import BallsCountFlags, BulkGiveFlags, CreateFlags, DropInventoryFlags, GiveBallFlags, SpawnFlags
 
 if TYPE_CHECKING:
     from ballsdex.packages.countryballs.cog import CountryBallsSpawner
@@ -49,6 +50,8 @@ BULK_GIVE_CONFIRM_ABOVE = 25
 # and past this many it refuses outright: handing out this much in one command is far more
 # likely to be a typo in `n:` than something anyone meant
 BULK_GIVE_CEILING = 5000
+# between two cards of an inventory dropped in a channel, so the channel is not flooded faster than Discord allows
+DROP_INVENTORY_PAUSE = 1.5
 
 
 def _is_frame_special(special: Special | None) -> bool:
@@ -86,13 +89,14 @@ def _frame_of_the_day(ball: Ball, special_id: int | None) -> dict | None:
     The frame running today for this treasure: the one of the picked special first, then the one of every
     treasure. The chance is ignored, an admin asking for a frame always gets it.
     """
-    from frames.utils import NO_SPECIAL, frame_key, is_frame_entry
+    from frames.utils import NO_SPECIAL, frames_of_day
 
     today = date.today()
-    for key in (frame_key(today, NO_SPECIAL if special_id is None else special_id), frame_key(today)):
-        entry = ball.capacity_logic.get(key)
-        if is_frame_entry(entry):
-            return entry
+    # several frames can run on the same day now, so the first of the narrower scope is taken
+    for scope in (NO_SPECIAL if special_id is None else special_id, None):
+        found = frames_of_day(ball.capacity_logic, today, scope)
+        if found:
+            return found[0]
     return None
 
 
@@ -131,6 +135,28 @@ async def _spawn_frame(ctx: commands.Context[BallsDexBot], flags: SpawnFlags) ->
     more = f"\n…and {len(choices) - 25} more." if len(choices) > 25 else ""
     await ctx.send(f"No frame {which} for {ball.country}. Available here:\n{listed}{more}", ephemeral=True)
     return False, None
+
+
+async def _no_such_frame(
+    ctx: commands.Context[BallsDexBot], ball: Ball, asked: str, special: Special | None
+) -> None:
+    """
+    Tell an admin the frame they named is not on this treasure, and list what is.
+
+    Shared wording with the spawn, so naming a frame that does not exist reads the same whichever
+    command it was.
+    """
+    special_id = None if _is_frame_special(special) else (special.pk if special else None)
+    choices = _frame_choices(ball, special_id)
+    if not choices:
+        await ctx.send(
+            f"No frame `{asked}` for {ball.country}, and it has no frame at all for these settings.",
+            ephemeral=True,
+        )
+        return
+    listed = "\n".join(f"- {choice}" for choice in choices[:25])
+    more = f"\n…and {len(choices) - 25} more." if len(choices) > 25 else ""
+    await ctx.send(f"No frame `{asked}` for {ball.country}. Available here:\n{listed}{more}", ephemeral=True)
 
 
 def _random_from(countryball_cls: type["BallSpawnView"], bot: BallsDexBot, pool: list[Ball]):
@@ -323,10 +349,19 @@ async def give(ctx: commands.Context[BallsDexBot], user: discord.User, *, flags:
     """
     await ctx.defer(ephemeral=True)
 
+    frame = None
+    if flags.frame_name:
+        frame = frame_entry(flags.countryball, flags.frame_name)
+        if frame is None:
+            await _no_such_frame(ctx, flags.countryball, flags.frame_name, flags.special)
+            return
+
     player, created = await Player.objects.aget_or_create(discord_id=user.id)
     instance = await BallInstance.objects.acreate(
         ball=flags.countryball,
         player=player,
+        # left empty, the frames package gives whatever frame runs today, as it already did
+        extra_data=dict(frame) if frame else {},
         attack_bonus=(
             flags.attack_bonus
             if flags.attack_bonus is not None
@@ -339,17 +374,26 @@ async def give(ctx: commands.Context[BallsDexBot], user: discord.User, *, flags:
         ),
         special=flags.special,
     )
+    framed = f" • Frame: `{frame.get('name') or flags.frame_name}`" if frame else ""
     await ctx.send(
         f"`{flags.countryball.country}` (`{instance.pk:0X}`) "
         f"{settings.collectible_name} was successfully given to "
         f"`{user}`.\nSpecial: `{flags.special.name if flags.special else None}` • ATK: "
-        f"`{instance.attack_bonus:+d}` • HP:`{instance.health_bonus:+d}` "
+        f"`{instance.attack_bonus:+d}` • HP:`{instance.health_bonus:+d}`{framed}"
     )
     log.info(
         f"{ctx.author} gave {settings.collectible_name} {flags.countryball.country} (`{instance.pk:0X}`) "
         f"to {user}. (Special={flags.special.name if flags.special else None} "
-        f"ATK={instance.attack_bonus:+d} HP={instance.health_bonus:+d}).",
+        f"ATK={instance.attack_bonus:+d} HP={instance.health_bonus:+d}{framed}).",
         extra={"webhook": True},
+    )
+    # no channel: the command may be used in a staff channel, the player is congratulated where they play
+    bus.dispatch_soon(
+        player.pk,
+        Event.GIFT_RECEIVED,
+        context=EventContext(
+            instances=[instance], partner_discord_id=ctx.author.id, server_id=ctx.guild.id if ctx.guild else None
+        ),
     )
 
 
@@ -779,6 +823,94 @@ async def balls_transferinv(
     log.info(
         f"{ctx.author} transferred inventory of {source} ({source.id}, {updated} {settings.plural_collectible_name}, "
         f"{format_currency(transferred_money if currency else 0, bot=ctx.bot)}) to {dest} ({dest.id}).",
+        extra={"webhook": True},
+    )
+
+
+# text only (`op.admin ... dropinv`): /admin has no room left under Discord's limit for one more slash command
+@balls.command(name="dropinv", with_app_command=False)
+@checks.has_permissions("bd_models.change_ballinstance")
+async def balls_dropinv(
+    ctx: commands.Context[BallsDexBot],
+    user: discord.User,
+    channel: discord.TextChannel,
+    *,
+    flags: DropInventoryFlags,
+):
+    """
+    Drop a user's inventory in a channel, to be caught by others.
+
+    Parameters
+    ----------
+    user: discord.User
+        The user whose inventory is dropped
+    channel: discord.TextChannel
+        Where to drop it
+    """
+    # each card is the card itself, not a copy: it keeps its special, frame and bonuses, and only changes owner
+    # once somebody catches it. One nobody caught stays where it was, and the command can be run again for it.
+    cog = cast("CountryBallsSpawner | None", ctx.bot.get_cog("CountryBallsSpawner"))
+    if not cog:
+        await ctx.send("The `countryballs` package is not loaded, this command is unavailable.", ephemeral=True)
+        return
+    player = await Player.objects.aget_or_none(discord_id=user.id)
+    if not player:
+        await ctx.send(f"User {user} does not have a player profile.", ephemeral=True)
+        return
+    qs = BallInstance.objects.filter(player=player)
+    if flags.special:
+        qs = qs.filter(special_filter(flags.special))
+    total = await qs.acount()
+    if total == 0:
+        await ctx.send(f"{user} has nothing to drop.", ephemeral=True)
+        return
+    count = min(total, flags.n)
+
+    view = ConfirmChoiceView(ctx, accept_message="Confirmed, dropping...", cancel_message="Request cancelled.")
+    await ctx.send(
+        f"Are you sure you want to drop {count} of the {total} {settings.plural_collectible_name} of {user} "
+        f"in {channel.mention}? Each can be caught for {flags.minutes} minutes, by anyone but them.",
+        view=view,
+        ephemeral=True,
+    )
+    await view.wait()
+    if not view.value:
+        return
+
+    dropped = locked = 0
+    failed = False
+    instances = [
+        card async for card in qs.select_related("player", "ball", "special").order_by("pk")[: flags.n]
+    ]
+    for card in instances:
+        try:
+            ball = await cog.countryball_cls.from_existing(ctx.bot, card)
+        except RuntimeError:
+            # in a trade, or already dropped by an earlier run and still waiting to be caught
+            locked += 1
+            continue
+        ball.timeout = flags.minutes * 60
+        if not await ball.spawn(channel):
+            await card.unlock()
+            failed = True
+            break
+        if card.favorite:
+            # whoever catches it did not choose it as a favorite
+            card.favorite = False
+            await card.asave(update_fields=("favorite",))
+        dropped += 1
+        await asyncio.sleep(DROP_INVENTORY_PAUSE)
+
+    text = f"{dropped} {settings.plural_collectible_name} of {user} dropped in {channel.mention}."
+    if locked:
+        text += f" {locked} skipped: locked, or already dropped and waiting."
+    if failed:
+        text += f" Stopped there: the bot could not post in {channel.mention}, check its permissions."
+    if total > count:
+        text += f" {total - count} more to go, run it again once these are caught."
+    await ctx.send(text, ephemeral=True)
+    log.info(
+        f"{ctx.author} dropped {dropped} {settings.plural_collectible_name} of {user} ({user.id}) in {channel}.",
         extra={"webhook": True},
     )
 

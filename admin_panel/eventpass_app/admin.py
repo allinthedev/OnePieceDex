@@ -21,10 +21,13 @@ from django.utils.safestring import mark_safe
 
 from .integrations import INTEGRATIONS, check_integrations
 from .models import (
+    CrewQuest,
     EventPass,
     Measure,
     PassRequirement,
     PassTier,
+    PassWallet,
+    PassWalletEntry,
     PlayerPass,
     PlayerQuest,
     Quest,
@@ -50,6 +53,18 @@ FINE_FILTERS = (
     "hex_contains",
     "max_catch_seconds",
     "in_one_trade",
+    "min_rounds",
+    "max_lost",
+    "min_deck_size",
+    "max_deck_size",
+    "rarer_opponent",
+    "max_heals",
+    "max_items",
+    "in_season",
+    "season_id",
+    "season_boosted",
+    "on_time",
+    "for_crew",
 )
 MAIN_FILTERS = tuple(name for name in PARAMETER_FIELDS if name not in FINE_FILTERS)
 
@@ -295,6 +310,15 @@ class EventPassAdmin(admin.ModelAdmin):
                 "fields": ("access_logic", "access_message"),
             },
         ),
+        (
+            "Its own currency",
+            {
+                "description": "Name a currency and the pass gets a wallet of its own, which opens its event "
+                "shop. Leave the name empty and it has none: /shop stays shut for this pass, whatever is on "
+                "sale in it.",
+                "fields": ("currency_name", "currency_emoji", "daily_currency"),
+            },
+        ),
         ("End of the pass", {"fields": ("final_reward", "final_message")}),
         (
             "Publication",
@@ -392,6 +416,7 @@ class QuestAdmin(admin.ModelAdmin):
         "item",
         "merchant_item",
         "collector",
+        "after",
     )
     readonly_fields = ("goal_preview", "thumbnail_large", "stats")
     fieldsets = [
@@ -416,7 +441,15 @@ class QuestAdmin(admin.ModelAdmin):
             "Goal",
             {
                 "description": "Only the settings used by the selected type are shown. The others are ignored.",
-                "fields": ("type", "target", "measure", "goal_preview", *MAIN_FILTERS),
+                "fields": (
+                    "type",
+                    "target",
+                    "measure",
+                    "shared_with_crew",
+                    "draw_treasure",
+                    "goal_preview",
+                    *MAIN_FILTERS,
+                ),
             },
         ),
         (
@@ -430,7 +463,22 @@ class QuestAdmin(admin.ModelAdmin):
         ("Reward", {"fields": ("reward", "claim_required", "announce", "completion_message")}),
         (
             "Availability",
-            {"fields": ("enabled", "hidden", "position", "reset", "starts_at", "ends_at", "notes", "stats")},
+            {
+                "description": "A quest with nothing in “opens after” is available as soon as its tier "
+                "is unlocked. Naming other quests of the same pass there builds a chain.",
+                "fields": (
+                    "enabled",
+                    "hidden",
+                    "position",
+                    "reset",
+                    "after",
+                    "after_logic",
+                    "starts_at",
+                    "ends_at",
+                    "notes",
+                    "stats",
+                ),
+            },
         ),
     ]
     list_display = (
@@ -526,6 +574,23 @@ class PlayerQuestAdmin(admin.ModelAdmin):
     readonly_fields = ("completed_at", "claimed_at")
 
 
+@admin.register(CrewQuest)
+class CrewQuestAdmin(admin.ModelAdmin):
+    """
+    The shared counter of a quest counted for a whole crew.
+
+    Editable on purpose: this row is the truth every member's own progress mirrors, so correcting a crew's
+    total here is how a mistake gets fixed. Each member picks the change up the next time they do something,
+    or when they open the pass.
+    """
+
+    list_display = ("crew", "quest", "period", "progress", "completed_at")
+    list_filter = ("quest__event_pass", "quest", "crew")
+    list_select_related = ("crew", "quest")
+    search_fields = ("crew__name", "quest__name")
+    autocomplete_fields = ("quest",)
+
+
 @admin.register(PlayerPass)
 class PlayerPassAdmin(admin.ModelAdmin):
     list_display = ("player", "event_pass", "joined_at", "final_claimed_at")
@@ -545,6 +610,45 @@ class RewardGrantAdmin(admin.ModelAdmin):
         field.name
         for field in RewardGrant._meta.fields  # a grant is a record of what was given, never edited
     )
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+
+@admin.register(PassWallet)
+class PassWalletAdmin(admin.ModelAdmin):
+    """
+    What each player holds of a pass's own currency.
+
+    The balance is read-only here on purpose: every movement is supposed to go through the ledger, so correcting
+    one by hand would leave the balance and its history disagreeing. Use the action below instead, which writes
+    both.
+    """
+
+    list_display = ("player", "event_pass", "balance", "earned", "updated_at")
+    list_filter = ("event_pass",)
+    search_fields = ("player__discord_id",)
+    list_select_related = ("player", "event_pass")
+    readonly_fields = ("player", "event_pass", "balance", "earned", "updated_at")
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+@admin.register(PassWalletEntry)
+class PassWalletEntryAdmin(admin.ModelAdmin):
+    """
+    Every movement of every wallet, player's and crew's.
+
+    Each row carries the balance it left behind, so replaying a wallet in order has to reproduce what it holds
+    now. A jump between one row's balance and the next means currency moved somewhere that bypassed the ledger.
+    """
+
+    list_display = ("created_at", "wallet", "crew_wallet", "amount", "balance_after", "reason", "description")
+    list_filter = ("reason", "created_at", "wallet__event_pass")
+    search_fields = ("wallet__player__discord_id", "description")
+    list_select_related = ("wallet", "wallet__player", "crew_wallet", "crew_wallet__crew")
+    readonly_fields = tuple(field.name for field in PassWalletEntry._meta.fields)
+    date_hierarchy = "created_at"
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False

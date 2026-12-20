@@ -194,10 +194,12 @@ TYPES: dict[str, TypeDefinition] = {
         ),
         TypeDefinition(
             AchievementType.TRADE,
-            frozenset({Event.TRADE}),
+            frozenset({Event.TRADE, Event.GIFT_RECEIVED}),
             ("partner_discord_id", "min_currency", "must_receive_treasure", "ball", "special", "any_special"),
             "Number of trades",
-            "Counts the trades completed with /trade. Treasure filters apply to the treasures received.",
+            "Counts the trades completed with /trade. Treasure filters apply to the treasures received. With a "
+            "partner's Discord ID and no minimum of berries, a treasure simply given by that person counts too: "
+            "the give and bulk give commands, and the admin give command.",
             _describe_trade,
         ),
         TypeDefinition(

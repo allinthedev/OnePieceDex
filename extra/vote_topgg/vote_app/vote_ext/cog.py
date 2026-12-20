@@ -13,6 +13,8 @@ from ..models import VoteSettings
 if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
 
+    from .webhook import VoteWebhook
+
 
 class VoteView(View):
     def __init__(self, vote_url: str):
@@ -25,9 +27,15 @@ class Vote(commands.Cog):
     Vote for the bot.
     """
 
-    def __init__(self, bot: "BallsDexBot", vote_settings: VoteSettings):
+    def __init__(self, bot: "BallsDexBot", vote_settings: VoteSettings, server: "VoteWebhook | None" = None):
         self.bot = bot
         self.vote_settings = vote_settings
+        self.server = server
+
+    async def cog_unload(self):
+        # frees the port, or reloading the package would find it taken by its own previous life
+        if self.server is not None:
+            await self.server.stop()
 
     @app_commands.command()
     async def vote(self, interaction: discord.Interaction["BallsDexBot"]):
@@ -43,6 +51,4 @@ class Vote(commands.Cog):
             ),
             color=settings.embed_colour,
         )
-        await interaction.response.send_message(
-            embed=embed, view=VoteView(self.vote_settings.vote_url), ephemeral=True
-        )
+        await interaction.response.send_message(embed=embed, view=VoteView(self.vote_settings.vote_url), ephemeral=True)

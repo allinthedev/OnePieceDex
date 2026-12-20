@@ -10,15 +10,19 @@ from discord.ext import commands, tasks
 from django.db.models import Sum
 from django.utils import timezone
 
+from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils.broadcast import announce_to_spawn_channels
 from ballsdex.core.utils.checks import app_check, has_permissions
 from ballsdex.core.utils.leaderboard import EXTRA_ROWS, LEADERBOARD_SIZE, send_leaderboard
 from bd_models.models import Player
+from crew_app.membership import aempty_crews, aseats, awars_to_open
 from crew_app.models import Crew, CrewMembership, CrewWar, CrewWarEntry, CrewWarPayout, CrewWarReward, CrewWarRule
 from crew_app.payouts import hand_out, ladder
+from crew_app.roles import apply_to_player, main_guild, settle_pending, sync_everyone
 from crew_app.scoring import (
     award,
     discord_ranking,
+    invalidate,
     last_gain,
     name_of,
     place_of,
@@ -39,6 +43,8 @@ MEDALS = ("🥇", "🥈", "🥉")
 # what one embed field holds, and how many of them the table of crews may spend on itself: an
 # embed is capped at 6000 characters all told, and the rest of it has to fit too
 FIELD_LIMIT = 1024
+# how many fields the scale of a war may take in `/crew war`, the rest of the embed needing its share
+SCORE_FIELDS = 3
 STANDINGS_FIELDS = 5
 BLANK = "​"  # a zero-width space: an embed field has to be given a name, and this reads as none
 REACHED = "✅"
@@ -112,17 +118,22 @@ class CrewCog(commands.GroupCog, group_name="crew"):
         await interaction.response.defer(thinking=True, ephemeral=True)
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         membership = await CrewMembership.objects.filter(player=player).select_related("crew").afirst()
+        seats = await aseats()
         if membership is None:
-            await interaction.followup.send(
-                "You have not picked a crew yet. Choose one in `/player settings`.", ephemeral=True
-            )
+            # a player whose crew was emptied by the war did pick one, and telling them they never
+            # did would read as their choice having been lost
+            if seats.notice:
+                said = f"{seats.notice}. Pick the one you fight this war for in `/player settings`."
+            else:
+                said = "You have not picked a crew yet. Choose one in `/player settings`."
+            if seats.limit:
+                said += f"\n-# A crew holds up to {seats.limit} members."
+            await interaction.followup.send(said, ephemeral=True)
             return
 
         crew = membership.crew
-        embed = discord.Embed(
-            title=crew.label, colour=settings.embed_colour, description=crew.description or None
-        )
-        embed.add_field(name="Members", value=str(await crew.members.acount()))
+        embed = discord.Embed(title=crew.label, colour=settings.embed_colour, description=crew.description or None)
+        embed.add_field(name="Members", value=seats.count(crew.pk))
         embed.add_field(name="Flying since", value=discord.utils.format_dt(membership.joined_at, style="D"))
 
         war = await self.current_war()
@@ -151,9 +162,7 @@ class CrewCog(commands.GroupCog, group_name="crew"):
 
         crews = {crew.pk: crew async for crew in Crew.objects.all()}
         table = await standings(war)
-        embed = discord.Embed(
-            title=war.name, colour=settings.embed_colour, description=war.description or None
-        )
+        embed = discord.Embed(title=war.name, colour=settings.embed_colour, description=war.description or None)
         if table:
             embed.add_field(
                 name="Standings",
@@ -180,7 +189,7 @@ class CrewCog(commands.GroupCog, group_name="crew"):
             rule
             async for rule in CrewWarRule.objects.filter(war=war)
             .exclude(points=0)
-            .select_related("ball", "special", "collector", "tier_level")
+            .select_related("ball", "special", "collector", "tier_level", "deck_group")
             .order_by("-points", "source")
         ]
         if rules:
@@ -191,14 +200,16 @@ class CrewCog(commands.GroupCog, group_name="crew"):
                     line += f" *(up to {rule.daily_cap} a day)*"
                 if rule.minimum_value:
                     line += f" *(from {rule.minimum_value:,} berries)*"
-                # an embed field stops at 1024 characters, and with every deed scored the list
-                # reaches it. The smallest earners are the ones worth dropping, which is why
-                # the rules were read best-paying first.
-                if len("\n".join([*kept, line, "…"])) > 1024:
-                    kept.append("…")
-                    break
                 kept.append(line)
-            embed.add_field(name="How to score", value="\n".join(kept), inline=False)
+            # an embed field stops at 1024 characters and a war that scores every deed runs past it, so
+            # the list goes over several fields. An embed stops at 6000 in all: past three fields the
+            # smallest earners are dropped, which is why the rules were read best-paying first.
+            blocks = chunked(kept, FIELD_LIMIT - 2)
+            if len(blocks) > SCORE_FIELDS:
+                blocks = blocks[:SCORE_FIELDS]
+                blocks[-1].append("…")
+            for index, block in enumerate(blocks):
+                embed.add_field(name="How to score" if index == 0 else "​", value="\n".join(block), inline=False)
 
         if await CrewWarReward.objects.filter(war=war).aexists():
             embed.add_field(name="​", value="-# `/crew rewards` for what the war pays out.", inline=False)
@@ -273,9 +284,7 @@ class CrewCog(commands.GroupCog, group_name="crew"):
             return
 
         crew = membership.crew
-        embed.description = (
-            f"Flying {crew.label} since {discord.utils.format_dt(membership.joined_at, style='D')}"
-        )
+        embed.description = f"Flying {crew.label} since {discord.utils.format_dt(membership.joined_at, style='D')}"
         war = await self.current_war()
         if war is None:
             embed.add_field(name="The war", value="No crew war is running right now.", inline=False)
@@ -325,6 +334,8 @@ class CrewCog(commands.GroupCog, group_name="crew"):
         rungs = [
             rung
             async for rung in CrewWarReward.objects.filter(war=war)
+            # the pass is what names the currency a rung pays, and a lazy fetch would raise here
+            .select_related("event_pass")
             .prefetch_related("cards__ball", "cards__special")
             .order_by("scope", "threshold")
         ]
@@ -411,8 +422,7 @@ class CrewCog(commands.GroupCog, group_name="crew"):
         )
         if player is None or membership is None:
             await interaction.followup.send(
-                f"{user.display_name} flies no flag, so there is no crew to pay. "
-                "They pick one in `/player settings`.",
+                f"{user.display_name} flies no flag, so there is no crew to pay. They pick one in `/player settings`.",
                 allowed_mentions=discord.AllowedMentions.none(),
             )
             return
@@ -440,6 +450,8 @@ class CrewCog(commands.GroupCog, group_name="crew"):
             pays = []
             if rung.money:
                 pays.append(format_currency(rung.money, False, self.bot))
+            if rung.tokens:
+                pays.append(rung.tokens_label)
             pays += [card.label for card in rung.cards.all()]
             if rung.is_crew_reward:
                 asked = self.place_text(rung.threshold)
@@ -463,6 +475,69 @@ class CrewCog(commands.GroupCog, group_name="crew"):
         if threshold <= len(MEDALS):
             return f"{MEDALS[threshold - 1]} place {threshold}"
         return f"place {threshold}"
+
+    # ── the Discord role a crew carries ─────────────────────────────────────────────────────────
+
+    @commands.Cog.listener()
+    async def on_member_join(self, member: discord.Member):
+        """
+        Give a returning player their crew's role back when they join the main server.
+
+        Without this, anyone who picked a crew before ever setting foot on the main server — or who left and
+        came back — would be in a crew the server cannot see.
+        """
+        if member.bot or not settings.main_server_id or member.guild.id != settings.main_server_id:
+            return
+        player = await Player.objects.filter(discord_id=member.id).afirst()
+        if player is None:
+            return
+        try:
+            await apply_to_player(self.bot, player)
+        except Exception:
+            log.exception("crew roles: could not set up %s on joining", member.id)
+
+    @admin.command(name="syncroles")
+    @app_check(has_permissions("crew_app.change_crew"))
+    async def admin_syncroles(self, interaction: discord.Interaction["BallsDexBot"]):
+        """
+        Put everyone's crew role right on the main server, in one pass.
+        """
+        await interaction.response.defer(thinking=True, ephemeral=True)
+        if not settings.main_server_id:
+            await interaction.followup.send(
+                "No main server is set on the settings page, so there is nowhere to give crew roles."
+            )
+            return
+        if main_guild(self.bot) is None:
+            await interaction.followup.send(
+                "The main server is set, but the bot is not on it — or has not cached it yet."
+            )
+            return
+        carrying = await Crew.objects.exclude(role_id__isnull=True).acount()
+        if not carrying:
+            await interaction.followup.send(
+                "No crew has a Discord role set. Put a role ID on a crew in the admin panel first."
+            )
+            return
+        changed, found, total = await sync_everyone(self.bot)
+        log.info(
+            "%s resynced the crew roles: %s changed, %s of %s crew members found on the server.",
+            interaction.user,
+            changed,
+            found,
+            total,
+            extra={"webhook": True},
+        )
+        missing = total - found
+        await interaction.followup.send(
+            f"**{total}** player(s) are in a crew, **{found}** of them are on this server, and "
+            f"**{changed}** had their role changed."
+            + (
+                f"\n-# {missing} have never joined this server, so there is nobody to give a role to."
+                if missing
+                else ""
+            )
+        )
 
     async def crew_table(self, war: CrewWar) -> discord.Embed:
         """The table of crews, which is what the leaderboard shows with no crew named."""
@@ -509,11 +584,64 @@ class CrewCog(commands.GroupCog, group_name="crew"):
         in the step before: the ladder goes out, and the announcement that follows in the same
         pass then has something to speak about. A war without it waits for an admin to read the
         preview and hand the rewards out, exactly as before.
+
+        It is also where a war opens: the crews are emptied here for a war that asked for it.
         """
         now = timezone.now()
+        # a war that ends as the next one starts is paid before the crews are emptied: its crew rungs
+        # go by the flag a player flies at the payout, and the reset leaves none
         await self.finish_due_wars(now)
+        await self.open_due_wars(now)
         await self.announce_results(now)
         await self.tell_players(now)
+        await self.settle_roles()
+
+    async def open_due_wars(self, now) -> None:
+        """
+        Empty the crews for every war that asked for it and has just opened.
+
+        This loop is the only clock a war has: nothing else in the bot notices a start date passing, a war
+        is simply found live or not each time somebody scores. So the start is acted on here, within a
+        couple of minutes of it. Until then the war is not live at all, which is what keeps a deed done in
+        those minutes from being scored for a crew about to be emptied.
+
+        Nothing of this is held in memory. A bot restarted around the start finds the war still waiting on
+        its first pass, and one stopped in the middle finds either the stamp and empty crews, or neither.
+        """
+        try:
+            for war in await awars_to_open(now):
+                emptied = await aempty_crews(war.pk, now)
+                if emptied is None:
+                    continue
+                # the bot holds the running war for half a minute, and the copy it holds still says the
+                # crews are to be emptied: without this the war would open that much later
+                invalidate()
+                log.info(
+                    f"Crew war {war.name} has started and emptied the crews: {emptied.members} player(s) "
+                    f"taken out, {emptied.roles} crew role(s) to take off on the main server. Everyone "
+                    "picks again in /player settings.",
+                    extra={"webhook": True},
+                )
+                if emptied.unpaid:
+                    log.warning(
+                        f"The crews were emptied before the rewards of {', '.join(emptied.unpaid)} were "
+                        "handed out. The player rungs are untouched, but a crew rung goes to the players "
+                        "flying that crew's flag when it is paid, and they have all just been taken out.",
+                        extra={"webhook": True},
+                    )
+        except Exception:
+            # left for the next pass: the stamp and the removal are one transaction, so nothing is half done
+            log.exception("crew war: could not empty the crews for a war that has started")
+
+    async def settle_roles(self) -> None:
+        """Take the crew roles off the players a reset left without a crew, a batch at a time."""
+        try:
+            changed, waiting = await settle_pending(self.bot)
+        except Exception:
+            log.exception("crew roles: could not put the roles right after a reset")
+            return
+        if changed:
+            log.info(f"Crew roles after the reset: {changed} changed, {waiting} player(s) still to look at.")
 
     async def finish_due_wars(self, now) -> None:
         """
@@ -572,6 +700,31 @@ class CrewCog(commands.GroupCog, group_name="crew"):
                 await self.announce_result(war)
             except Exception:
                 log.exception("crew war: could not announce the result of %s", war.name)
+            await self.tell_the_winners(war)
+
+    async def tell_the_winners(self, war: CrewWar) -> None:
+        """
+        Say on the bus that the winning crew won, once per war, to each of its members.
+
+        The flag flown now is what counts, like the crew rungs of the ladder: the reward for
+        winning goes to the people wearing the colours at the end. A failure here never undoes
+        the payout or the announcement, both of which already happened.
+        """
+        try:
+            table = await standings(war)
+            if not table:
+                return
+            winner_id = table[0][0]
+            members = [
+                member
+                async for member in CrewMembership.objects.filter(crew_id=winner_id).values_list(
+                    "player_id", flat=True
+                )
+            ]
+            for member in members:
+                await bus.dispatch(member, Event.CREW_WAR_WIN, context=EventContext(points=table[0][1]))
+        except Exception:
+            log.exception("crew war: could not tell the winners of %s", war.name)
 
     async def announce_result(self, war: CrewWar) -> None:
         """The end of a war, in the spawn channels its scope allows."""
@@ -600,9 +753,7 @@ class CrewCog(commands.GroupCog, group_name="crew"):
                 names.append(f"{medal(rank)} <@{discord_id}> — **{points:,}**")
             embed.add_field(name="Carried their crew", value="\n".join(names), inline=False)
         embed.add_field(
-            name="​",
-            value="-# The rewards are out. Check your direct messages, or `/crew rewards`.",
-            inline=False,
+            name="​", value="-# The rewards are out. Check your direct messages, or `/crew rewards`.", inline=False
         )
         # the winning crew's own victory picture, which is the point of having one per crew: the
         # whole server sees whose flag went up. The war's banner stands in without one.
@@ -610,10 +761,7 @@ class CrewCog(commands.GroupCog, group_name="crew"):
         if picture:
             embed.set_image(url=f"{settings.site_base_url}/media/{picture.name}")
         sent, missed = await announce_to_spawn_channels(self.bot, embed, scope=war.announce_to)
-        log.info(
-            f"Crew war {war.name} result announced to {sent} channels, {missed} missed.",
-            extra={"webhook": True},
-        )
+        log.info(f"Crew war {war.name} result announced to {sent} channels, {missed} missed.", extra={"webhook": True})
 
     async def tell_players(self, now) -> None:
         """

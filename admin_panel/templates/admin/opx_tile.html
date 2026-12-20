@@ -1,0 +1,8 @@
+<div class="opx-tile">
+  <dt>{% if tile.url %}<a href="{{ tile.url }}">{{ tile.label }}</a>{% else %}{{ tile.label }}{% endif %}</dt>
+  <dd>
+    <span class="opx-tile-value">{{ tile.value }}</span>
+    {% if tile.change %}<span class="opx-change opx-dir-{{ tile.change.direction }}" title="Compared with the 7 days before">{% if tile.change.direction == "up" %}<span aria-hidden="true">▲</span><span class="visually-hidden">up</span>{% elif tile.change.direction == "down" %}<span aria-hidden="true">▼</span><span class="visually-hidden">down</span>{% endif %} {{ tile.change.label }}</span>{% endif %}
+    {% if tile.note %}<span class="opx-tile-note">{{ tile.note }}</span>{% endif %}
+  </dd>
+</div>

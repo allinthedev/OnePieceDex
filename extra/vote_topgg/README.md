@@ -21,5 +21,10 @@ webhook (v1, HMAC-SHA256 signed), not just by running the command.
    `http://<your public host>/webhook/topgg` with the same secret.
 4. Restart the bot so it picks up the new settings and starts the webhook server.
 
+Each vote is recorded under the id Top.gg gives it, so a webhook Top.gg sends twice is rewarded once. Use the
+"Send test" button of Top.gg's webhook page to check the URL and the secret: the bot logs
+`Top.gg sent a test webhook` when both are right, and `Vote webhook refused: bad or missing signature` when
+the secret is not the one set in the panel.
+
 The webhook server runs inside the bot process (same pattern as the built-in Prometheus metrics
 server), not the admin panel — it listens on its own port (`15261`), proxied by nginx.

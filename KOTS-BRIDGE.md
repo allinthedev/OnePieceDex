@@ -72,6 +72,9 @@ Dans les deux cas, rien n'est joignable de l'extérieur.
 - **Deux modes envoient, le troisième non.** `"normal"` pour une partie classique, `"crewwar"`
   pour un raid de guerre d'équipages. Un raid co-op ordinaire n'envoie rien du tout : il ne
   marque rien, et il est écarté avant même que le rapport soit construit.
+- **Les Hungry Games** passent par la même porte avec `"mode": "hungrygames"` et un `match_id`
+  qui commence par `hg:`. Leur ligne de joueur ne porte que `discord_id`, `place`, `winner` et
+  `kills` : il n'y a ni coffre ni prime dans un Hungry Games.
 - **File persistante** côté kots : un rapport attend un `2xx` et survit à un redémarrage du
   bot ou à une indisponibilité d'OPDex. Il n'est jamais perdu en silence.
 - Pas de `partner_id`, pas de notion d'équipe en v1. Les duos formés en partie ne sortent pas
@@ -194,6 +197,19 @@ Un raid de guerre d'équipages émet **cinq sources à lui**, qui reflètent les
 | `royale_war_win` | avoir été nommé vainqueur d'un raid de guerre |
 | `royale_war_chest` | un coffre ouvert pendant un raid de guerre |
 | `royale_war_bounty` | une prime encaissée pendant un raid de guerre |
+
+### Les Hungry Games
+
+Un Hungry Games émet **trois sources à lui** :
+
+| Source | Quand |
+|---|---|
+| `hungry_played` | avoir été tribut d'un Hungry Games allé à son terme |
+| `hungry_win` | avoir été le dernier tribut debout |
+| `hungry_kill` | un meurtre, une fois par meurtre |
+
+C'est un simulateur : un meurtre y est un tirage et pas un combat. D'où des sources à part,
+qu'une guerre peut payer moins cher qu'une partie de Royale, ou ne pas payer du tout.
 
 Pourquoi les dédoubler plutôt que réutiliser les cinq autres : un meurtre en guerre n'est pas
 le même geste qu'un meurtre en partie normale, et une guerre doit pouvoir lui donner un autre

@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 
 from asgiref.sync import sync_to_async
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator
 from django.db import models
 from django.utils import timezone
@@ -32,6 +33,87 @@ class MerchantSettings(models.Model):
         ),
         default=1500,
     )
+    event_token_special = models.ForeignKey(
+        Special,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="Event tokens: special",
+        help_text="Tokens wearing this special are not worth berries: /merchant convert_token turns them into the "
+        "currency of the event pass below. Leave empty to ask for no special; plain tokens are not affected.",
+    )
+    event_token_special_id: int | None
+    event_token_frame = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        verbose_name="Event tokens: frame",
+        help_text="Only the tokens wearing this frame of the token treasure. Leave empty to ask for no frame. With "
+        "a special and a frame both set, a token has to wear both. The cards that got a frame before frames had "
+        "an id are only found once `merge_frames --apply` has linked them.",
+    )
+    event_token_pass = models.ForeignKey(
+        "eventpass_app.EventPass",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="Event tokens: pass",
+        help_text="The pass whose currency a token wearing the special above is turned into.",
+    )
+    event_token_pass_id: int | None
+    event_token_rate = models.PositiveIntegerField(
+        default=0,
+        verbose_name="Event tokens: rate",
+        help_text="How much of that currency one such token gives. Example: 150 gives 150 snowflakes a token. "
+        "0 switches this off.",
+    )
+
+    @property
+    def event_tokens_on(self) -> bool:
+        """A pass, a rate, and something that tells an event token from a plain one: a special, a frame or both."""
+        marked = self.event_token_special_id or self.event_token_frame
+        return bool(marked and self.event_token_pass_id and self.event_token_rate)
+
+    def event_token_filter(self) -> dict:
+        """What an instance of the token treasure has to match to be an event token."""
+        wanted: dict = {"ball_id": self.token_ball_id}
+        if self.event_token_special_id:
+            wanted["special_id"] = self.event_token_special_id
+        if self.event_token_frame:
+            # the frame a card wears is copied into its extra_data, id included
+            wanted["extra_data__id"] = self.event_token_frame
+        return wanted
+
+    def token_frames(self) -> list[tuple[str, str]]:
+        """The frames of the token treasure that cards can be found by, as (id, what an admin reads)."""
+        ball = self.token_ball
+        capacity = ball.capacity_logic if ball is not None else None
+        if not isinstance(capacity, dict):
+            return []
+        found = []
+        for key, entry in capacity.items():
+            if not isinstance(entry, dict) or not entry.get("id") or not ("card" in entry or "spawn" in entry):
+                continue
+            label = str(entry.get("name") or key)
+            first = key.split(":")[0].split("#")[0]
+            if first != label:
+                label += f" ({first}" + (f" to {entry['until']}" if entry.get("until") else "") + ")"
+            found.append((str(entry["id"]), label))
+        # the keys of a JSON column come back in no order worth showing
+        return sorted(found, key=lambda frame: frame[1].lower())
+
+    def event_token_frame_name(self) -> str:
+        """The name of the frame an event token wears, as a player knows it. Empty when it has none."""
+        ball = self.token_ball
+        capacity = ball.capacity_logic if ball is not None else None
+        if not self.event_token_frame or not isinstance(capacity, dict):
+            return ""
+        for entry in capacity.values():
+            if isinstance(entry, dict) and str(entry.get("id")) == self.event_token_frame:
+                return str(entry.get("name") or "")
+        return ""
 
     @classmethod
     def load(cls):
@@ -59,7 +141,20 @@ class MerchantSettings(models.Model):
 
 
 class MerchantItem(models.Model):
+    class Kind(models.TextChoices):
+        TREASURE = "treasure", "A treasure"
+        BOOST = "boost", "A boost for the whole server"
+        PACK = "pack", "A random treasure wearing a special"
+
     name = models.CharField(unique=True, max_length=64)
+    kind = models.CharField(
+        max_length=8,
+        choices=Kind.choices,
+        default=Kind.TREASURE,
+        help_text="What the player walks away with. A boost needs no treasure and makes no card. A random "
+        "pack names no treasure either: it draws one in the rarity range below and hands it over wearing the "
+        "special.",
+    )
     prize = models.PositiveIntegerField(null=True, blank=True)
     start_date = models.DateTimeField(
         help_text="Start time of the item. If blank, starts immediately", null=True, blank=True
@@ -68,10 +163,63 @@ class MerchantItem(models.Model):
         help_text="End time of the item. If blank, the item is permanent", null=True, blank=True
     )
     rarity = models.FloatField(help_text="Value between 0 and 1, determine if a item is rarest than other")
-    ball = models.ForeignKey(Ball, on_delete=models.CASCADE)
-    ball_id: int
-    special = models.ForeignKey(Special, null=True, blank=True, on_delete=models.SET_NULL)
+    ball = models.ForeignKey(Ball, null=True, blank=True, on_delete=models.CASCADE)
+    ball_id: int | None
+    special = models.ForeignKey(
+        Special,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        help_text="The special the card is sold with. Optional for a treasure, required for a random pack: "
+        "every treasure that comes out of the pack is guaranteed to wear it.",
+    )
     special_id: int | None
+    pack_min_rarity = models.FloatField(
+        null=True,
+        blank=True,
+        verbose_name="pack: minimum rarity",
+        help_text="Random pack only. The lowest rarity number that can come out, itself included. In this dex "
+        "a LOWER number is a RARER treasure, so this bound is the rare end of the pack. Leave empty for no "
+        "bound on that side. Example, four packs: 200 here and nothing below for the commonest treasures, then "
+        "75 and 199, then 35 and 74, then 2 and 34 for the rarest, which leaves the treasures at 1 out on "
+        "purpose.",
+    )
+    pack_max_rarity = models.FloatField(
+        null=True,
+        blank=True,
+        verbose_name="pack: maximum rarity",
+        help_text="Random pack only. The highest rarity number that can come out, itself included: the common "
+        "end of the pack. Leave empty for no bound on that side, which reaches up to the commonest treasure "
+        "of the dex. Whatever the range, a treasure that is disabled, not tradeable or at rarity 0 never comes "
+        "out, and the commoner treasures of the range come out more often, as they do when they spawn.",
+    )
+    boost = models.ForeignKey(
+        "eventshop_app.Boost",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="merchant_items",
+        help_text="The boost this item starts, for an item that sells one. Boosts run on the main server "
+        "and never need an event to be running.",
+    )
+    boost_id: int | None
+    event_pass = models.ForeignKey(
+        "eventpass_app.EventPass",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="merchant_items",
+        help_text="Which wallet the price below is taken from. Only read when there is a price in a "
+        "currency.",
+    )
+    event_pass_id: int | None
+    price_currency = models.PositiveBigIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="price in the pass currency",
+        help_text="What it costs in the event pass's own currency, like Snowflakes. Fill this one OR the "
+        "berry price, never both: to sell the same thing both ways, make the item twice.",
+    )
     stock = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -90,8 +238,50 @@ class MerchantItem(models.Model):
     created_at = models.DateTimeField(editable=False, auto_now_add=True)
 
     @property
-    def cached_ball(self) -> "Ball":
+    def cached_ball(self) -> "Ball | None":
+        if self.ball_id is None:
+            return None
         return balls.get(self.ball_id) or self.ball
+
+    @property
+    def is_boost(self) -> bool:
+        return self.kind == self.Kind.BOOST
+
+    @property
+    def is_pack(self) -> bool:
+        return self.kind == self.Kind.PACK
+
+    def pack_pool(self) -> "models.QuerySet[Ball]":
+        """
+        The treasures a random pack can hand out right now.
+
+        The same rule as the packs of the pack shop and the vote reward: enabled, tradeable and with a rarity
+        above 0, so nothing retired, pack-only or unobtainable slips out of a range that happens to cover it.
+        Both bounds are inclusive and an empty one leaves that side open.
+        """
+        pool = Ball.objects.filter(enabled=True, tradeable=True, rarity__gt=0)
+        if self.pack_min_rarity is not None:
+            pool = pool.filter(rarity__gte=self.pack_min_rarity)
+        if self.pack_max_rarity is not None:
+            pool = pool.filter(rarity__lte=self.pack_max_rarity)
+        return pool
+
+    @property
+    def pack_range_text(self) -> str:
+        """The range of a random pack in words, for the shop and the panel: "rarity 75 to 199"."""
+        low, high = self.pack_min_rarity, self.pack_max_rarity
+        if low is not None and high is not None:
+            return f"rarity {low:g} to {high:g}"
+        if low is not None:
+            return f"rarity {low:g} and above"
+        if high is not None:
+            return f"rarity {high:g} and below"
+        return "any rarity"
+
+    @property
+    def paid_in_currency(self) -> bool:
+        """Whether this item is paid out of an event pass's wallet rather than in berries."""
+        return bool(self.price_currency and self.event_pass_id)
 
     @property
     def cached_special(self) -> "Special | None":
@@ -100,6 +290,13 @@ class MerchantItem(models.Model):
     @property
     def sold_out(self) -> bool:
         return self.stock is not None and self.stock <= 0
+
+    @property
+    def ended(self) -> bool:
+        """
+        Whether its end date is behind: it will not be sold again unless that date is changed.
+        """
+        return self.end_date is not None and self.end_date < timezone.now()
 
     @property
     def enabled(self) -> bool:
@@ -124,6 +321,56 @@ class MerchantItem(models.Model):
         if self.stock <= 0:
             return "Sold out"
         return f"{self.stock} left"
+
+    def clean(self):
+        """
+        Keep an item coherent: what it sells matches its kind, and it has exactly one price.
+
+        Two prices would mean asking the player which to pay with, which is a menu nobody asked for. Selling
+        the same boost both ways is done by making the item twice, which also lets the two have their own
+        stock and their own limits.
+        """
+        errors: dict[str, str] = {}
+        if self.kind == self.Kind.BOOST:
+            if self.boost_id is None:
+                errors["boost"] = "An item that sells a boost has to name one."
+            if self.ball_id is not None:
+                errors["ball"] = "A boost gives no treasure. Leave this empty."
+        elif self.kind == self.Kind.PACK:
+            if self.special_id is None:
+                errors["special"] = "A random pack has to name the special its treasure is guaranteed to wear."
+            if self.ball_id is not None:
+                errors["ball"] = "A random pack draws its treasure in the rarity range. Leave this empty."
+            if self.boost_id is not None:
+                errors["boost"] = "Only an item of kind boost sells a boost. Leave this empty."
+            if (
+                self.pack_min_rarity is not None
+                and self.pack_max_rarity is not None
+                and self.pack_min_rarity > self.pack_max_rarity
+            ):
+                errors["pack_max_rarity"] = (
+                    "The maximum is below the minimum, so no treasure can ever come out. The minimum is the "
+                    "smaller number: the rare end of the range."
+                )
+        else:
+            if self.ball_id is None:
+                errors["ball"] = "An item that sells a treasure has to name one."
+            if self.boost_id is not None:
+                errors["boost"] = "Only an item of kind boost sells a boost. Leave this empty."
+        if self.kind != self.Kind.PACK:
+            # a range left on a treasure or a boost would be silently ignored, and read as if it did something
+            for bound in ("pack_min_rarity", "pack_max_rarity"):
+                if getattr(self, bound) is not None:
+                    errors[bound] = "Only a random pack reads a rarity range. Leave this empty."
+        if self.prize and self.price_currency:
+            errors["price_currency"] = (
+                "Give it a price in berries or in a pass's currency, not both. To sell it both ways, make "
+                "the item a second time."
+            )
+        if self.price_currency and self.event_pass_id is None:
+            errors["event_pass"] = "A price in a currency needs the pass whose wallet it comes out of."
+        if errors:
+            raise ValidationError(errors)
 
     def __str__(self) -> str:
         return self.name

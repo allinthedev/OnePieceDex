@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING
 
 import discord
+from crew_app.membership import aseats
 from crew_app.models import Crew, CrewMembership
 from discord import app_commands
 from discord.ext import commands
@@ -52,7 +53,9 @@ class Player(commands.GroupCog):
         membership = await CrewMembership.objects.filter(player=player).select_related("crew").afirst()
         layout = LayoutView()
         container = SettingsContainer()
-        container.configure(interaction, player, crews, membership.crew if membership else None)
+        container.configure(
+            interaction, player, crews, membership.crew if membership else None, seats=await aseats() if crews else None
+        )
         layout.add_item(container)
         await interaction.response.send_message(view=layout, ephemeral=True)
 

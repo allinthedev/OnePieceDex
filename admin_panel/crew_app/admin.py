@@ -9,6 +9,7 @@ from bd_models.models import Player
 from .models import (
     Crew,
     CrewMembership,
+    CrewSettings,
     CrewWar,
     CrewWarEntry,
     CrewWarPayout,
@@ -40,6 +41,15 @@ class CrewAdmin(admin.ModelAdmin):
     fieldsets = [
         (None, {"fields": ["name", "emoji", "description", "enabled", "position"]}),
         (
+            "Discord role",
+            {
+                "description": "Members of this crew are given this role on the main server, and it is taken "
+                "off them when they leave the crew. Nothing happens on any other server. Set the main server "
+                "on the settings page first, or there is nowhere for the role to be given.",
+                "fields": ["role_id"],
+            },
+        ),
+        (
             "Picture",
             {
                 "description": "The flag is shown when a player looks at the crew. The victory picture is "
@@ -49,20 +59,49 @@ class CrewAdmin(admin.ModelAdmin):
             },
         ),
     ]
-    list_display = ("name", "emoji", "enabled", "member_count", "position")
+    list_display = ("name", "emoji", "enabled", "member_count", "role_id", "position")
     list_editable = ("enabled", "position")
     list_filter = ("enabled",)
     search_fields = ("name", "description")
 
     @admin.display(description="Members")
-    def member_count(self, obj: Crew) -> int:
-        return obj.members.count()
+    def member_count(self, obj: Crew) -> str:
+        # against the limit when there is one, so a crew that is full, or over a limit that was lowered
+        # after it filled, can be told from the list
+        limit = CrewSettings.load().max_members
+        return f"{obj.members.count()} / {limit}" if limit else str(obj.members.count())
 
     @admin.display(description="Preview")
     def flag_preview(self, obj: Crew | None):
         if obj is None or not obj.image:
             return "Upload a flag and it shows up here once saved."
         return format_html('<img src="/media/{}" style="max-width: 320px" />', obj.image.name)
+
+
+@admin.register(CrewSettings)
+class CrewSettingsAdmin(admin.ModelAdmin):
+    """
+    What holds for every crew at once. There is one row and it cannot be deleted; the bot reads it on every
+    pick, so a change here needs nothing restarted.
+    """
+
+    fieldsets = [
+        (
+            "Size of a crew",
+            {
+                "description": "The limit is checked when a player picks a crew in <code>/player settings</code>. "
+                "Members added by hand from this panel are not checked against it: that is how one more player "
+                "is let into a full crew on purpose.",
+                "fields": ["max_members"],
+            },
+        ),
+    ]
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return super().has_add_permission(request) and CrewSettings.objects.first() is None
+
+    def has_delete_permission(self, request: HttpRequest, obj: CrewSettings | None = None) -> bool:
+        return False
 
 
 @admin.register(CrewMembership)
@@ -77,8 +116,20 @@ class CrewMembershipAdmin(admin.ModelAdmin):
 class CrewWarRuleInline(admin.TabularInline):
     model = CrewWarRule
     extra = 1
-    autocomplete_fields = ("ball", "special", "collector", "tier_level")
-    fields = ("source", "points", "daily_cap", "minimum_value", "ball", "special", "collector", "tier_level")
+    autocomplete_fields = ("ball", "special", "collector", "tier_level", "deck_group")
+    fields = (
+        "source",
+        "points",
+        "daily_cap",
+        "minimum_value",
+        "ball",
+        "special",
+        "collector",
+        "tier_level",
+        "deck_group",
+        "deck_min_rarity",
+        "deck_max_rarity",
+    )
     verbose_name = "scoring rule"
     verbose_name_plural = "What is worth points"
 
@@ -100,7 +151,7 @@ class CrewWarRewardInline(admin.TabularInline):
 
     model = CrewWarReward
     extra = 1
-    fields = ("scope", "threshold", "name", "money", "cumulative", "message", "card_count")
+    fields = ("scope", "threshold", "name", "money", "tokens", "event_pass", "cumulative", "message", "card_count")
     readonly_fields = ("card_count",)
     ordering = ("scope", "threshold")
     show_change_link = True
@@ -111,7 +162,7 @@ class CrewWarRewardInline(admin.TabularInline):
     def card_count(self, obj: CrewWarReward) -> str:
         if obj.pk is None:
             return "Save the rung, then open it to add cards."
-        return ", ".join(card.label for card in obj.cards.all()) or "No cards, berries only."
+        return ", ".join(card.label for card in obj.cards.all()) or "No cards."
 
 
 class CrewWarRewardCardInline(admin.TabularInline):
@@ -126,7 +177,8 @@ class CrewWarRewardCardInline(admin.TabularInline):
 @admin.register(CrewWarReward)
 class CrewWarRewardAdmin(admin.ModelAdmin):
     """
-    One rung of a war's reward ladder: the berries and the cards it pays, and what earns it.
+    One rung of a war's reward ladder: the berries, the pass currency and the cards it pays, and what
+    earns it.
 
     A player rung is earned with points, a crew rung with a finishing place. Add the cards below
     — as many as the rung should hand over, with or without a special or a frame.
@@ -146,6 +198,19 @@ class CrewWarRewardAdmin(admin.ModelAdmin):
             },
         ),
         (
+            "Pass currency",
+            {
+                "description": "A rung can also pay the currency of an event pass, like the Snowflakes of a "
+                "Christmas pass: the amount, and the pass it belongs to. Each player gets it in their own "
+                "wallet for that pass, on a crew rung as on a player rung — exactly who gets the berries. It "
+                "is credited when the war is paid out, <b>even if the pass is over or archived by then</b>. "
+                "The shop of a pass closes when its claims do (<i>claim until</i>, or its end date), so date "
+                "the war to be paid out before that, or the players receive a currency they can no longer "
+                "spend.",
+                "fields": ["tokens", "event_pass"],
+            },
+        ),
+        (
             "Stacking",
             {
                 "description": "On a player rung, leave <b>cumulative</b> on for a ladder that piles up: a "
@@ -155,10 +220,24 @@ class CrewWarRewardAdmin(admin.ModelAdmin):
             },
         ),
     ]
-    list_display = ("name", "war", "scope", "threshold", "money", "cumulative", "card_count", "paid_count")
+    list_display = (
+        "name",
+        "war",
+        "scope",
+        "threshold",
+        "money",
+        "tokens_text",
+        "cumulative",
+        "card_count",
+        "paid_count",
+    )
     list_filter = ("war", "scope")
     search_fields = ("name",)
-    list_select_related = ("war",)
+    list_select_related = ("war", "event_pass")
+
+    @admin.display(description="Pass currency", ordering="tokens")
+    def tokens_text(self, obj: CrewWarReward) -> str:
+        return obj.tokens_label or "—"
 
     @admin.display(description="Cards")
     def card_count(self, obj: CrewWarReward) -> int:
@@ -207,7 +286,9 @@ class CrewWarAdmin(admin.ModelAdmin):
 
     save_on_top = True
     inlines = [CrewWarRuleInline, CrewWarRewardInline]
-    readonly_fields = ("standings_preview", "rewards_preview", "finished_at", "created_at")
+    # the date the crews were emptied is the one thing standing between a running war and emptying them a
+    # second time, so unlike the announcement date it is shown and never offered for clearing
+    readonly_fields = ("standings_preview", "rewards_preview", "finished_at", "crews_reset_at", "created_at")
     actions = ["hand_out_rewards"]
 
     def save_related(self, request, form, formsets, change):
@@ -235,6 +316,18 @@ class CrewWarAdmin(admin.ModelAdmin):
                 "description": "Nothing scores outside this window. Both can be left empty for a war with no "
                 "end in sight. Times are UTC.",
                 "fields": ["starts_at", "ends_at"],
+            },
+        ),
+        (
+            "Crews",
+            {
+                "description": "With the box ticked, every player is taken out of their crew when this war "
+                "opens and picks again in <code>/player settings</code>, under the limit set in <b>Crew "
+                "settings</b>. The bot does it once, within a couple of minutes of the start, and the war "
+                "scores nothing until it is done. Nothing announces it: tell the players beforehand. Ticking "
+                "the box on a war that is already running empties the crews within a couple of minutes, "
+                "unless a date already stands below.",
+                "fields": ["reset_crews", "crews_reset_at"],
             },
         ),
         ("Picture", {"fields": ["image"]}),

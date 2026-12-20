@@ -12,6 +12,7 @@ import discord
 from discord.utils import format_dt
 from django.contrib import admin
 from django.core.cache import cache
+from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models import F, Q
 from django.db.models.functions import Cast
@@ -222,9 +223,26 @@ class Economy(models.Model):
         return self.name
 
 
+CREDITS_COLOUR_RE = r"^#[0-9a-fA-F]{6}$"
+CREDITS_COLOUR_HELP = (
+    "Colour of the credits line at the bottom of the card, as #RRGGBB. Left empty, the bot reads the "
+    "bottom of the finished card and writes them in black or white, which can clash with the art or "
+    "disappear into it. A special sets this for its own cards; a regime for the cards that show its "
+    "background."
+)
+
+
 class Regime(models.Model):
     name = models.CharField(max_length=64)
     background = models.ImageField(max_length=200, help_text="1428x2000 PNG image")
+    credits_colour = models.CharField(
+        max_length=7,
+        blank=True,
+        default="",
+        verbose_name="credits colour",
+        validators=(RegexValidator(CREDITS_COLOUR_RE, message="Enter a hex colour such as #FFFFFF."),),
+        help_text=CREDITS_COLOUR_HELP,
+    )
 
     objects: Manager[Self] = Manager()
 
@@ -311,6 +329,14 @@ class Special(models.Model):
         "spent on a further craft, like an elemental.",
     )
     credits = models.CharField(max_length=64, help_text="Author of the special event artwork", null=True)
+    credits_colour = models.CharField(
+        max_length=7,
+        blank=True,
+        default="",
+        verbose_name="credits colour",
+        validators=(RegexValidator(CREDITS_COLOUR_RE, message="Enter a hex colour such as #FFFFFF."),),
+        help_text=CREDITS_COLOUR_HELP,
+    )
 
     objects: Manager[Self] = Manager()
     enabled_objects = SpecialEnabledManager()
@@ -341,7 +367,13 @@ class Ball(models.Model):
     credits = models.CharField(max_length=64, help_text="Author of the collection artwork")
     capacity_name = models.CharField(max_length=64, help_text="Name of the countryball's capacity")
     capacity_description = models.CharField(max_length=256, help_text="Description of the countryball's capacity")
-    capacity_logic = models.JSONField(help_text="Effect of this capacity", blank=True, default=dict)
+    capacity_logic = models.JSONField(
+        help_text="Holds this treasure's frames, not a capacity effect: the frames package keeps its alternate "
+        "artwork here, one entry per frame. Edit it in the Frames section rather than by hand. A battle "
+        "capacity is set on the treasure's Buff, in the battle package.",
+        blank=True,
+        default=dict,
+    )
     enabled = models.BooleanField(help_text="Enables spawning and show in completion", default=True)
     short_name = models.CharField(
         max_length=24,
@@ -479,7 +511,8 @@ def frame_entry(ball: "Ball", key: str) -> dict | None:
         entry = _frame_named(ball.capacity_logic, key)
     if entry is None:
         return None
-    # the chance of a frame only decides who gets it when catching, a card given on purpose always gets the art
+    # the chance of a frame only decides who gets it when catching, a card given on purpose always gets the art.
+    # `gives_special` is left in: the frames package reads it when the treasure is saved, and takes it out
     return {name: value for name, value in entry.items() if name != "chance"}
 
 
@@ -647,7 +680,7 @@ class BallInstance(models.Model):
         The image the whole card is drawn on when the special takes the regime background's place, None when
         there is no special or when it lays its art over the card instead.
         """
-        if self.specialcard and not self.specialcard.overlay:
+        if self.specialcard and not self.specialcard.overlay and not self.frame_hides_special:
             return self.specialcard.background or self.countryball.collection_card
         return None
 
@@ -657,9 +690,22 @@ class BallInstance(models.Model):
         The special's art laid over the finished card, for the specials that asked for the upper layer. Such a
         special without art of its own has nothing to lay down, and the card keeps the regime's background.
         """
-        if self.specialcard and self.specialcard.overlay:
+        if self.specialcard and self.specialcard.overlay and not self.frame_hides_special:
             return self.specialcard.background or None
         return None
+
+    @property
+    def frame_hides_special(self) -> bool:
+        """
+        Whether the frame this treasure wears asked for the art of its special not to be drawn.
+
+        A frame painted for an event already is the event's look: the special's own layer on top of it would
+        cover the art. The treasure is still of that special everywhere else, only its card leaves the layer out.
+        """
+        if not self.special_id or not isinstance(self.extra_data, dict):
+            return False
+        hidden = self.extra_data.get("hide_overlays")
+        return isinstance(hidden, list) and self.special_id in hidden
 
     @property
     def countryball(self) -> Ball:
