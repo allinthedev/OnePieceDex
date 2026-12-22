@@ -2,7 +2,7 @@
 Presets: what a saved character and its items are worth today.
 
 A preset keeps the ids of up to three cards and nothing else. Between the day it was saved and the day it
-is used, any of them can have been traded away, deleted, retired from the dex or moved to another group.
+is used, any of them can have been traded away, deleted or moved to another group.
 So a preset is never trusted as it is: everything that shows one or uses one (the list, the choices
 offered under an argument, `/battle add`) reads its cards here first, and gets for each of them either the
 card as it is now or the reason it can no longer be used. One place decides that, so the list never calls
@@ -17,7 +17,7 @@ from django.db.models.functions import Lower
 
 from bd_models.models import BallInstance
 
-from ..models import BattlePreset, BattleSettings, retired, role_of
+from ..models import BattlePreset, BattleSettings, role_of
 
 # the parts of a preset, in the order they are shown, and what a player reads for each
 ROLE_NAMES = {"character": "character", "weapon": "weapon", "fruit": "devil fruit"}
@@ -102,8 +102,6 @@ def problem_with(
     name = card.countryball.country
     if card.player_id != player_id:
         return f"**{name}** (`#{instance_id:0X}`) is no longer yours."
-    if reason := retired(card):
-        return reason
     if role_of(card.ball_id, battle_settings) != role:
         # the groups a treasure belongs to are the panel's to change: a sword saved as a weapon may not
         # be one any more, and it must not slip into the other slot because it now sits in that group

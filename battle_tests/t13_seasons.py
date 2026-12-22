@@ -1071,7 +1071,7 @@ async def info_character(w: h.World):
     characters = {b.pk: b for b in h.bd.groups[h.GROUP["Characters"]].balls}
     listed_balls = [characters.get(int(value)) for _, value in listed]
     r.check("25 choices, as many as Discord takes", len(listed), 25)
-    r.ok("characters only, none of them retired", all(b is not None and b.enabled for b in listed_balls), "")
+    r.ok("characters only", all(b is not None for b in listed_balls), "")
     rarities = [b.rarity for b in listed_balls if b]
     r.check("the rarest first", rarities, sorted(rarities))
     owned = await h.BallInstance.objects.filter(player__discord_id=w.user(31).id).acount()
@@ -1256,9 +1256,7 @@ async def info_character(w: h.World):
     retired = next((b for b in characters.values() if not b.enabled), None)
     if retired is not None:
         i = await w.cmd(31, "info", character=retired)
-        r.check(
-            "a retired character", i.first, f"**{retired.country}** has been retired from the dex and sits battles out."
-        )
+        r.ok("a character off the dex has its page like any other", "sits battles out" not in str(i.first), i.first)
 
     # with a season
     season = await make_season("touching")

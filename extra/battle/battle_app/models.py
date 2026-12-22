@@ -1006,26 +1006,16 @@ def role_of(ball_id: int, battle_settings: BattleSettings) -> str | None:
     """
     The part a treasure plays in a battle: "character", "weapon", "fruit", or None for the ones that sit
     battles out (ships, crew cards, anything in no role group).
+
+    Belonging to the group is all it takes. A treasure that never spawns (pack-only, crafted, retired from
+    the dex) plays its part like any other: the staff decides who fights by filling the three groups, and
+    takes a treasure out of battles by taking it out of its group.
     """
     for role, group_id in role_group_ids(battle_settings).items():
         group = groups.get(group_id) if group_id else None
         if group is not None and ball_id in group._ball_ids:
             return role
     return None
-
-
-def retired(countryball: BallInstance) -> str | None:
-    """
-    Why this card cannot take part in a battle, when its treasure has been retired from the dex.
-
-    A retired treasure still sits in the collections of the players who got it while it was around, and
-    still belongs to its groups, so being a character or a weapon is not enough to be let in: nothing about
-    a retired treasure is balanced or even listed any more.
-    """
-    ball = countryball.countryball
-    if ball.enabled:
-        return None
-    return f"**{ball.country}** has been retired from the dex and sits battles out."
 
 
 def group_ids_of(ball_id: int) -> list[int]:

@@ -115,7 +115,7 @@ class DexCharacterTransformer(app_commands.Transformer):
         if group is None:
             return []
         needle = value.casefold().replace(".", "").strip()
-        characters = [balls[pk] for pk in group._ball_ids if pk in balls and balls[pk].enabled]
+        characters = [balls[pk] for pk in group._ball_ids if pk in balls]
         characters.sort(key=lambda ball: (ball.rarity, ball.country))
         return [
             app_commands.Choice(name=ball.country[:MAX_LABEL], value=str(ball.pk))
@@ -149,8 +149,6 @@ def not_a_character(ball: Ball, battle_settings: BattleSettings) -> str | None:
         )
     if role != ROLE_CHARACTER:
         return "Only characters can fight: ships, crews and the like sit battles out for now."
-    if not ball.enabled:
-        return f"**{ball.country}** has been retired from the dex and sits battles out."
     return None
 
 
@@ -206,14 +204,14 @@ def special_name(special) -> str:
 
 def group_holds(group_id: int, battle_settings: BattleSettings) -> tuple[bool, bool]:
     """
-    Whether a group holds characters, and whether it holds weapons or devil fruits, among the treasures
-    still in the dex. A season's bonus for a group reaches both, and is worded for what the group really
-    holds: nobody is told of items about a crew, nor of characters about the katanas.
+    Whether a group holds characters, and whether it holds weapons or devil fruits. A season's bonus for a
+    group reaches both, and is worded for what the group really holds: nobody is told of items about a crew,
+    nor of characters about the katanas.
     """
     group = groups.get(group_id)
     if group is None:
         return False, False
-    roles = {role_of(pk, battle_settings) for pk in group._ball_ids if pk in balls and balls[pk].enabled}
+    roles = {role_of(pk, battle_settings) for pk in group._ball_ids if pk in balls}
     return ROLE_CHARACTER in roles, bool(roles & {"weapon", "fruit"})
 
 

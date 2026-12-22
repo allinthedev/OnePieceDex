@@ -139,7 +139,7 @@ async def rules(w: h.World):
     r.check("unequip after Ready is refused", i.first, FROZEN)
     await w.close_everything()
 
-    # a retired item
+    # an item that never spawns: its group is all that counts
     battle_settings = await w.cog.get_settings()
     retired = next(
         (b for b in h.bd.balls.values() if not b.enabled and bm.role_of(b.pk, battle_settings) in ("weapon", "fruit")),
@@ -152,8 +152,8 @@ async def rules(w: h.World):
         await w.cmd_card(1, "add", countryball=luffy)
         old = await w.give(1, retired.pk)
         i = await w.cmd_card(1, "equip", item=old, character=luffy)
-        told = f"**{retired.country}** has been retired from the dex and sits battles out."
-        r.check(f"a retired item ({retired.country}) is refused", i.first, told)
+        told = f"**Monkey D. Luffy** now holds **{retired.country}**"
+        r.ok(f"an item off the dex ({retired.country}) is equipped", i.first.startswith(told), i.first)
         await w.close_everything()
 
 

@@ -50,8 +50,8 @@ async def plan_rules(user_id: int) -> dict:
 
 class RoleTransformer(BallInstanceTransformer):
     """
-    Lists the treasures of the player that play one of `roles` in a battle, the rarest first, and leaves
-    out the ones retired from the dex, which battles turn away.
+    Lists the treasures of the player that play one of `roles` in a battle, the rarest first. Being in the
+    group of the role is the only condition: a treasure that never spawns is listed like any other.
 
     With `for_deck`, the list is for something about to go into a deck, and also leaves out what the rules
     of the player's battle plan forbid. The arguments of `/battle preset save` are not: a preset belongs to
@@ -76,7 +76,7 @@ class RoleTransformer(BallInstanceTransformer):
 
         queryset = (
             self.get_queryset()
-            .filter(player__discord_id=interaction.user.id, ball_id__in=wanted, ball__enabled=True)
+            .filter(player__discord_id=interaction.user.id, ball_id__in=wanted)
             .select_related("ball")
         )
         if (special := getattr(interaction.namespace, "special", None)) and str(special).isdigit():

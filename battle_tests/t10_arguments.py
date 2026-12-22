@@ -56,25 +56,25 @@ async def role_lists(w: h.World):
     wado = await w.give(1, "Wado Ichimonji")
     gomu = await w.give(1, GOMU)
     await w.give(1, "Shark Superb")
-    await w.give(1, "Vinsmoke Sora")
+    sora = await w.give(1, "Vinsmoke Sora")
     battle_settings = await w.cog.get_settings()
     retired = next(
         (b for b in h.bd.balls.values() if not b.enabled and bm.role_of(b.pk, battle_settings) in ("weapon", "fruit")),
         None,
     )
-    if retired is not None:
-        await w.give(1, retired.pk)
+    old = await w.give(1, retired.pk) if retired is not None else None
     usopp = await w.give(2, "Usopp")
 
     listed = await w.options(1, "add", "countryball")
-    wanted = hexa(luffy, zoro, strong_nami, nami)
+    # Vinsmoke Sora never spawns: being in the characters' group is enough to be listed
+    wanted = hexa(luffy, zoro, strong_nami, nami, sora)
     r.check(
         "/battle add lists the player's characters, the rarest first, the better copy first", values(listed), wanted
     )
     r.check("a choice reads like any treasure of the bot", listed[0][0], f"#{luffy:0X} Monkey D. Luffy ATK:+0% HP:+0%")
     names = " | ".join(label for label, _ in listed)
-    strays = [name for name in ("Wado", "Gomu", "Shark Superb", "Vinsmoke Sora", "Usopp") if name in names]
-    r.check("no weapon, fruit, ship, retired character or card of somebody else in it", strays, [])
+    strays = [name for name in ("Wado", "Gomu", "Shark Superb", "Usopp") if name in names]
+    r.check("no weapon, fruit, ship or card of somebody else in it", strays, [])
     r.check("somebody else gets their own list", values(await w.options(2, "add", "countryball")), hexa(usopp))
 
     r.check("typing part of a name narrows it", values(await w.options(1, "add", "countryball", "zor")), hexa(zoro))
@@ -103,14 +103,14 @@ async def role_lists(w: h.World):
     )
 
     items = await w.options(1, "equip", "item")
-    r.check("/battle equip item lists weapons and fruits only, the rarest first", values(items), hexa(gomu, wado))
-    if retired is not None:
-        r.ok(f"a retired item ({retired.country}) is not offered", retired.country not in str(items), "")
+    r.check("/battle equip item lists weapons and fruits only, the rarest first", values(items)[:2], hexa(gomu, wado))
+    if old is not None:
+        r.ok(f"an item off the dex ({retired.country}) is offered too", hexa(old)[0] in values(items), "")
     r.check("typing narrows it too", values(await w.options(1, "equip", "item", "ichi")), hexa(wado))
 
     await h.BallInstance.all_objects.filter(pk=zoro).aupdate(deleted=True)
     left = values(await w.options(1, "add", "countryball"))
-    r.check("a card that was deleted is no longer offered", left, hexa(luffy, strong_nami, nami))
+    r.check("a card that was deleted is no longer offered", left, hexa(luffy, strong_nami, nami, sora))
 
     await w.player(3)
     for _ in range(30):
