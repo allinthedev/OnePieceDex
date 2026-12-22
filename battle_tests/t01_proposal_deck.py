@@ -166,10 +166,13 @@ async def deck(w: h.World):
     r.check("a ship is refused", i.first, NO_ROLE)
     i = await w.cmd_card(11, "add", countryball=other)
     r.check(f"another treasure with no role ({bystander.country}) is refused", i.first, NO_ROLE)
-    i = await w.cmd_card(11, "add", countryball=sora)
-    retired = "**Vinsmoke Sora** has been retired from the dex and sits battles out."
-    r.check("a retired treasure is refused", i.first, retired)
     r.check("nothing got into the deck", (await fight.state())["p1_balls"], [])
+    # being in the characters' group is all it takes: one that never spawns fights like any other
+    r.ok("Vinsmoke Sora is off the dex", not h.bd.balls[h.BALL["Vinsmoke Sora"]].enabled, "")
+    i = await w.cmd_card(11, "add", countryball=sora)
+    r.ok("a character of the group that never spawns is accepted", i.first.startswith("Added `#"), i.first)
+    await w.cmd_card(11, "remove", countryball=sora)
+    r.check("and leaves like any other", (await fight.state())["p1_balls"], [])
 
     try:
         await w.cmd_card(11, "add", countryball=foreign)

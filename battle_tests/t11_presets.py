@@ -174,12 +174,9 @@ async def commands(w: h.World):
     r.ok("a weapon as the character is refused", i.said("A weapon does not fight on its own"), i.first)
     i = await save(w, 1, "x", ship)
     r.check("a ship as the character is refused", i.first, NO_ROLE)
-    i = await save(w, 1, "x", sora)
-    r.check(
-        "a retired character is refused",
-        i.first,
-        "**Vinsmoke Sora** has been retired from the dex and sits battles out.",
-    )
+    i = await save(w, 1, "off dex", sora)
+    r.ok("a character of the group that never spawns is saved", i.first.startswith("Saved preset **off dex**"), i.first)
+    await bm.BattlePreset.objects.filter(name="off dex").adelete()
     i = await save(w, 1, "x", zoro, weapon=gomu)
     r.check("a fruit in the weapon slot is refused", i.first, f"`{tag(gomu, GOMU)}` is not a weapon.")
     i = await save(w, 1, "x", zoro, fruit=wado)
@@ -474,29 +471,23 @@ async def broken(w: h.World):
     await h.BallInstance.all_objects.filter(pk=nami).aupdate(deleted=False)
     await w.close_everything()
 
-    # -- retired from the dex since. The bot reads that from its cache, which is all that is changed here
+    # -- taken off the dex since: the groups are all that counts, so the preset still works. The bot reads
+    # that from its cache, which is all that is changed here
     await w.hand_over(wado, 41)
     await w.hand_over(gomu, 41)
-    retired_note = "has been retired from the dex and sits battles out."
     sword = h.bd.balls[h.BALL["Wado Ichimonji"]]
     swordsman = h.bd.balls[h.BALL["Roronoa Zoro"]]
     _, fight = await w.propose(41, 42)
     try:
         sword.enabled = False
-        r.ok(
-            "list: a retired item breaks the preset",
-            f"Broken: **Wado Ichimonji** {retired_note}" in await listed(w, 41),
-            "",
-        )
-        i = await add_preset(w, 41, "zoro")
-        told = f"⚠️ The weapon of **zoro** was left out: **Wado Ichimonji** {retired_note}"
-        r.ok("add: a retired item is left out in equip's own words", told in i.first.split("\n"), i.first)
-        r.check("the character and the other item went in", deck(await fight.state()), [("Roronoa Zoro", [GOMU])])
-        await w.cmd_card(41, "remove", countryball=zoro)
         swordsman.enabled = False
+        text = await listed(w, 41)
+        broken = [name for name in ("Wado Ichimonji", "Roronoa Zoro") if f"Broken: **{name}**" in text]
+        r.check("list: cards taken off the dex do not break the preset", broken, [])
         i = await add_preset(w, 41, "zoro")
-        told = f"Preset **zoro** cannot be added: **Roronoa Zoro** {retired_note}\n{REPAIR}"
-        r.check("add: a retired character keeps the preset out", (i.first, deck(await fight.state())), (told, []))
+        whole = [("Roronoa Zoro", ["Wado Ichimonji", GOMU])]
+        r.check("add: the preset goes in whole", (i.said("was left out"), deck(await fight.state())), (False, whole))
+        await w.cmd_card(41, "remove", countryball=zoro)
     finally:
         sword.enabled = True
         swordsman.enabled = True

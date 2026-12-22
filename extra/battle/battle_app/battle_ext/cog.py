@@ -40,7 +40,6 @@ from ..models import (
     PlayerBattleItem,
     group_ids_of,
     group_sizes,
-    retired,
     role_of,
 )
 from . import battle_rules, presets, seasons, sessions, tournaments
@@ -875,8 +874,6 @@ class Battle(commands.GroupCog):
         held to the same rules and answer in the same words. Only the state in memory is changed: saving it
         is left to the caller, who holds the battle's lock.
         """
-        if reason := retired(countryball):
-            return False, reason
         role = role_of(countryball.ball_id, battle_settings)
         if role != ROLE_CHARACTER:
             return False, self._not_a_fighter(role)
@@ -905,8 +902,6 @@ class Battle(commands.GroupCog):
         The one way an item gets onto a character, for `/battle equip` and for a preset alike. As above,
         only the state in memory is changed.
         """
-        if reason := retired(item):
-            return False, reason
         slot = role_of(item.ball_id, battle_settings)
         if slot not in SLOTS:
             return False, "Only a weapon or a devil fruit can be equipped."
@@ -963,7 +958,7 @@ class Battle(commands.GroupCog):
         Put a preset into a deck: its character, then each item saved with it, through the two steps above.
 
         Without its character a preset is nothing, so whatever keeps the character out keeps the whole
-        preset out. An item that cannot follow (traded away since, retired, outside the rules of this
+        preset out. An item that cannot follow (traded away since, out of its group, outside the rules of this
         battle, already in the hands of another character of the deck) is left out on its own and named
         with the reason: the character still goes in, as it would have had the player typed `/battle add`
         and then `/battle equip`.
@@ -1229,14 +1224,13 @@ class Battle(commands.GroupCog):
         battle_settings = await self.get_settings()
         # what is saved is what `/battle add` will take: a card it would turn away today is refused here,
         # in the same words, rather than saved to be found broken at the next battle
-        refusal = retired(character)
-        if refusal is None and (role := role_of(character.ball_id, battle_settings)) != ROLE_CHARACTER:
+        refusal = None
+        if (role := role_of(character.ball_id, battle_settings)) != ROLE_CHARACTER:
             refusal = self._not_a_fighter(role)
         for slot, item in (("weapon", weapon), ("fruit", fruit)):
             if refusal is not None or item is None:
                 continue
-            refusal = retired(item)
-            if refusal is None and role_of(item.ball_id, battle_settings) != slot:
+            if role_of(item.ball_id, battle_settings) != slot:
                 refusal = f"`{item.description(short=True)}` is not a {presets.ROLE_NAMES[slot]}."
         if refusal is not None:
             await interaction.response.send_message(refusal, ephemeral=True)

@@ -155,12 +155,11 @@ class Command(BaseCommand):
 
 class Lookup:
     """
-    Finds treasures and groups by name, and says so when a name is wrong, retired, or plays the wrong part.
+    Finds treasures and groups by name, and says so when a name is wrong or plays the wrong part.
 
     A character has to be a treasure of the characters' group and an item one of the weapons' or the devil
     fruits': a line naming a ship as a character would otherwise load without a word and never apply, since
-    a ship cannot be added to a deck. The same goes for a treasure retired from the dex, which battles turn
-    away whatever groups it still belongs to.
+    a ship cannot be added to a deck.
     """
 
     def __init__(self, errors: list[str]):
@@ -184,9 +183,6 @@ class Lookup:
         ball = self._balls.get(name)
         if ball is None:
             self.errors.append(f'{where}: no treasure named "{name}".')
-            return None
-        if not ball.enabled:
-            self.errors.append(f'{where}: "{name}" is retired from the dex, so it can never be in a battle.')
             return None
         return ball
 
