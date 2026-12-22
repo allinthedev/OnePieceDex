@@ -242,6 +242,7 @@ async def get_equipment_multiplier(
             seasonal=row.season_id is not None,
             equipped_group_id=row.equipped_group_id,
             against_character_group_id=row.against_character_group_id,
+            against_character_id=row.against_character_id,
         )
         async for row in rows
     ]
@@ -258,6 +259,7 @@ async def get_equipment_multiplier(
         ceiling=battle_settings.resistance_ceiling,
         attacker_group_ids=group_ids_of(attacker.ball_id),
         defender_equipped_group_ids=worn_groups,
+        attacker_id=attacker.ball_id,
     )
 
 

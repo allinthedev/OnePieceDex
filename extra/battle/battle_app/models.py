@@ -1138,8 +1138,11 @@ class EquipResistance(models.Model):
 
     "Luffy, wearing the Gomu Gomu, takes half damage from blunt weapons." "Anybody wearing the Mera Mera
     takes half as much again from the Magu Magu." "Buggy, wearing the Bara Bara, takes next to nothing from
-    the swordsmen." "Anybody wearing a devil fruit takes more from the fishmen." Who beats whom whatever
-    they wear stays in `Matchup`.
+    the swordsmen." "Anybody wearing a devil fruit takes more from the fishmen." "Zoro takes four times as
+    much from Kuina wielding the Wado Ichimonji." Who beats whom whatever they wear stays in `Matchup`.
+
+    The attacker's side has two halves, and a rule fills one or both: what they wear (an exact item or a
+    kind of item) and who they are (one character or a group of characters). With both, both have to hold.
     """
 
     character = models.ForeignKey(
@@ -1177,7 +1180,8 @@ class EquipResistance(models.Model):
         blank=True,
         on_delete=models.CASCADE,
         related_name="+",
-        help_text="The exact item the attacker wears. Set one of the three \"against\" fields, and only one.",
+        help_text="What the attacker wears: this exact item. Set this or the kind of item below, never both; "
+        "leave both empty for a rule about who the attacker is, whatever they wear.",
     )
     against_item_id: int | None
     against_group = models.ForeignKey(
@@ -1186,7 +1190,7 @@ class EquipResistance(models.Model):
         blank=True,
         on_delete=models.CASCADE,
         related_name="+",
-        help_text="The kind of item the attacker wears. Set one of the three \"against\" fields, and only one.",
+        help_text="What the attacker wears: any item of this kind.",
     )
     against_group_id: int | None
     against_character_group = models.ForeignKey(
@@ -1196,10 +1200,20 @@ class EquipResistance(models.Model):
         on_delete=models.CASCADE,
         related_name="+",
         verbose_name="against characters of",
-        help_text="Who the attacker is, whatever they wear: every character of this group. Set one of the "
-        "three \"against\" fields, and only one.",
+        help_text="Who the attacker is: every character of this group. Set this or the character below, never "
+        "both; leave both empty for a rule about what the attacker wears, whoever they are.",
     )
     against_character_group_id: int | None
+    against_character = models.ForeignKey(
+        Ball,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="Who the attacker is: this one character. With an item above, the rule only holds while "
+        "they wear it: \"Kuina wielding the Wado Ichimonji\".",
+    )
+    against_character_id: int | None
     season = models.ForeignKey(
         "BattleSeason",
         null=True,
@@ -1220,12 +1234,16 @@ class EquipResistance(models.Model):
 
     def clean(self):
         super().clean()
-        against = (self.against_item_id, self.against_group_id, self.against_character_group_id)
-        if sum(1 for value in against if value) != 1:
+        what = (self.against_item_id, self.against_group_id)
+        who = (self.against_character_id, self.against_character_group_id)
+        if not any(what) and not any(who):
             raise ValidationError(
-                "Say what the rule is against, once: the exact item the attacker wears, a kind of item, or a "
-                "group of characters."
+                "Say what the rule is against: what the attacker wears, who the attacker is, or both."
             )
+        if all(what):
+            raise ValidationError("Set either the exact item the attacker wears or a kind of item, not both.")
+        if all(who):
+            raise ValidationError("Set either the attacking character or a group of characters, not both.")
         if self.equipped_item_id and self.equipped_group_id:
             raise ValidationError("Set either the exact item the defender wears or a kind of item, not both.")
 
@@ -1237,11 +1255,16 @@ class EquipResistance(models.Model):
         elif self.equipped_group_id:
             worn = f" wearing any {self.equipped_group}"
         if self.against_item_id and self.against_item:
-            against = self.against_item.country
-        elif self.against_character_group_id:
-            against = f"the characters of {self.against_character_group}"
+            what = self.against_item.country
         else:
-            against = f"any {self.against_group}"
+            what = f"any {self.against_group}" if self.against_group_id else ""
+        if self.against_character_id and self.against_character:
+            attacker = self.against_character.country
+        elif self.against_character_group_id:
+            attacker = f"the characters of {self.against_character_group}"
+        else:
+            attacker = ""
+        against = f"{attacker} with {what}" if attacker and what else attacker or what
         return f"{who}{worn} vs {against}: x{self.multiplier:g}"
 
     class Meta:
@@ -1252,11 +1275,20 @@ class EquipResistance(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    Q(against_item__isnull=False, against_group__isnull=True, against_character_group__isnull=True)
-                    | Q(against_item__isnull=True, against_group__isnull=False, against_character_group__isnull=True)
-                    | Q(against_item__isnull=True, against_group__isnull=True, against_character_group__isnull=False)
+                    Q(against_item__isnull=False)
+                    | Q(against_group__isnull=False)
+                    | Q(against_character_group__isnull=False)
+                    | Q(against_character__isnull=False)
                 ),
-                name="battleequipresistance_one_against",
+                name="battleequipresistance_some_against",
+            ),
+            models.CheckConstraint(
+                condition=Q(against_item__isnull=True) | Q(against_group__isnull=True),
+                name="battleequipresistance_one_against_what",
+            ),
+            models.CheckConstraint(
+                condition=Q(against_character__isnull=True) | Q(against_character_group__isnull=True),
+                name="battleequipresistance_one_against_who",
             ),
             models.CheckConstraint(
                 condition=Q(equipped_item__isnull=True) | Q(equipped_group__isnull=True),

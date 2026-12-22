@@ -123,6 +123,7 @@ class Command(BaseCommand):
                 against_group=against_group,
                 equipped_group=None,
                 against_character_group=None,
+                against_character=None,
                 defaults={"multiplier": line.multiplier, "note": line.note},
             )
             created += was_created

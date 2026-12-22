@@ -438,6 +438,7 @@ class EquipResistanceAdmin(admin.ModelAdmin):
         "against_item",
         "against_group",
         "against_character_group",
+        "against_character",
         "season",
     )
     fieldsets = (
@@ -452,9 +453,11 @@ class EquipResistanceAdmin(admin.ModelAdmin):
         (
             "Against",
             {
-                "description": "One of the three, and only one: an exact item the attacker wears, a kind of "
-                "item, or a group of characters the attacker belongs to, whatever they wear.",
-                "fields": ("against_item", "against_group", "against_character_group"),
+                "description": "Two questions about the attacker; answer one or both. <b>What they wear</b>: "
+                "an exact item or a kind of item. <b>Who they are</b>: one character or a group of characters. "
+                "With both, both have to be true: \"Kuina wielding the Wado Ichimonji\". With only who they "
+                "are, the rule holds whatever they wear, even nothing.",
+                "fields": ("against_item", "against_group", "against_character", "against_character_group"),
             },
         ),
         ("The rule", {"fields": ("multiplier", "season", "note")}),
@@ -469,6 +472,7 @@ class EquipResistanceAdmin(admin.ModelAdmin):
         "against_item",
         "against_group",
         "against_character_group",
+        "against_character",
         "season",
     )
     search_fields = (
@@ -477,6 +481,7 @@ class EquipResistanceAdmin(admin.ModelAdmin):
         "against_item__country",
         "against_group__name",
         "against_character_group__name",
+        "against_character__country",
         "equipped_group__name",
         "note",
     )

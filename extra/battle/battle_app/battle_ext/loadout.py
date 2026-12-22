@@ -51,8 +51,9 @@ class ResistanceRule:
     seasonal: bool = False
     # a kind of item the defender has to wear, in place of an exact one
     equipped_group_id: int | None = None
-    # who the attacker is, in place of what they wear
+    # who the attacker is, in place of what they wear or on top of it: a group of characters, or one
     against_character_group_id: int | None = None
+    against_character_id: int | None = None
 
 
 def _narrowest(group_id: int | None, group_sizes: dict[int, int]) -> int:
@@ -104,12 +105,18 @@ def resistance_multiplier(
     ceiling: float = float("inf"),
     attacker_group_ids: list[int] | None = None,
     defender_equipped_group_ids: list[int] | None = None,
+    attacker_id: int | None = None,
 ) -> float:
     """
     What the defender's equipment does to the damage coming in, as one multiplier.
 
-    A rule can also be about who the attacker is, a group of characters, in place of what they wear: each
-    group the attacker belongs to is looked at on its own, the same way, and those hold with empty hands.
+    A rule can also be about who the attacker is, one character or a group of characters, in place of what
+    they wear: the attacker and each group they belong to are looked at on their own, the same way, and
+    those hold with empty hands.
+
+    A rule naming both who the attacker is and what they wear ("Kuina wielding the Wado Ichimonji") is a
+    rule about that item, held to that attacker: it is weighed with the other rules about the item, and
+    wins over the ones that do not say who wields it.
 
     Each item the attacker wears is looked at on its own: the most precise rule about it applies, and the
     results multiply. So a defender resisting the attacker's weapon and weak to their fruit takes both into
@@ -145,22 +152,39 @@ def resistance_multiplier(
             return 0
         return 1 if rule.equipped_group_id is not None else 2
 
+    attacker_groups = set(attacker_group_ids or ())
+
+    def who_rank(rule: ResistanceRule) -> int | None:
+        """How precisely the rule names the attacker: one character, a group, nobody. None when it is another."""
+        if rule.against_character_id is not None:
+            return 0 if rule.against_character_id == attacker_id else None
+        if rule.against_character_group_id is not None:
+            return 1 if rule.against_character_group_id in attacker_groups else None
+        return 2
+
+    def about_no_item(rule: ResistanceRule) -> bool:
+        return rule.against_item_id is None and rule.against_group_id is None
+
     total = 1.0
     for item_id, item_group_ids in attacker_items:
         groups = set(item_group_ids)
-        best: tuple[int, int, int, int, int] | None = None
+        best: tuple[int, int, int, int, int, int] | None = None
         chosen = 1.0
         for rule in rules:
-            if rule.against_character_group_id is not None or not about_defender(rule):
+            if about_no_item(rule) or not about_defender(rule):
+                continue
+            wielder = who_rank(rule)
+            if wielder is None:
                 continue
             if rule.against_item_id is not None:
                 if rule.against_item_id != item_id:
                     continue
-            elif rule.against_group_id is None or rule.against_group_id not in groups:
+            elif rule.against_group_id not in groups:
                 continue
             rank = (0 if rule.character_id is not None else 4) + (0 if rule.against_item_id is not None else 2)
             key = (
                 rank,
+                wielder,
                 worn_rank(rule),
                 0 if rule.seasonal else 1,
                 _narrowest(rule.against_group_id, group_sizes),
@@ -169,11 +193,18 @@ def resistance_multiplier(
             if best is None or key < best:
                 best, chosen = key, rule.multiplier
         total *= chosen
-    for group_id in set(attacker_group_ids or ()):
+    # who the attacker is, whatever they wear: the attacker by name, then each group they belong to
+    named_as: list[tuple[str, int]] = [("group", group_id) for group_id in attacker_groups]
+    if attacker_id is not None:
+        named_as.append(("character", attacker_id))
+    for kind, wanted in named_as:
         best_named: tuple[int, int, int, int] | None = None
         chosen = 1.0
         for rule in rules:
-            if rule.against_character_group_id != group_id or not about_defender(rule):
+            if not about_no_item(rule) or not about_defender(rule):
+                continue
+            named_id = rule.against_character_id if kind == "character" else rule.against_character_group_id
+            if named_id != wanted:
                 continue
             named = (0 if rule.character_id is not None else 1, worn_rank(rule), 0 if rule.seasonal else 1, rule.pk)
             if best_named is None or named < best_named:
