@@ -315,15 +315,34 @@ async def _resistance_lines(ball: Ball, battle_settings: BattleSettings) -> list
     rows = EquipResistance.objects.filter(
         Q(character_id=ball.pk) | Q(character__isnull=True, equipped_item_id__in=[pk async for pk in own_items]),
         season__isnull=True,
-    ).select_related("equipped_item", "against_item", "against_group")
+    ).select_related(*RESISTANCE_SIDES)
     lines = []
     async for row in rows.order_by("multiplier", "pk"):
         if row.multiplier == 1:
             continue
-        worn = f"Holding **{row.equipped_item.country}**" if row.equipped_item_id else "Whatever it holds"
-        against = f"**{row.against_item.country}**" if row.against_item_id else f"any of **{row.against_group}**"
-        lines.append(f"- {worn}: takes **x{number(row.multiplier)}** damage from whoever wields {against}")
+        worn, against = resistance_sides(row)
+        lines.append(f"- {worn[0].upper()}{worn[1:]}: takes **x{number(row.multiplier)}** damage from {against}")
     return lines
+
+
+RESISTANCE_SIDES = ("equipped_item", "equipped_group", "against_item", "against_group", "against_character_group")
+
+
+def resistance_sides(row: EquipResistance) -> tuple[str, str]:
+    """What the defender has to hold, and who the rule is against, as two pieces of a sentence."""
+    if row.equipped_item_id:
+        worn = f"holding **{row.equipped_item.country}**"
+    elif row.equipped_group_id:
+        worn = f"holding any of **{row.equipped_group}**"
+    else:
+        worn = "whatever it holds"
+    if row.against_character_group_id:
+        against = f"the characters of **{row.against_character_group}**"
+    elif row.against_item_id:
+        against = f"whoever wields **{row.against_item.country}**"
+    else:
+        against = f"whoever wields any of **{row.against_group}**"
+    return worn, against
 
 
 async def _matchup_field(ball: Ball) -> str:
@@ -417,8 +436,15 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
         named = f"**{ability.name}**: " if ability.name else ""
         lines.append(f"- Its Capacity this season, in place of its own: {named}{told}.")
     dodge = 0
-    async for row in BattleSeasonDodge.objects.filter(Q(ball_id=ball.pk) | Q(group_id__in=mine), season=season):
-        dodge += row.chance
+    dodging = BattleSeasonDodge.objects.filter(Q(ball_id=ball.pk) | Q(group_id__in=mine), season=season)
+    async for row in dodging.select_related("equipped_item").order_by("pk"):
+        if row.equipped_item_id:
+            lines.append(
+                f"- Holding **{row.equipped_item.country}**: dodges more, **+{row.chance}%** on top of the usual "
+                "chance."
+            )
+        else:
+            dodge += row.chance
     if dodge:
         lines.append(f"- Dodges more: **+{dodge}%** on top of the usual chance.")
     synergies = BattleSeasonSynergy.objects.filter(
@@ -431,14 +457,21 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
     async for row in seasonal.order_by("-percent", "pk"):
         what = f"**{row.item.country}**" if row.item_id else f"any of **{row.item_group}**"
         lines.append(f"- Holding {what}: **{row.percent}%** of the item's stats this season.")
-    resisting = EquipResistance.objects.filter(character_id=ball.pk, season=season).select_related(
-        "equipped_item", "against_item", "against_group"
-    )
+    resisting = EquipResistance.objects.filter(character_id=ball.pk, season=season).select_related(*RESISTANCE_SIDES)
     async for row in resisting.order_by("multiplier", "pk"):
-        worn = f"holding **{row.equipped_item.country}**" if row.equipped_item_id else "whatever it holds"
-        against = f"**{row.against_item.country}**" if row.against_item_id else f"any of **{row.against_group}**"
-        factor = number(row.multiplier)
-        lines.append(f"- This season, {worn}: takes **x{factor}** damage from whoever wields {against}.")
+        worn, against = resistance_sides(row)
+        lines.append(f"- This season, {worn}: takes **x{number(row.multiplier)}** damage from {against}.")
+    striking = EquipResistance.objects.filter(against_character_group_id__in=mine, season=season)
+    async for row in striking.select_related("character", *RESISTANCE_SIDES).order_by("-multiplier", "pk"):
+        if row.multiplier == 1:
+            continue
+        worn, _ = resistance_sides(row)
+        target = f"**{row.character.country}**" if row.character_id else "anybody"
+        worn = "" if worn == "whatever it holds" else f" {worn}"
+        lines.append(
+            f"- This season, as one of the **{row.against_character_group}**: deals **x{number(row.multiplier)}** "
+            f"damage to {target}{worn}."
+        )
     group_rows = BattleSeasonGroupBonus.objects.filter(season=season).select_related("group")
     async for row in group_rows.order_by("pk"):
         if not row.bonus:
@@ -545,9 +578,11 @@ async def season_extras(season: BattleSeason, battle_settings: BattleSettings) -
     lines = [f"- **{row.ball.country}**: {flat(row.bonus)}." async for row in rows if row.bonus]
     if lines:
         blocks.append("**Treasures**\n" + "\n".join(lines))
-    dodges = BattleSeasonDodge.objects.filter(season=season).select_related("ball", "group")
+    dodges = BattleSeasonDodge.objects.filter(season=season).select_related("ball", "group", "equipped_item")
     lines = [
-        f"- {side(row.ball, row.group, start=True)}: **+{row.chance}%** chance to dodge."
+        f"- {side(row.ball, row.group, start=True)}"
+        + (f", holding **{row.equipped_item.country}**" if row.equipped_item_id else "")
+        + f": **+{row.chance}%** chance to dodge."
         async for row in dodges.order_by("-chance", "pk")
     ]
     if lines:

@@ -126,7 +126,15 @@ async def snapshot(season: BattleSeason) -> dict:
         "allowed_group_id": season.allowed_group_id if allowed is not None else None,
         "allowed_group": allowed.name if allowed is not None else "",
         "ball_bonuses": {str(ball_id): bonus async for ball_id, bonus in ball_bonuses},
-        "dodges": [{"ball_id": row.ball_id, "group_id": row.group_id, "chance": row.chance} async for row in dodges],
+        "dodges": [
+            {
+                "ball_id": row.ball_id,
+                "group_id": row.group_id,
+                "chance": row.chance,
+                "equipped_item_id": row.equipped_item_id,
+            }
+            async for row in dodges
+        ],
         "synergies": [
             {
                 "first": row.first_id,
@@ -186,16 +194,21 @@ def stat_bonus(season: dict | None, ball_id: int, special_id: int | None) -> int
     return bonus
 
 
-def dodge_bonus(season: dict | None, ball_id: int) -> float:
+def dodge_bonus(season: dict | None, ball_id: int, worn_ids: set[int] | None = None) -> float:
     """
     What a season adds to a character's chance to dodge, as a share (0.2 for twenty points): its own line
-    and the line of every group it belongs to, added up.
+    and the line of every group it belongs to, added up. A line naming an item only counts while the
+    character wears it.
     """
     if not season or not season.get("dodges"):
         return 0.0
     mine = set(group_ids_of(ball_id))
+    worn = worn_ids or set()
     points = sum(
-        row["chance"] for row in season["dodges"] if row.get("ball_id") == ball_id or row.get("group_id") in mine
+        row["chance"]
+        for row in season["dodges"]
+        if (row.get("ball_id") == ball_id or row.get("group_id") in mine)
+        and (row.get("equipped_item_id") is None or row["equipped_item_id"] in worn)
     )
     return points / 100
 
@@ -399,7 +412,8 @@ def enter(state: dict, season: dict | None, health_multiplier: float, full_set_p
             wanted = stat_bonus(season, raw["ball_id"], raw.get("special_id"))
             # every item is settled, none skipped once one has moved: hence the list, not a generator
             moved = [settle_item(entry, season, health_multiplier) for entry in raw.get("equipment") or []]
-            dodge = dodge_bonus(season, raw["ball_id"])
+            worn = {entry["ball_id"] for entry in raw.get("equipment") or []}
+            dodge = dodge_bonus(season, raw["ball_id"], worn)
             synergy = synergy_percent(season, raw["ball_id"], deck)
             ability = season_abilities.get(str(raw["ball_id"]))
             untouched = (

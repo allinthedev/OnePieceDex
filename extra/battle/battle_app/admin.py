@@ -280,11 +280,12 @@ class BattleSeasonBallBonusInline(admin.TabularInline):
 class BattleSeasonDodgeInline(admin.TabularInline):
     model = BattleSeasonDodge
     extra = 0
-    autocomplete_fields = ("ball", "group")
+    autocomplete_fields = ("ball", "group", "equipped_item")
     verbose_name = "dodge"
     verbose_name_plural = (
         "Dodge: one character OR one group, and the points added to the dodge chance of the settings "
-        "while the season runs. E.g. Logia +20."
+        "while the season runs. E.g. Logia +20. With an equipped item, only while the character wears it: "
+        "Smoker with the Moku Moku +45."
     )
 
 
@@ -430,16 +431,53 @@ class EquipAffinityAdmin(admin.ModelAdmin):
 class EquipResistanceAdmin(admin.ModelAdmin):
     """What a defender's equipment does to the damage coming in, depending on what the attacker wears."""
 
-    autocomplete_fields = ("character", "equipped_item", "against_item", "against_group", "season")
+    autocomplete_fields = (
+        "character",
+        "equipped_item",
+        "equipped_group",
+        "against_item",
+        "against_group",
+        "against_character_group",
+        "season",
+    )
+    fieldsets = (
+        (
+            "The defender",
+            {
+                "description": "Who takes the hit, and what they have to be wearing. Every field left empty "
+                "means \"anybody\" or \"whatever they wear\"; the ones filled in all have to be true.",
+                "fields": ("character", "equipped_item", "equipped_group"),
+            },
+        ),
+        (
+            "Against",
+            {
+                "description": "One of the three, and only one: an exact item the attacker wears, a kind of "
+                "item, or a group of characters the attacker belongs to, whatever they wear.",
+                "fields": ("against_item", "against_group", "against_character_group"),
+            },
+        ),
+        ("The rule", {"fields": ("multiplier", "season", "note")}),
+    )
     list_display = ("__str__", "multiplier", "season", "note")
     list_editable = ("multiplier",)
-    list_filter = ("season", "against_group")
-    list_select_related = ("character", "equipped_item", "against_item", "against_group", "season")
+    list_filter = ("season", "against_group", "against_character_group")
+    list_select_related = (
+        "character",
+        "equipped_item",
+        "equipped_group",
+        "against_item",
+        "against_group",
+        "against_character_group",
+        "season",
+    )
     search_fields = (
         "character__country",
         "equipped_item__country",
         "against_item__country",
         "against_group__name",
+        "against_character_group__name",
+        "equipped_group__name",
         "note",
     )
     list_per_page = 100
