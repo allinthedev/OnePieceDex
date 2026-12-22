@@ -976,6 +976,143 @@ async def told_by_info(w: h.World):
     r.ok("/battle info with no character answers with the season", i.said(season.name), i.first[:120])
 
 
+# -- 15. a rule against a group of characters, a kind of item worn, a dodge that needs an item ---------------
+
+
+async def attacker_group(w: h.World):
+    h.script_random()
+    w.override_settings(health_multiplier=10.0, dodge_chance=0.0)
+    kaido, wado = ball("Kaido"), ball(WADO)
+    crew = h.GROUP[CREW]
+    assert crew in seasons.group_ids_of(ball(ZORO).pk), "Zoro is not a Straw Hat in this database"
+    season = await make_season("named")
+    await bm.EquipResistance.objects.acreate(
+        character=kaido,
+        equipped_item=wado,
+        against_character_group_id=crew,
+        multiplier=0.5,
+        season=season,
+        note=PREFIX + "named",
+    )
+    rarer = await tier(w, ZORO, "Kaido")
+    resisted = "-# 🛡️ Resisted: what they wear changed this hit (x0.5)."
+
+    async def strike(fight: h.Fight) -> tuple[int, bool]:
+        before = await fight.state()
+        attack = before["p1_balls"][0]["attack"]
+        await fight.act(fight.a, "attack")
+        after = await fight.state()
+        return (hp(before, "p2") - hp(after, "p2")) - hit(attack, rarer), resisted in after["log"][-1]
+
+    fight = await w.fight(151, 152, [ZORO], [("Kaido", [WADO])])
+    state = await fight.state()
+    attack = state["p1_balls"][0]["attack"]
+    lost, said = await strike(fight)
+    r.check(
+        "a Straw Hat with empty hands hits Kaido holding the blade: halved, and the log says why",
+        (lost, said),
+        (hit(attack, rarer, 0.5) - hit(attack, rarer), True),
+    )
+    await w.close_everything()
+    fight = await w.fight(151, 152, [ZORO], ["Kaido"])
+    r.check("Kaido without the blade: the full hit, no word of it", await strike(fight), (0, False))
+    await w.close_everything()
+    fight = await w.fight(151, 152, ["Kaido"], [("Kaido", [WADO])])
+    before = await fight.state()
+    await fight.act(fight.a, "attack")
+    after = await fight.state()
+    r.check(
+        "an attacker who is not of the group: the full hit",
+        (hp(before, "p2") - hp(after, "p2"), resisted in after["log"][-1]),
+        (hit(before["p1_balls"][0]["attack"]), False),
+    )
+    await w.close_everything()
+
+    await bm.EquipResistance.objects.filter(note=PREFIX + "named").adelete()
+    kind = seasons.group_ids_of(wado.pk)[0]
+    await bm.EquipResistance.objects.acreate(
+        equipped_group_id=kind, against_character_group_id=crew, multiplier=0.5, season=season, note=PREFIX + "kind"
+    )
+    fight = await w.fight(151, 152, [ZORO], [("Kaido", [WADO])])
+    state = await fight.state()
+    attack = state["p1_balls"][0]["attack"]
+    r.check(
+        "anybody holding an item of that kind takes half from a Straw Hat",
+        await strike(fight),
+        (hit(attack, rarer, 0.5) - hit(attack, rarer), True),
+    )
+    await w.close_everything()
+    fight = await w.fight(151, 152, [ZORO], ["Kaido"])
+    r.check("and the full hit holding nothing of that kind", await strike(fight), (0, False))
+
+    def refused(**fields) -> bool:
+        try:
+            bm.EquipResistance(multiplier=0.5, **fields).clean()
+        except Exception:
+            return True
+        return False
+
+    r.check(
+        "the panel asks for one thing the rule is against, and one way to say what is worn",
+        (
+            refused(character=kaido),
+            refused(against_item=wado, against_character_group_id=crew),
+            refused(against_group_id=kind, against_character_group_id=crew),
+            refused(against_character_group_id=crew, equipped_item=wado, equipped_group_id=kind),
+            refused(against_character_group_id=crew),
+            refused(against_item=wado),
+        ),
+        (True, True, True, True, False, False),
+    )
+
+
+async def dodge_with_item(w: h.World):
+    h.script_random()
+    w.override_settings(health_multiplier=10.0)
+    season = await make_season("smoke")
+    wado = ball(WADO)
+    await bm.BattleSeasonDodge.objects.acreate(season=season, ball=ball(ZORO), equipped_item=wado, chance=45)
+    await bm.BattleSeasonDodge.objects.acreate(season=season, group_id=h.GROUP[CREW], chance=10)
+    fight = await w.fight(161, 162, [(ZORO, [WADO]), LUFFY], [ZORO, (LUFFY, [WADO])])
+    state = await fight.state()
+    carried = [(card["name"], card["dodge_bonus"]) for card in state["p1_balls"] + state["p2_balls"]]
+    r.check(
+        "Zoro holding the blade adds the line to his group's; without it, or on somebody else, the group's alone",
+        carried,
+        [(ZORO, 0.55), (LUFFY, 0.1), (ZORO, 0.1), (LUFFY, 0.1)],
+    )
+    old = dict(state["season"], dodges=[{"ball_id": ball(ZORO).pk, "group_id": None, "chance": 30}])
+    r.check(
+        "a season copied into a battle before the field existed still counts its lines",
+        seasons.dodge_bonus(old, ball(ZORO).pk, set()),
+        0.3,
+    )
+    i = await w.cmd(161, "info", character=ball(ZORO))
+    told = fields_of(i.sent[0].embed).get(f"Season: {season.name}") or ""
+    r.ok(
+        "/battle info of Zoro tells the dodge that needs the blade apart from the one he always has",
+        f"- Holding **{WADO}**: dodges more, **+45%** on top of the usual chance." in told
+        and "- Dodges more: **+10%** on top of the usual chance." in told,
+        told,
+    )
+    await bm.EquipResistance.objects.acreate(
+        character=ball("Kaido"),
+        equipped_item=wado,
+        against_character_group_id=h.GROUP[CREW],
+        multiplier=0.5,
+        season=season,
+        note=PREFIX + "told",
+    )
+    i = await w.cmd(161, "info", character=ball("Kaido"))
+    told = fields_of(i.sent[0].embed).get(f"Season: {season.name}") or ""
+    line = f"- This season, holding **{WADO}**: takes **x0.5** damage from the characters of **{CREW}**."
+    r.ok("/battle info of Kaido tells the rule against the group", line in told, told)
+    i = await w.cmd(161, "info", character=ball(ZORO))
+    told = fields_of(i.sent[0].embed).get(f"Season: {season.name}") or ""
+    line = f"- This season, as one of the **{CREW}**: deals **x0.5** damage to **Kaido** holding **{WADO}**."
+    r.ok("and the one of Zoro tells it from the other side", line in told, told)
+
+
 # -- the catalogue ----------------------------------------------------------------------------------------
 
 
@@ -1015,6 +1152,8 @@ async def main(w: h.World):
         ("a rally reaches the crewmate behind", rally),
         ("the shop: an item of a season, an item that leaves a status", shop),
         ("/battle info tells what the season changes", told_by_info),
+        ("a rule against a group of characters, and a kind of item worn", attacker_group),
+        ("a season's dodge that needs an item", dodge_with_item),
     ]
     try:
         r.section("the catalogue of abilities")

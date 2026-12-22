@@ -226,11 +226,9 @@ async def get_equipment_multiplier(
     attacker: BattleBall, defender: BattleBall, battle_settings: BattleSettings, season_id: int | None = None
 ) -> float:
     """
-    What the defender's equipment does to this hit, given what the attacker wears. 1.0 when the attacker
-    wears nothing: these rules are about equipment, `Matchup` is the one about who the fighters are.
+    What the defender's equipment does to this hit, given what the attacker wears or the group of characters
+    the attacker belongs to. `Matchup` is the one about who the fighters are whatever they wear.
     """
-    if not attacker.equipment:
-        return 1.0
     rows = EquipResistance.objects.filter(Q(character_id=defender.ball_id) | Q(character__isnull=True)).filter(
         in_season(season_id)
     )
@@ -243,11 +241,14 @@ async def get_equipment_multiplier(
             against_group_id=row.against_group_id,
             pk=row.pk,
             seasonal=row.season_id is not None,
+            equipped_group_id=row.equipped_group_id,
+            against_character_group_id=row.against_character_group_id,
         )
         async for row in rows
     ]
     if not rules:
         return 1.0
+    worn_groups = [group for entry in defender.equipment for group in entry.get("group_ids", [])]
     return resistance_multiplier(
         rules,
         defender.ball_id,
@@ -256,6 +257,8 @@ async def get_equipment_multiplier(
         group_sizes(),
         floor=battle_settings.resistance_floor,
         ceiling=battle_settings.resistance_ceiling,
+        attacker_group_ids=group_ids_of(attacker.ball_id),
+        defender_equipped_group_ids=worn_groups,
     )
 
 

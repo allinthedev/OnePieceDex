@@ -49,6 +49,10 @@ class ResistanceRule:
     against_group_id: int | None = None
     pk: int = 0
     seasonal: bool = False
+    # a kind of item the defender has to wear, in place of an exact one
+    equipped_group_id: int | None = None
+    # who the attacker is, in place of what they wear
+    against_character_group_id: int | None = None
 
 
 def _narrowest(group_id: int | None, group_sizes: dict[int, int]) -> int:
@@ -98,9 +102,14 @@ def resistance_multiplier(
     group_sizes: dict[int, int],
     floor: float = 0.0,
     ceiling: float = float("inf"),
+    attacker_group_ids: list[int] | None = None,
+    defender_equipped_group_ids: list[int] | None = None,
 ) -> float:
     """
     What the defender's equipment does to the damage coming in, as one multiplier.
+
+    A rule can also be about who the attacker is, a group of characters, in place of what they wear: each
+    group the attacker belongs to is looked at on its own, the same way, and those hold with empty hands.
 
     Each item the attacker wears is looked at on its own: the most precise rule about it applies, and the
     results multiply. So a defender resisting the attacker's weapon and weak to their fruit takes both into
@@ -115,31 +124,60 @@ def resistance_multiplier(
     ----------
     attacker_items: list[tuple[int, list[int]]]
         For each item the attacker wears, its treasure id and the ids of the groups it belongs to.
+    attacker_group_ids: list[int] | None
+        The groups of characters the attacker belongs to.
+    defender_equipped_group_ids: list[int] | None
+        The groups of the items the defender wears.
     """
     worn = set(defender_equipped_ids)
+    worn_groups = set(defender_equipped_group_ids or ())
+
+    def about_defender(rule: ResistanceRule) -> bool:
+        if rule.character_id is not None and rule.character_id != defender_id:
+            return False
+        if rule.equipped_item_id is not None and rule.equipped_item_id not in worn:
+            return False
+        return rule.equipped_group_id is None or rule.equipped_group_id in worn_groups
+
+    def worn_rank(rule: ResistanceRule) -> int:
+        """An exact item worn says more than a kind of item, which says more than nothing."""
+        if rule.equipped_item_id is not None:
+            return 0
+        return 1 if rule.equipped_group_id is not None else 2
+
     total = 1.0
     for item_id, item_group_ids in attacker_items:
         groups = set(item_group_ids)
-        best: tuple[int, int, int, int] | None = None
+        best: tuple[int, int, int, int, int] | None = None
         chosen = 1.0
         for rule in rules:
-            if rule.character_id is not None and rule.character_id != defender_id:
-                continue
-            if rule.equipped_item_id is not None and rule.equipped_item_id not in worn:
+            if rule.against_character_group_id is not None or not about_defender(rule):
                 continue
             if rule.against_item_id is not None:
                 if rule.against_item_id != item_id:
                     continue
             elif rule.against_group_id is None or rule.against_group_id not in groups:
                 continue
-            rank = (
-                (0 if rule.character_id is not None else 4)
-                + (0 if rule.against_item_id is not None else 2)
-                + (0 if rule.equipped_item_id is not None else 1)
+            rank = (0 if rule.character_id is not None else 4) + (0 if rule.against_item_id is not None else 2)
+            key = (
+                rank,
+                worn_rank(rule),
+                0 if rule.seasonal else 1,
+                _narrowest(rule.against_group_id, group_sizes),
+                rule.pk,
             )
-            key = (rank, 0 if rule.seasonal else 1, _narrowest(rule.against_group_id, group_sizes), rule.pk)
             if best is None or key < best:
                 best, chosen = key, rule.multiplier
+        total *= chosen
+    for group_id in set(attacker_group_ids or ()):
+        best_named: tuple[int, int, int, int] | None = None
+        chosen = 1.0
+        for rule in rules:
+            if rule.against_character_group_id != group_id or not about_defender(rule):
+                continue
+            named = (0 if rule.character_id is not None else 1, worn_rank(rule), 0 if rule.seasonal else 1, rule.pk)
+            if best_named is None or named < best_named:
+                best_named, chosen = named, rule.multiplier
         total *= chosen
     return max(floor, min(ceiling, total))
 

@@ -121,6 +121,8 @@ class Command(BaseCommand):
                 equipped_item=equipped,
                 against_item=against_item,
                 against_group=against_group,
+                equipped_group=None,
+                against_character_group=None,
                 defaults={"multiplier": line.multiplier, "note": line.note},
             )
             created += was_created

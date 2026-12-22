@@ -178,6 +178,64 @@ both = loadout.resistance_multiplier(res, LUFFY, [GOMU], [blunt, (GORO, [FRUITS,
 check("weapon and fruit each count once, multiplied", round(both, 4), 0.125)
 check("somebody else vs a weapon: the generic rule", loadout.resistance_multiplier(res, NAMI, [], [blunt], SIZES), 1.2)
 
+print("=== resistances: who the attacker is, and a kind of item worn ===")
+SWORDSMEN, FISHMEN = 901, 902
+named = [
+    R(0.05, character_id=LUFFY, equipped_item_id=GOMU, against_character_group_id=SWORDSMEN, pk=11),
+    R(1.2, equipped_group_id=FRUITS, against_character_group_id=FISHMEN, pk=12),
+    R(0.9, against_character_group_id=SWORDSMEN, pk=13),
+    R(0.5, character_id=LUFFY, equipped_item_id=GOMU, against_group_id=BLUNT, pk=14),
+]
+
+
+def named_hit(defender, worn, worn_groups, items, attacker_groups, **more):
+    return loadout.resistance_multiplier(
+        named,
+        defender,
+        worn,
+        items,
+        SIZES,
+        attacker_group_ids=attacker_groups,
+        defender_equipped_group_ids=worn_groups,
+        **more,
+    )
+
+
+check("a swordsman with empty hands vs Luffy with Gomu", named_hit(LUFFY, [GOMU], [FRUITS], [], [SWORDSMEN]), 0.05)
+check("Luffy without Gomu: only the rule about anybody", named_hit(LUFFY, [], [], [], [SWORDSMEN]), 0.9)
+check("somebody else wearing Gomu: the rule named Luffy", named_hit(NAMI, [GOMU], [FRUITS], [], [SWORDSMEN]), 0.9)
+check("an attacker of no group: nothing", named_hit(LUFFY, [GOMU], [FRUITS], [], []), 1.0)
+check("a fishman vs anybody wearing a fruit", named_hit(NAMI, [MERA], [FRUITS, LOGIA], [], [FISHMEN]), 1.2)
+check("a fishman vs somebody wearing no fruit", named_hit(NAMI, [HASSAIKAI], [WEAPONS, BLUNT], [], [FISHMEN]), 1.0)
+check(
+    "a swordsman holding a blunt weapon: who they are and what they wear both count",
+    round(named_hit(LUFFY, [GOMU], [FRUITS], [blunt], [SWORDSMEN]), 4),
+    0.025,
+)
+check(
+    "a fishman who is also a swordsman: one rule a group, multiplied",
+    round(named_hit(LUFFY, [GOMU], [FRUITS], [], [SWORDSMEN, FISHMEN]), 4),
+    0.06,
+)
+floored = named_hit(LUFFY, [GOMU], [FRUITS], [blunt], [SWORDSMEN], floor=0.05)
+check("the floor of the settings still holds", floored, 0.05)
+as_before = loadout.resistance_multiplier(named, LUFFY, [GOMU], [blunt], SIZES)
+check("the old call, with no group given, is unchanged", as_before, 0.5)
+kinds = [
+    R(0.5, equipped_group_id=FRUITS, against_group_id=BLUNT, pk=21),
+    R(0.25, equipped_item_id=GOMU, against_group_id=BLUNT, pk=22),
+]
+check(
+    "an exact item worn wins over a kind of item worn",
+    loadout.resistance_multiplier(kinds, NAMI, [GOMU], [blunt], SIZES, defender_equipped_group_ids=[FRUITS]),
+    0.25,
+)
+check(
+    "another fruit: the rule about the kind",
+    loadout.resistance_multiplier(kinds, NAMI, [MERA], [blunt], SIZES, defender_equipped_group_ids=[FRUITS]),
+    0.5,
+)
+
 print()
 print("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {', '.join(failures)}")
 sys.exit(1 if failures else 0)
