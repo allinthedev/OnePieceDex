@@ -236,6 +236,35 @@ check(
     0.5,
 )
 
+print("=== resistances: one attacker, alone or with what they wield ===")
+ZORO_ID, KUINA = 801, 802
+duel = [
+    R(4.0, character_id=ZORO_ID, against_character_id=KUINA, against_item_id=HASSAIKAI, pk=31),
+    R(1.5, character_id=ZORO_ID, against_item_id=HASSAIKAI, pk=32),
+    R(0.5, character_id=ZORO_ID, against_character_group_id=SWORDSMEN, against_group_id=BLUNT, pk=33),
+    R(2.0, against_character_id=NAMI, pk=34),
+]
+
+
+def duel_hit(defender, items, attacker, attacker_groups=()):
+    return loadout.resistance_multiplier(
+        duel, defender, [], items, SIZES, attacker_group_ids=list(attacker_groups), attacker_id=attacker
+    )
+
+
+check("Kuina wielding the item: her own rule wins over the one for anybody", duel_hit(ZORO_ID, [blunt], KUINA), 4.0)
+check("somebody else wielding it: the rule for anybody", duel_hit(ZORO_ID, [blunt], LUFFY), 1.5)
+check("Kuina with empty hands: nothing", duel_hit(ZORO_ID, [], KUINA), 1.0)
+check("Kuina wielding it against somebody else: nothing", duel_hit(LUFFY, [blunt], KUINA), 1.0)
+other_blunt = (HASSAIKAI + 5000, [WEAPONS, BLUNT])
+swordsman_hit = duel_hit(ZORO_ID, [other_blunt], LUFFY, [SWORDSMEN])
+check("a swordsman with another blunt weapon: the group and the kind", swordsman_hit, 0.5)
+check("not a swordsman, same weapon: nothing", duel_hit(ZORO_ID, [other_blunt], LUFFY), 1.0)
+check("an exact item wins over a kind, whoever wields it", duel_hit(ZORO_ID, [blunt], LUFFY, [SWORDSMEN]), 1.5)
+check("one attacker named, whatever they wear", duel_hit(LUFFY, [], NAMI), 2.0)
+check("the same with an item in hand", duel_hit(LUFFY, [other_blunt], NAMI), 2.0)
+check("no attacker given, as the older callers do: nothing about one", duel_hit(LUFFY, [], None), 1.0)
+
 print()
 print("ALL PASS" if not failures else f"{len(failures)} FAILURE(S): {', '.join(failures)}")
 sys.exit(1 if failures else 0)

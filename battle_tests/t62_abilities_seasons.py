@@ -1053,17 +1053,65 @@ async def attacker_group(w: h.World):
         return False
 
     r.check(
-        "the panel asks for one thing the rule is against, and one way to say what is worn",
+        "the panel asks what the rule is against, with one way to say each thing",
         (
             refused(character=kaido),
-            refused(against_item=wado, against_character_group_id=crew),
-            refused(against_group_id=kind, against_character_group_id=crew),
+            refused(against_item=wado, against_group_id=kind),
+            refused(against_character=kaido, against_character_group_id=crew),
             refused(against_character_group_id=crew, equipped_item=wado, equipped_group_id=kind),
             refused(against_character_group_id=crew),
             refused(against_item=wado),
+            refused(against_item=wado, against_character_group_id=crew),
+            refused(against_group_id=kind, against_character=kaido),
+            refused(against_character=kaido),
         ),
-        (True, True, True, True, False, False),
+        (True, True, True, True, False, False, False, False, False),
     )
+
+
+async def attacker_character(w: h.World):
+    h.script_random()
+    w.override_settings(health_multiplier=10.0, dodge_chance=0.0)
+    kaido, zoro, wado = ball("Kaido"), ball(ZORO), ball(WADO)
+    season = await make_season("duel")
+    await bm.EquipResistance.objects.acreate(
+        character=kaido, against_character=zoro, against_item=wado, multiplier=0.5, season=season, note=PREFIX + "duel"
+    )
+    rarer = await tier(w, ZORO, "Kaido")
+    resisted = "-# 🛡️ Resisted: what they wear changed this hit (x0.5)."
+
+    async def strike(fight: h.Fight, band: float | None) -> tuple[int, bool]:
+        before = await fight.state()
+        attack = before["p1_balls"][0]["attack"]
+        await fight.act(fight.a, "attack")
+        after = await fight.state()
+        full = hit(attack, band) if band is not None else hit(attack)
+        return (hp(before, "p2") - hp(after, "p2")) - full, resisted in after["log"][-1]
+
+    fight = await w.fight(161, 162, [(ZORO, [WADO])], ["Kaido"])
+    attack = (await fight.state())["p1_balls"][0]["attack"]
+    r.check(
+        "Zoro wielding the blade hits Kaido: halved, and the log says why",
+        await strike(fight, rarer),
+        (hit(attack, rarer, 0.5) - hit(attack, rarer), True),
+    )
+    await w.close_everything()
+    fight = await w.fight(161, 162, [ZORO], ["Kaido"])
+    r.check("Zoro with empty hands: the full hit", await strike(fight, rarer), (0, False))
+    await w.close_everything()
+    fight = await w.fight(161, 162, [("Kaido", [WADO])], ["Kaido"])
+    r.check("somebody else wielding the same blade: the full hit", await strike(fight, None), (0, False))
+    await w.close_everything()
+
+    await w.player(163)
+    i = await w.cmd(163, "info", character=zoro)
+    told = f"- This season, holding **{WADO}**: deals **x0.5** damage to **Kaido**."
+    page = "\n".join(fields_of(i.sent[0].embed).values())
+    r.ok("/battle info tells it on the attacker's page", told in page, page)
+    i = await w.cmd(163, "info", character=kaido)
+    told = f"- This season, whatever it holds: takes **x0.5** damage from **{ZORO}** wielding **{WADO}**."
+    page = "\n".join(fields_of(i.sent[0].embed).values())
+    r.ok("and on the defender's", told in page, page)
 
 
 async def dodge_with_item(w: h.World):
@@ -1153,6 +1201,7 @@ async def main(w: h.World):
         ("the shop: an item of a season, an item that leaves a status", shop),
         ("/battle info tells what the season changes", told_by_info),
         ("a rule against a group of characters, and a kind of item worn", attacker_group),
+        ("a rule against one character wielding one item", attacker_character),
         ("a season's dodge that needs an item", dodge_with_item),
     ]
     try:

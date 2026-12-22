@@ -323,7 +323,14 @@ async def _resistance_lines(ball: Ball, battle_settings: BattleSettings) -> list
     return lines
 
 
-RESISTANCE_SIDES = ("equipped_item", "equipped_group", "against_item", "against_group", "against_character_group")
+RESISTANCE_SIDES = (
+    "equipped_item",
+    "equipped_group",
+    "against_item",
+    "against_group",
+    "against_character_group",
+    "against_character",
+)
 
 
 def resistance_sides(row: EquipResistance) -> tuple[str, str]:
@@ -334,13 +341,19 @@ def resistance_sides(row: EquipResistance) -> tuple[str, str]:
         worn = f"holding any of **{row.equipped_group}**"
     else:
         worn = "whatever it holds"
-    if row.against_character_group_id:
-        against = f"the characters of **{row.against_character_group}**"
-    elif row.against_item_id:
-        against = f"whoever wields **{row.against_item.country}**"
+    if row.against_item_id:
+        what = f"**{row.against_item.country}**"
     else:
-        against = f"whoever wields any of **{row.against_group}**"
-    return worn, against
+        what = f"any of **{row.against_group}**" if row.against_group_id else ""
+    if row.against_character_id:
+        attacker = f"**{row.against_character.country}**"
+    elif row.against_character_group_id:
+        attacker = f"the characters of **{row.against_character_group}**"
+    else:
+        attacker = ""
+    if attacker and what:
+        return worn, f"{attacker} wielding {what}"
+    return worn, attacker or f"whoever wields {what}"
 
 
 async def _matchup_field(ball: Ball) -> str:
@@ -459,17 +472,23 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
     async for row in resisting.order_by("multiplier", "pk"):
         worn, against = resistance_sides(row)
         lines.append(f"- This season, {worn}: takes **x{number(row.multiplier)}** damage from {against}.")
-    striking = EquipResistance.objects.filter(against_character_group_id__in=mine, season=season)
+    striking = EquipResistance.objects.filter(
+        Q(against_character_group_id__in=mine) | Q(against_character_id=ball.pk), season=season
+    )
     async for row in striking.select_related("character", *RESISTANCE_SIDES).order_by("-multiplier", "pk"):
         if row.multiplier == 1:
             continue
         worn, _ = resistance_sides(row)
         target = f"**{row.character.country}**" if row.character_id else "anybody"
         worn = "" if worn == "whatever it holds" else f" {worn}"
-        lines.append(
-            f"- This season, as one of the **{row.against_character_group}**: deals **x{number(row.multiplier)}** "
-            f"damage to {target}{worn}."
-        )
+        # what it takes on this character's side: being of a group, wielding something, or both
+        needs = [f"as one of the **{row.against_character_group}**"] if row.against_character_group_id else []
+        if row.against_item_id:
+            needs.append(f"holding **{row.against_item.country}**")
+        elif row.against_group_id:
+            needs.append(f"holding any of **{row.against_group}**")
+        opening = f"This season, {', '.join(needs)}" if needs else "This season"
+        lines.append(f"- {opening}: deals **x{number(row.multiplier)}** damage to {target}{worn}.")
     group_rows = BattleSeasonGroupBonus.objects.filter(season=season).select_related("group")
     async for row in group_rows.order_by("pk"):
         if not row.bonus:
