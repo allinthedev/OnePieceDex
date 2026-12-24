@@ -1,15 +1,18 @@
 """
-Wanted posters: the announcement side of them.
+Wanted posters: the announcement side of them, and the board players read them on.
 
 Claiming one happens in the catch itself, in `ballsdex.packages.countryballs.countryball`, so
-that the card comes out already carrying the special. All this cog does is put the poster up
-in every spawn channel once the bounty opens.
+that the card comes out already carrying the special. This cog puts the poster up in every
+spawn channel once the bounty opens, and answers `/bounties` with what is still up for grabs
+and who collected what lately.
 """
 
 import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 from discord.utils import format_dt
 from django.utils import timezone
@@ -25,9 +28,14 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("ballsdex.packages.bounty")
 
+# how far back the board looks for collected bounties
+RECENT = timedelta(hours=24)
+# an embed description holds 4096 characters; the two lists share it, with room for the headings
+BOARD_ROOM = 3900
+
 
 class Bounties(commands.Cog):
-    """Puts wanted posters up when their bounty opens."""
+    """Puts wanted posters up when their bounty opens, and shows players the board of them."""
 
     def __init__(self, bot: "BallsDexBot"):
         self.bot = bot
@@ -58,6 +66,77 @@ class Bounties(commands.Cog):
             embed.set_thumbnail(url=f"{settings.site_base_url}/media/{ball.wild_card}")
         embed.set_footer(text="Only the first catch collects it.")
         return embed
+
+    def treasure(self, bounty: Bounty) -> str:
+        """The treasure of a bounty as the board names it, with its emoji when the bot has it."""
+        ball = bounty.cached_ball
+        emoji = self.bot.get_emoji(ball.emoji_id)
+        return f"{emoji} **{ball.country}**" if emoji else f"**{ball.country}**"
+
+    async def board(self) -> discord.Embed:
+        """
+        Every bounty that can be collected right now, then the ones collected in the last 24 hours
+        with who took them.
+
+        A bounty that has not opened yet is left out: when the next poster goes up is not something
+        players are told in advance. One that ran out with nobody catching the treasure is left out
+        too, there being nothing left to say about it.
+        """
+        now = timezone.now()
+        live = [
+            f"{self.treasure(bounty)} · {format_currency(bounty.reward, True, self.bot)}"
+            + (f" · {bounty.cached_special.name}" if bounty.cached_special else "")
+            + f" · ends {format_dt(bounty.ends_at, style='R')}"
+            async for bounty in Bounty.objects.filter(claimed_by__isnull=True, starts_at__lte=now, ends_at__gte=now)
+            .select_related("ball", "special")
+            .order_by("ends_at", "pk")
+        ]
+        collected = [
+            f"{self.treasure(bounty)} · {format_currency(bounty.reward, True, self.bot)}"
+            f" · <@{bounty.claimed_by.discord_id}> {format_dt(bounty.claimed_at, style='R')}"
+            async for bounty in Bounty.objects.filter(claimed_by__isnull=False, claimed_at__gte=now - RECENT)
+            .select_related("ball", "claimed_by")
+            .order_by("-claimed_at", "-pk")
+        ]
+        embed = discord.Embed(title="Wanted posters", colour=settings.embed_colour)
+        embed.description = "\n\n".join(
+            (
+                self.section(f"Up for grabs ({len(live)})", live, "No bounty is running right now.", BOARD_ROOM // 2),
+                self.section(
+                    f"Collected in the last 24 hours ({len(collected)})",
+                    collected,
+                    "Nobody collected a bounty in the last 24 hours.",
+                    BOARD_ROOM // 2,
+                ),
+            )
+        )
+        embed.set_footer(text="Only the first catch collects a bounty.")
+        return embed
+
+    @staticmethod
+    def section(heading: str, lines: list[str], when_empty: str, room: int) -> str:
+        """One list of the board, cut at a whole line and saying how many it left out when it is too long."""
+        if not lines:
+            return f"### {heading}\n{when_empty}"
+        shown: list[str] = []
+        used = 0
+        for line in lines:
+            if used + len(line) + 1 > room:
+                break
+            shown.append(line)
+            used += len(line) + 1
+        if len(shown) < len(lines):
+            shown.append(f"… and {len(lines) - len(shown)} more")
+        return f"### {heading}\n" + "\n".join(shown)
+
+    @app_commands.command()
+    async def bounties(self, interaction: discord.Interaction["BallsDexBot"]):
+        """
+        See the bounties up for grabs, and who collected one in the last 24 hours.
+        """
+        await interaction.response.send_message(
+            embed=await self.board(), ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+        )
 
     @tasks.loop(minutes=2)
     async def put_up_posters(self):
