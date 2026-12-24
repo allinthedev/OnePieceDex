@@ -6,6 +6,7 @@ from django.utils.html import format_html
 
 from bd_models.models import Ball
 
+from . import headstart
 from .models import Hunt, HuntCompletion, Poneglyph, PoneglyphClaim, PoneglyphRequirement
 
 
@@ -37,7 +38,7 @@ class HuntAdmin(admin.ModelAdmin):
     autocomplete_fields = ("reward_ball", "reward_special")
     save_on_top = True
     inlines = [PoneglyphInline]
-    readonly_fields = ("banner_preview", "created_at")
+    readonly_fields = ("banner_preview", "head_start_preview", "created_at")
     fieldsets = [
         (None, {"fields": ["name", "description", "mode", "enabled"]}),
         (
@@ -46,6 +47,16 @@ class HuntAdmin(admin.ModelAdmin):
                 "description": "Both can be left empty for a hunt that is simply always on. Times are UTC. A "
                 "poneglyph can also have its own opening date, to release one a week.",
                 "fields": ["starts_at", "ends_at"],
+            },
+        ),
+        (
+            "Head start for the others",
+            {
+                "description": "Players who claimed a stone in the previous hunt wait when this one starts, so "
+                "that the others get a chance at the stones. The previous hunt is the one that began last "
+                "before this one starts, among the hunts a stone was claimed in. A waiting player is told so "
+                "in private when they open a stone or try to hand a set in; nothing is announced.",
+                "fields": ["previous_claimers_wait_hours", "short_hunt_wait_percent", "head_start_preview"],
             },
         ),
         (
@@ -92,6 +103,27 @@ class HuntAdmin(admin.ModelAdmin):
     @admin.display(description="Poneglyphs")
     def poneglyph_count(self, obj: Hunt) -> int:
         return obj.poneglyphs.count()
+
+    @admin.display(description="As it stands")
+    def head_start_preview(self, obj: Hunt | None) -> str:
+        """What the two settings above come to for this hunt, as saved: who waits, and until when."""
+        if obj is None or obj.pk is None:
+            return "Save the hunt and this says who waits, and until when."
+        if not obj.previous_claimers_wait_hours:
+            return "Off: everybody can claim from the start."
+        if obj.starts_at is None:
+            return "Nobody waits: this hunt has no start date to count the wait from."
+        until = headstart.wait_ends_at(obj)
+        if until is None:
+            return "Nobody waits: the wait comes to nothing on a hunt this short."
+        previous = headstart.previous_hunt(obj)
+        if previous is None:
+            return "Nobody waits: no stone was claimed in any hunt that began before this one."
+        waiting = headstart.previous_claims(obj, previous).order_by().values("player").distinct().count()
+        return (
+            f"{waiting} player(s) who claimed a stone in {previous.name} wait until {until:%d %b %Y, %H:%M} UTC. "
+            "Everybody else can claim from the start."
+        )
 
     @admin.display(description="Preview")
     def banner_preview(self, obj: Hunt | None):

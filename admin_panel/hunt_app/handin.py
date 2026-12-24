@@ -19,6 +19,7 @@ from django.db.models import Case, IntegerField, Q, Value, When
 from django.utils import timezone
 
 from bd_models.models import FRAMED, BallInstance, Player
+from hunt_app import headstart
 from hunt_app.models import Poneglyph, PoneglyphClaim, PoneglyphRequirement
 from settings.models import settings
 
@@ -180,6 +181,10 @@ def take(poneglyph_id: int, player: Player, crew_id: int | None, picks: dict[int
             raise Refused("That stone has not surfaced yet.")
         if stone.has_closed(now):
             raise Refused("That stone has closed, and is no longer taking anything.")
+        # asked here and not only by the button: this is the one place a claim is written, and a
+        # player who claimed in the previous hunt writes none until the others have had their start
+        if waiting := headstart.held_back(hunt, player, now):
+            raise Refused(headstart.refusal(*waiting))
 
         held = PoneglyphClaim.objects.filter(poneglyph=stone)
         if hunt.is_crew_hunt:

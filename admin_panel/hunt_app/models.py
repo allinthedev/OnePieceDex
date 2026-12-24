@@ -16,7 +16,7 @@ crews rather than between individuals.
 from datetime import datetime
 
 from crew_app.models import Crew
-from django.core.validators import MaxValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
 
@@ -50,6 +50,22 @@ class Hunt(models.Model):
     )
     ends_at = models.DateTimeField(
         null=True, blank=True, help_text="And hidden after it. Leave empty for a hunt that never closes."
+    )
+    previous_claimers_wait_hours = models.PositiveSmallIntegerField(
+        default=24,
+        verbose_name="wait for previous claimers (hours)",
+        help_text="Players who claimed a stone in the previous hunt cannot hand a set in during this many "
+        "hours after this hunt starts, which gives everybody else a head start. It ends at the same moment "
+        "for all of them, and they can still read the hunt and open its stones meanwhile. Set to 0 to let "
+        "everybody claim from the start. Needs a start date above: a hunt without one holds nobody back.",
+    )
+    short_hunt_wait_percent = models.PositiveSmallIntegerField(
+        default=30,
+        validators=(MinValueValidator(1), MaxValueValidator(100)),
+        verbose_name="wait on a short hunt (%)",
+        help_text="Used instead of the hours above when this hunt does not last longer than them: the wait "
+        "is then this percentage of the hunt's own length, from its start to its end. 30 holds previous "
+        "claimers back for 3 hours of a 10-hour hunt.",
     )
 
     image = models.ImageField(
