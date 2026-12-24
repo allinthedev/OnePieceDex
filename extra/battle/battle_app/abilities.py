@@ -9,6 +9,8 @@ the catalogue with different numbers. Three numbers tune it, and each ability sa
 - `turns`, how long what it leaves behind lasts. 0 means the ability's own default;
 - `chance`, in percent, that what it leaves behind takes hold. 100 means always.
 
+One ability reads a fourth setting: Suppress, which says what it shuts off on the opponent (`SUPPRESS_SLOTS`).
+
 What an ability leaves behind is a status, kept on the fighter it sits on (`BattleBall.effects`) with the
 turns it has left. `engine.py` reads this catalogue and does the work; `info.py` reads it to say what an
 ability does in the same words whatever the character. Plain values only, and no import from Django or
@@ -22,7 +24,7 @@ from dataclasses import dataclass
 class Ability:
     key: str
     label: str
-    # what it does, with {value}, {turns} and {chance} filled in for a player
+    # what it does, with {value}, {turns}, {chance} and, for Suppress, {slots} filled in for a player
     text: str
     # how long its status lasts when the row says 0. 0 here: the ability leaves no status behind
     turns: int = 0
@@ -37,11 +39,12 @@ def _a(key: str, label: str, text: str, turns: int = 0, rolls: bool = False, hin
 
 
 # statuses, by which side of a fighter they are on: `cleanse` lifts the first set, `dispel` the second
-NEGATIVE = ("sealed", "stun", "burn", "attack_down", "defense_break", "heal_block")
+NEGATIVE = ("sealed", "suppressed", "stun", "burn", "attack_down", "defense_break", "heal_block")
 POSITIVE = ("evade", "shield", "guard", "attack_up", "reflect", "regen", "crit_up", "endure")
 # shown next to a fighter on the board for as long as the status holds
 ICONS = {
     "sealed": "🔒",
+    "suppressed": "⛓️",
     "stun": "💫",
     "burn": "🔥",
     "attack_down": "📉",
@@ -73,6 +76,14 @@ CATALOGUE: tuple[Ability, ...] = (
         "seal",
         "Seal",
         "an attack at **x{value}** that {chance}seals the opponent's Capacity for {turns}",
+        turns=2,
+        rolls=True,
+        hint="the multiplier of the hit, e.g. 1",
+    ),
+    _a(
+        "suppress",
+        "Suppress",
+        "an attack at **x{value}** that {chance}shuts off the opponent's {slots} for {turns}",
         turns=2,
         rolls=True,
         hint="the multiplier of the hit, e.g. 1",
@@ -236,6 +247,16 @@ CATALOGUE: tuple[Ability, ...] = (
     ),
 )
 
+# what a Suppress shuts off on the opponent: the setting as it is stored -> the slots of `loadout.py` it
+# covers, and how it is told. The order is the one the panel offers
+SUPPRESS_BOTH = "both"
+SUPPRESS_SLOTS: dict[str, tuple[tuple[str, ...], str]] = {
+    SUPPRESS_BOTH: (("fruit", "weapon"), "devil fruit and weapon"),
+    "fruit": (("fruit",), "devil fruit"),
+    "weapon": (("weapon",), "weapon"),
+}
+SLOT_CHOICES = [(key, told.capitalize()) for key, (_, told) in SUPPRESS_SLOTS.items()]
+
 BY_KEY = {ability.key: ability for ability in CATALOGUE}
 CHOICES = [(ability.key, ability.label) for ability in CATALOGUE]
 # the abilities whose effect is a hit: a dodge spends them, and the "lore advantage" of a hit applies
@@ -252,6 +273,15 @@ def turns_of(key: str, turns: int) -> int:
     return turns if turns and turns > 0 else get(key).turns
 
 
+def slots_of(setting: str) -> tuple[str, ...]:
+    """The slots a Suppress with this setting shuts off; both for one the code does not know."""
+    return SUPPRESS_SLOTS.get(setting or SUPPRESS_BOTH, SUPPRESS_SLOTS[SUPPRESS_BOTH])[0]
+
+
+def slots_text(setting: str) -> str:
+    return SUPPRESS_SLOTS.get(setting or SUPPRESS_BOTH, SUPPRESS_SLOTS[SUPPRESS_BOTH])[1]
+
+
 def number(value: float) -> str:
     return f"{value:g}"
 
@@ -260,14 +290,25 @@ def span(turns: int) -> str:
     return "**1 turn**" if turns == 1 else f"**{turns} turns**"
 
 
-def describe(key: str, value: float, turns: int = 0, chance: float = 100, default_multiplier: float = 1.5) -> str:
+def describe(
+    key: str,
+    value: float,
+    turns: int = 0,
+    chance: float = 100,
+    default_multiplier: float = 1.5,
+    slots: str = SUPPRESS_BOTH,
+) -> str:
     """What an ability does with these numbers, in words that follow "Its Capacity:"."""
     ability = get(key)
     if ability.key and value <= 0:
         ability = BY_KEY[""]
     odds = "" if not ability.rolls or chance >= 100 else f"has a **{number(chance)}%** chance and then "
     return ability.text.format(
-        value=number(value), turns=span(turns_of(ability.key, turns)), chance=odds, default=number(default_multiplier)
+        value=number(value),
+        turns=span(turns_of(ability.key, turns)),
+        chance=odds,
+        default=number(default_multiplier),
+        slots=slots_text(slots),
     )
 
 

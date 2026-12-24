@@ -41,6 +41,7 @@ class Settings:
     tier_enemy_1_lower_multiplier: float = 1.0
     tier_enemy_2plus_lower_multiplier: float = 1.0
     tier_enemy_2plus_lower_bonus_crit_chance: float = 0.0
+    full_set_bonus_percent: int = 0
 
 
 settings = Settings()
@@ -87,8 +88,8 @@ def turns(ball, key):
 
 print("=== the catalogue ===")
 keys = [ability.key for ability in abilities.CATALOGUE]
-check("thirty abilities", len(keys), 30)
-check("no key twice", len(set(keys)), 30)
+check("thirty-one abilities", len(keys), 31)
+check("no key twice", len(set(keys)), 31)
 check("every key fits the column of the panel (24)", max(len(key) for key in keys) <= 24)
 check(
     "each one tells what it does with its numbers",
@@ -111,10 +112,19 @@ a, d = card(), foe()
 check("a Capacity with no ability hits at the default multiplier", use(a, d).damage, 150)
 check("an old card reads back with no status", engine.BattleBall.from_dict({**a.to_dict(), "effects": {}}).effects, {})
 stored = a.to_dict()
-for key in ("effects", "capacity_turns", "capacity_chance", "capacity_message", "dodge_bonus", "own_capacity"):
+for key in (
+    "effects",
+    "capacity_turns",
+    "capacity_chance",
+    "capacity_slots",
+    "capacity_message",
+    "dodge_bonus",
+    "own_capacity",
+):
     stored.pop(key)
 old = engine.BattleBall.from_dict(stored)
 check("a card written before abilities falls back on the defaults", (old.effects, old.capacity_chance), ({}, 100.0))
+check("and one written before Suppress would shut off both slots", old.capacity_slots, "both")
 
 print("=== seal ===")
 a, d = card("seal", 1, turns=2), foe(effect="damage_multiplier", value=3)
@@ -133,6 +143,259 @@ random.seed(3)
 a, d = card("seal", 1, chance=0.0001), foe()
 use(a, d)
 check("a chance that fails leaves the hit alone", (d.health, engine.sealed(d)), (900, False))
+
+print("=== suppress ===")
+
+
+def item(slot, name, attack, health, pk, **more):
+    """An item as `/battle equip` writes it on a fighter, held at 100%."""
+    return {
+        "slot": slot,
+        "instance_id": pk,
+        "ball_id": pk,
+        "name": name,
+        "emoji": "",
+        "attack": attack,
+        "health": health,
+        "percent": 100,
+        "group_ids": [],
+        **more,
+    }
+
+
+def sword(**more):
+    return item("weapon", "Sword", 50, 200, 11, **more)
+
+
+def fruit(**more):
+    return item("fruit", "Fruit", 30, 100, 12, **more)
+
+
+def geared(*items, **kwargs):
+    """The Foe, 100 ATK and 1000 HP of its own, with these items on as the deck phase leaves it."""
+    ball = foe(**kwargs)
+    ball.base_attack, ball.base_health = ball.attack, ball.max_health
+    ball.equipment = list(items)
+    engine.loadout.apply_equipment(ball, settings.full_set_bonus_percent)
+    return ball
+
+
+def suppressor(slots="both", **kwargs):
+    ball = card("suppress", 1, **kwargs)
+    ball.capacity_slots = slots
+    return ball
+
+
+def figures(ball):
+    return ball.attack, ball.health, ball.max_health
+
+
+check(
+    "told with what it shuts off",
+    "the opponent's devil fruit and weapon for **2 turns**" in abilities.describe("suppress", 1),
+)
+check(
+    "the fruit alone", "opponent's devil fruit for **3 turns**" in abilities.describe("suppress", 1, 3, slots="fruit")
+)
+check(
+    "the weapon alone, with its chance",
+    abilities.describe("suppress", 1.5, 1, 40, slots="weapon"),
+    "an attack at **x1.5** that has a **40%** chance and then shuts off the opponent's weapon for **1 turn**",
+)
+check("a setting the code does not know is both", abilities.slots_of("from_the_future"), ("fruit", "weapon"))
+check("the panel offers the three", [key for key, _ in abilities.SLOT_CHOICES], ["both", "fruit", "weapon"])
+
+a, d = suppressor(), geared(sword(), fruit())
+check("a fighter with a sword and a fruit: both add to its own", figures(d), (180, 1300, 1300))
+result = use(a, d)
+check("the hit lands at its multiplier, on the fighter as it stood", result.damage, 100)
+check(
+    "and says what is shut off",
+    result.text.split("\n")[-1],
+    "-# ⛓️ Foe's **Sword** and **Fruit** are shut off for **2 turns**.",
+)
+check("its attack and max health are its own again", (d.attack, d.max_health), (100, 1000))
+check("health above the new maximum is set aside", d.health, 1000)
+check(
+    "the status says which slots, and what it took to the point",
+    d.effects["suppressed"],
+    {"turns": 2, "value": 0.0, "slots": ["fruit", "weapon"], "attack": 80, "max_health": 300, "health": 200},
+)
+check("nothing it wears counts", (engine.worn(d), [i["name"] for i in engine.shut_off(d)]), ([], ["Sword", "Fruit"]))
+check("it hits with its own attack", use(d, a, ATTACK).damage, 100)
+check("the first of its turns ends: one left, nothing said", (engine.end_of_turn(d), turns(d, "suppressed")), ([], 1))
+check("a round trip through the state keeps it whole", engine.BattleBall.from_dict(d.to_dict()).effects, d.effects)
+lines = engine.end_of_turn(d)
+check("the second ends it, and the log says so", lines, ["⛓️ **Foe**'s **Sword** and **Fruit** are back."])
+check(
+    "everything is back as it was after the hit",
+    (figures(d), d.effects, engine.worn(d) == d.equipment),
+    ((180, 1200, 1300), {}, True),
+)
+check("and it hits with its sword again", use(d, a, ATTACK).damage, 180)
+
+a, d = suppressor("weapon"), geared(sword(), fruit())
+result = use(a, d)
+check(
+    "the weapon alone: the fruit still counts",
+    (d.attack, d.max_health, [i["name"] for i in engine.worn(d)]),
+    (130, 1100, ["Fruit"]),
+)
+check("and only the weapon is named", "Foe's **Sword** is shut off for **2 turns**." in result.text)
+a, d = suppressor("fruit"), geared(sword(), fruit())
+use(a, d)
+check(
+    "the fruit alone: the weapon still counts",
+    (d.attack, d.max_health, [i["name"] for i in engine.worn(d)]),
+    (150, 1200, ["Sword"]),
+)
+
+settings.full_set_bonus_percent = 10
+a, d = suppressor("fruit"), geared(sword(), fruit())
+check("with the full set bonus, both items are worth 10% more of everything", figures(d), (198, 1430, 1430))
+use(a, d)
+check("one item shut off, the set is broken: the bonus goes with it", (d.attack, d.max_health), (150, 1200))
+engine.end_of_turn(d)
+engine.end_of_turn(d)
+check("and comes back with it", figures(d), (198, 1330, 1430))
+settings.full_set_bonus_percent = 0
+
+a, d = suppressor(), foe()
+result = use(a, d)
+check("a fighter that wears nothing: the hit lands all the same", (result.damage, d.health), (100, 900))
+check("no status is left", d.effects, {})
+check(
+    "and the log says why",
+    result.text.split("\n")[-1],
+    "-# ⛓️ Foe holds no devil fruit or weapon: there was nothing to suppress.",
+)
+a, d = suppressor("fruit"), geared(sword())
+result = use(a, d)
+check("a weapon and no fruit, against a Suppress of fruits: nothing either", (d.effects, d.attack), ({}, 150))
+check("told with the slot it was after", "Foe holds no devil fruit: there was nothing to suppress." in result.text)
+
+random.seed(3)
+a, d = suppressor(chance=0.0001), geared(sword())
+use(a, d)
+check("a chance that fails leaves the hit alone", (figures(d), d.effects), ((150, 1100, 1200), {}))
+settings.dodge_chance = 1.0
+a, d = suppressor(), geared(sword())
+check("a dodged Suppress shuts nothing off", (use(a, d).dodged, d.effects, d.attack), (True, {}, 150))
+settings.dodge_chance = 0.0
+
+d = geared(sword(), fruit())
+engine.suppress(d, ("weapon",), 2)
+engine.end_of_turn(d)
+check("suppressed once, a turn gone", (turns(d, "suppressed"), d.attack), (1, 130))
+engine.suppress(d, ("weapon",), 2)
+check("suppressed again: the turns start over, they are not added", (turns(d, "suppressed"), d.attack), (2, 130))
+engine.end_of_turn(d)
+quiet = engine.suppress(d, ("fruit",), 3)
+check(
+    "another slot on top: both are off, for the turns of the new one",
+    (d.effects["suppressed"]["slots"], turns(d, "suppressed"), figures(d)),
+    (["fruit", "weapon"], 3, (100, 1000, 1000)),
+)
+check("and both are named", [i["name"] for i in quiet], ["Sword", "Fruit"])
+for _ in range(3):
+    engine.end_of_turn(d)
+check("one release gives everything back, taken once", (figures(d), d.effects), ((180, 1300, 1300), {}))
+d = geared(sword())
+engine.suppress(d, ("weapon",), 2)
+check(
+    "a Suppress of fruits on a fighter whose weapon is off leaves that one as it is",
+    (engine.suppress(d, ("fruit",), 5), turns(d, "suppressed")),
+    ([], 2),
+)
+
+a, d = card(attack=300), geared(sword(), fruit())
+d.health = 1250
+engine.suppress(d, ("fruit", "weapon"), 2)
+check("250 of its health were above its own maximum", (d.health, d.effects["suppressed"]["health"]), (1000, 250))
+use(a, d, ATTACK)
+check("a hit meanwhile is taken from what it has left", d.health, 700)
+engine._heal(d, 5000)
+check("and a heal fills the lower maximum, no more", d.health, 1000)
+engine.end_of_turn(d)
+engine.end_of_turn(d)
+check("the health set aside comes back with the items", figures(d), (180, 1250, 1300))
+a, d = card(attack=5000), geared(sword(), fruit())
+engine.suppress(d, ("fruit", "weapon"), 2)
+use(a, d, ATTACK)
+check("a suppressed fighter can fall", (d.dead, d.health), (True, 0))
+check(
+    "a fallen fighter's status does not move any more", (engine.end_of_turn(d), "suppressed" in d.effects), ([], True)
+)
+engine.release(d)
+check(
+    "released when the battle ends, it has its figures back and stays down",
+    (d.attack, d.max_health, d.health, d.dead),
+    (180, 1300, 0, True),
+)
+check("releasing a fighter that is not suppressed does nothing", (engine.release(d), figures(d)), ([], (180, 0, 1300)))
+
+a, d = suppressor(), geared(sword(), effect="cleanse", value=10)
+engine.add_status(d, "sealed", 3)
+use(a, d)
+check(
+    "sealed and suppressed at once: one closes the Capacity, the other the gear",
+    (sorted(d.effects), turns(d, "sealed")),
+    (["sealed", "suppressed"], 3),
+)
+result = use(d, a)
+check(
+    "the seal still turns the Capacity into an attack, with its own attack",
+    (result.damage, "sealed" in result.text),
+    (100, True),
+)
+a, d = card("seal", 1), geared(sword())
+engine.suppress(d, ("weapon",), 3)
+use(a, d)
+check(
+    "a seal on a suppressed fighter leaves the Suppress alone",
+    (turns(d, "suppressed"), turns(d, "sealed"), d.attack),
+    (3, 2, 100),
+)
+d.effects.pop("sealed")
+d.capacity_effect, d.capacity_value = "cleanse", 10
+result = use(d, a)
+check(
+    "a cleanse lifts a Suppress like any ailment, and the gear is back",
+    (d.effects, d.attack, d.max_health, "1 ailment" in result.text),
+    ({}, 150, 1200, True),
+)
+a, d = card(), geared(sword())
+engine.suppress(d, ("weapon",), 3)
+use(d, a, ATTACK, item_effect=("cleanse", 0, 0))
+check("the item that cleanses does too, before the hit it is used with", (d.effects, a.health), ({}, 850))
+a, d = card("dispel", 1), geared(sword())
+engine.suppress(d, ("weapon",), 3)
+use(a, d)
+check("a dispel strips boosts, not a Suppress", turns(d, "suppressed"), 3)
+
+d = geared(sword(dodge=45), fruit())
+d.dodge_bonus = 0.55
+check("a season's dodge: 45 points hang on the sword, 10 on nothing", round(engine.dodge_chance(d, settings), 2), 0.55)
+engine.suppress(d, ("fruit",), 2)
+check("the fruit shut off, the dodge is whole", round(engine.dodge_chance(d, settings), 2), 0.55)
+engine.suppress(d, ("weapon",), 2)
+check("the sword shut off, its points go", round(engine.dodge_chance(d, settings), 2), 0.1)
+engine.release(d)
+check("and come back", round(engine.dodge_chance(d, settings), 2), 0.55)
+
+d = geared(sword(), fruit())
+engine.suppress(d, ("weapon",), 2)
+check(
+    "the board strikes the item through",
+    engine.loadout.equipment_line(d.equipment, engine.shut_off(d)),
+    "~~Sword (100%)~~ ⛓️ · Fruit (100%)",
+)
+check(
+    "and leaves the line as it was for a fighter that is not suppressed",
+    engine.loadout.equipment_line(d.equipment),
+    "Sword (100%) · Fruit (100%)",
+)
+check("with the chain and the turns left next to the fighter", engine.status_icons(d.effects), "⛓️2")
 
 print("=== stun ===")
 a, d = card("stun", 1.5), foe()

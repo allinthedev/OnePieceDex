@@ -164,10 +164,15 @@ def band_label(index: int, bounds: list) -> str:
 
 
 def capacity_text(
-    effect: str, value: float, battle_settings: BattleSettings, turns: int = 0, chance: float = 100
+    effect: str,
+    value: float,
+    battle_settings: BattleSettings,
+    turns: int = 0,
+    chance: float = 100,
+    slots: str = abilities.SUPPRESS_BOTH,
 ) -> str:
     """What a Capacity does, from the catalogue the engine reads and the same numbers."""
-    return abilities.describe(effect, value, turns, chance, battle_settings.default_capacity_multiplier)
+    return abilities.describe(effect, value, turns, chance, battle_settings.default_capacity_multiplier, slots)
 
 
 def uses(count: int) -> str:
@@ -261,7 +266,8 @@ def _capacity_field(buff: Buff | None, battle_settings: BattleSettings) -> str:
     value = buff.capacity_value if buff else 0.0
     turns = buff.capacity_turns if buff else 0
     chance = buff.capacity_chance if buff else 100
-    text = capacity_text(effect, value, battle_settings, turns, chance)
+    slots = buff.capacity_slots if buff else abilities.SUPPRESS_BOTH
+    text = capacity_text(effect, value, battle_settings, turns, chance, slots)
     return f"{text[0].upper()}{text[1:]}. Usable {uses(battle_settings.capacity_uses_per_battle)} per battle."
 
 
@@ -420,7 +426,14 @@ async def _special_lines(buff: Buff | None, battle_settings: BattleSettings) -> 
         if attack or health:
             parts.append(f"**{attack:+d} ATK and {health:+d} HP**")
         if extra is not None and extra.capacity_effect:
-            effect = capacity_text(extra.capacity_effect, extra.capacity_value, battle_settings)
+            effect = capacity_text(
+                extra.capacity_effect,
+                extra.capacity_value,
+                battle_settings,
+                extra.capacity_turns,
+                extra.capacity_chance,
+                extra.capacity_slots,
+            )
             parts.append(f"a Capacity of its own ({effect})")
         if parts:
             entries.append((attack + health, f"- {special_name(special)}: {' and '.join(parts)}"))
@@ -443,7 +456,9 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
         lines.append(f"- On its own: {flat(own_bonus.bonus)}.")
     ability = await BattleSeasonAbility.objects.filter(season=season, ball_id=ball.pk).afirst()
     if ability is not None:
-        told = capacity_text(ability.effect, ability.value, battle_settings, ability.turns, ability.chance)
+        told = capacity_text(
+            ability.effect, ability.value, battle_settings, ability.turns, ability.chance, ability.slots
+        )
         named = f"**{ability.name}**: " if ability.name else ""
         lines.append(f"- Its Capacity this season, in place of its own: {named}{told}.")
     dodge = 0
@@ -613,7 +628,7 @@ async def season_extras(season: BattleSeason, battle_settings: BattleSettings) -
     season_abilities = BattleSeasonAbility.objects.filter(season=season).select_related("ball")
     lines = []
     async for row in season_abilities.order_by("ball__country"):
-        told = capacity_text(row.effect, row.value, battle_settings, row.turns, row.chance)
+        told = capacity_text(row.effect, row.value, battle_settings, row.turns, row.chance, row.slots)
         named = f" (**{row.name}**)" if row.name else ""
         lines.append(f"- **{row.ball.country}**{named}: {told}.")
     if lines:

@@ -15,13 +15,17 @@ from typing import TYPE_CHECKING, NamedTuple
 
 try:
     from .. import abilities
+    from . import loadout
 except ImportError:
-    # read on its own, outside its package, as the pure tests do: the catalogue is the file one folder up
+    # read on its own, outside its package, as the pure tests do: the catalogue is the file one folder up,
+    # and the rules of equipping the file next to this one
     import sys
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     import abilities  # type: ignore[no-redef]
+    import loadout  # type: ignore[no-redef]
 
 if TYPE_CHECKING:
     from battle_app.models import BattleSettings
@@ -80,6 +84,8 @@ class BattleBall:
     # ability's own default, and the chance in percent that it takes hold
     capacity_turns: int = 0
     capacity_chance: float = 100.0
+    # what a Suppress shuts off on the opponent, one of `abilities.SUPPRESS_SLOTS`. Read by that ability alone
+    capacity_slots: str = abilities.SUPPRESS_BOTH
     # said when the Capacity is used, before what it did. "{user}" and "{target}" are the two fighters
     capacity_message: str = ""
     # added to the dodge chance of the settings for this fighter, from the season the fight began in
@@ -89,10 +95,11 @@ class BattleBall:
     synergy_attack: int = 0
     synergy_health: int = 0
     # its own ability while a season's stands in for it: name, effect, value, turns, chance, message.
-    # Empty the rest of the time (see `seasons._settle_ability`)
+    # and, since Suppress, slots. Empty the rest of the time (see `seasons._settle_ability`)
     own_capacity: list = field(default_factory=list)
     # the statuses on this fighter: key -> {"turns": left, "value": strength, "fresh": just put on}.
-    # The keys are the ones of `abilities.NEGATIVE` and `abilities.POSITIVE`
+    # The keys are the ones of `abilities.NEGATIVE` and `abilities.POSITIVE`. "suppressed" carries more:
+    # the slots that are shut off, and what shutting them off took from the fighter (see `suppress`)
     effects: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
@@ -192,8 +199,13 @@ def dodge_chance(defender: BattleBall, settings: "BattleSettings", pierce: bool 
     if pierce:
         return 0.0
     chance = settings.dodge_chance
-    if defender.dodge_bonus:
-        chance = min(MAX_PASSIVE_DODGE, chance + defender.dodge_bonus)
+    bonus = defender.dodge_bonus
+    if bonus and has(defender, "suppressed"):
+        # the lines of the season that need an item worn stop counting with that item (`seasons.enter`
+        # wrote on each item the points that hang on it)
+        bonus = max(0.0, bonus - sum(entry.get("dodge", 0) for entry in shut_off(defender)) / 100)
+    if bonus:
+        chance = min(MAX_PASSIVE_DODGE, chance + bonus)
     if has(defender, "evade"):
         chance = max(chance, _value(defender, "evade") / 100)
     return chance
@@ -201,6 +213,88 @@ def dodge_chance(defender: BattleBall, settings: "BattleSettings", pierce: bool 
 
 def sealed(ball: BattleBall) -> bool:
     return has(ball, "sealed")
+
+
+def shut_off(ball: BattleBall) -> list[dict]:
+    """The items a fighter wears that a Suppress has shut off for now."""
+    entry = ball.effects.get("suppressed")
+    slots = entry.get("slots") or () if entry else ()
+    return [item for item in ball.equipment if item.get("slot") in slots] if slots else []
+
+
+def worn(ball: BattleBall) -> list[dict]:
+    """
+    What a fighter wears that counts right now: its equipment, less what a Suppress has shut off. Everything
+    read off equipment in the middle of a fight goes through here, so that a suppressed item is one the
+    fighter does not have.
+    """
+    quiet = shut_off(ball)
+    return [item for item in ball.equipment if item not in quiet] if quiet else ball.equipment
+
+
+def _listed(items: list[dict]) -> str:
+    return " and ".join(f"**{item.get('name', '?')}**" for item in items)
+
+
+def release(ball: BattleBall) -> list[dict]:
+    """
+    End a Suppress: the items count again, and the fighter has back, to the point, the attack and the
+    health that went with them. Returns the items that came back, none when it was not suppressed.
+    """
+    entry = ball.effects.get("suppressed")
+    if entry is None:
+        return []
+    back = shut_off(ball)
+    del ball.effects["suppressed"]
+    ball.attack += int(entry.get("attack", 0))
+    ball.max_health += int(entry.get("max_health", 0))
+    if not ball.dead:
+        ball.health = min(ball.max_health, ball.health + int(entry.get("health", 0)))
+    return back
+
+
+def released_line(ball: BattleBall, back: list[dict]) -> str:
+    return f"⛓️ **{ball.name}**'s {_listed(back)} {'is' if len(back) == 1 else 'are'} back."
+
+
+def suppress(ball: BattleBall, slots: tuple[str, ...], turns: int, full_set_percent: int = 0) -> list[dict]:
+    """
+    Shut off what a fighter wears in these slots for some turns, and return the items it was. None of them when it
+    wears nothing there: the fighter is then left exactly as it was.
+
+    A fighter's attack and max health are worked out once, while its deck is built, and every turn reads
+    them as they are. So they are worked out again here without the items, by the same sum
+    (`loadout.equipped_stats`), and what that takes away is written on the status: `release` gives it
+    back to the point, with no setting to read and whatever happened in between. Health above the new
+    maximum is set aside the same way and comes back with the items, so that being suppressed costs a
+    fighter nothing it does not lose to a hit.
+
+    Suppressed again while it already is, the slots add up and the turns start over at the new count:
+    they are never added to the ones left, which is the rule of every other status.
+    """
+    if not any(item.get("slot") in slots for item in ball.equipment):
+        return []
+    before = ball.effects.get("suppressed") or {}
+    release(ball)
+    off = sorted(set(slots) | set(before.get("slots") or ()))
+    kept = [item for item in ball.equipment if item.get("slot") not in off]
+    with_all = loadout.equipped_stats(ball, ball.equipment, full_set_percent)
+    without = loadout.equipped_stats(ball, kept, full_set_percent)
+    attack = max(0, min(ball.attack, with_all[0] - without[0]))
+    health = max(0, min(ball.max_health - 1, with_all[1] - without[1]))
+    ball.attack -= attack
+    ball.max_health -= health
+    aside = max(0, ball.health - ball.max_health)
+    ball.health -= aside
+    ball.effects["suppressed"] = {
+        "turns": max(1, int(turns)),
+        "value": 0.0,
+        "slots": off,
+        "attack": attack,
+        "max_health": health,
+        "health": aside,
+    }
+    return shut_off(ball)
 
 
 def skips_turn(ball: BattleBall) -> bool:
@@ -301,15 +395,21 @@ def end_of_turn(ball: BattleBall) -> list[str]:
             continue
         entry["turns"] = entry.get("turns", 1) - 1
         if entry["turns"] <= 0:
-            del ball.effects[key]
+            if key == "suppressed":
+                lines.append(released_line(ball, release(ball)))
+            else:
+                del ball.effects[key]
     return lines
 
 
 def lift(ball: BattleBall, keys: tuple[str, ...]) -> list[str]:
-    """Take these statuses off a fighter; returns the ones it really had."""
+    """Take these statuses off a fighter; returns the ones it really had. A Suppress lifted gives back its items."""
     gone = [key for key in keys if key in ball.effects]
     for key in gone:
-        del ball.effects[key]
+        if key == "suppressed":
+            release(ball)
+        else:
+            del ball.effects[key]
     return gone
 
 
@@ -471,13 +571,27 @@ def _strike(
 
 
 def _afflict(
-    result: ActionResult, attacker: BattleBall, defender: BattleBall, effect: str, value: float, turns: int
+    result: ActionResult,
+    attacker: BattleBall,
+    defender: BattleBall,
+    effect: str,
+    value: float,
+    turns: int,
+    full_set_percent: int = 0,
 ) -> ActionResult:
     """Add to a hit that landed what its ability leaves on the opponent, the chance having been won."""
     lasting = abilities.span(turns)
     if effect == "seal":
         add_status(defender, "sealed", turns)
         note = f"-# 🔒 {defender.name}'s Capacity is sealed for {lasting}."
+    elif effect == "suppress":
+        quiet = suppress(defender, abilities.slots_of(attacker.capacity_slots), turns, full_set_percent)
+        if quiet:
+            verb = "is" if len(quiet) == 1 else "are"
+            note = f"-# ⛓️ {defender.name}'s {_listed(quiet)} {verb} shut off for {lasting}."
+        else:
+            held = abilities.slots_text(attacker.capacity_slots).replace(" and ", " or ")
+            note = f"-# ⛓️ {defender.name} holds no {held}: there was nothing to suppress."
     elif effect == "stun":
         add_status(defender, "stun", turns)
         note = f"-# 💫 {defender.name} loses {lasting}."
@@ -505,6 +619,7 @@ def _afflict(
 # strength of the status otherwise, the hit then being a plain one)
 _AFFLICTING = {
     "seal": True,
+    "suppress": True,
     "stun": True,
     "heal_block": True,
     "burn": False,
@@ -583,7 +698,8 @@ def _resolve_ability(
         result = strike(value if _AFFLICTING[effect] else 1.0)
         if result.dodged or defender.dead or not _takes_hold(attacker.capacity_chance):
             return result
-        return _afflict(result, attacker, defender, effect, value, turns)
+        full_set = getattr(settings, "full_set_bonus_percent", 0)
+        return _afflict(result, attacker, defender, effect, value, turns, full_set)
     if effect == "dispel":
         result = strike(value)
         if not result.dodged and not defender.dead and lift(defender, abilities.POSITIVE):

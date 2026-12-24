@@ -45,7 +45,13 @@ def ability_table() -> str:
     """The catalogue of abilities as the panel shows it next to the fields that tune one."""
     rows = ""
     for ability in abilities.CATALOGUE:
-        does = ability.text.format(value="POWER", turns="TURNS", chance="(CHANCE) ", default="the settings' ")
+        does = ability.text.format(
+            value="POWER",
+            turns="TURNS",
+            chance="(CHANCE) ",
+            default="the settings' ",
+            slots="devil fruit, weapon or both (SHUTS OFF)",
+        )
         rows += (
             f"<tr><td><b>{ability.label}</b></td><td>{does.replace('**', '')}</td><td>{ability.hint}</td>"
             f"<td>{ability.turns or '—'}</td><td>{'yes' if ability.rolls else '—'}</td></tr>"
@@ -80,12 +86,14 @@ class BuffAdmin(admin.ModelAdmin):
                 "the effect is set here. Left on the plain special attack, Capacity hits for the default "
                 "multiplier in the battle settings. An ability is tuned with three numbers: its "
                 "<b>power</b>, how many <b>turns</b> what it leaves behind lasts, and the <b>chance</b> that "
-                "it takes hold." + ability_table(),
+                "it takes hold. Suppress reads one more setting, <b>shuts off</b>: what the opponent loses the "
+                "use of for those turns." + ability_table(),
                 "fields": [
                     "capacity_effect",
                     "capacity_value",
                     "capacity_turns",
                     "capacity_chance",
+                    "capacity_slots",
                     "capacity_message",
                 ],
             },
@@ -307,7 +315,7 @@ class BattleSeasonAbilityInline(admin.StackedInline):
     model = BattleSeasonAbility
     extra = 0
     autocomplete_fields = ("ball",)
-    fields = ("ball", "name", "effect", "value", "turns", "chance", "message")
+    fields = ("ball", "name", "effect", "value", "turns", "chance", "slots", "message")
     verbose_name = "ability"
     verbose_name_plural = (
         "Abilities: what a character's Capacity does while the season runs, in place of the one of its "
