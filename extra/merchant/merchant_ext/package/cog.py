@@ -30,8 +30,8 @@ from bd_models.models import BallInstance, Player, specials
 from settings.models import settings
 from settings.utils import format_currency
 
-from .components import BuyItemView, shelf_order
-from .purchase import PurchaseError, buy_item, purchase_message
+from .components import BuyItemView, ask_quantity, shelf_order
+from .purchase import PurchaseError, bundle_contents, buy_item, purchase_message
 from .transformers import GlobalShopTransform
 
 if TYPE_CHECKING:
@@ -206,7 +206,10 @@ class Merchant(commands.GroupCog):
         else:
             items = [x async for x in instance.items.select_related("event_pass", "boost").all()]
 
-        entries: list[tuple[str, str]] = [(x.name, self._price_text(x)) for x in items if x.enabled]
+        inside = await bundle_contents(items)
+        entries: list[tuple[str, str]] = [
+            (x.name, self._price_text(x, inside=inside.get(x.pk))) for x in items if x.enabled
+        ]
         source = FieldPageSource(entries, per_page=merchant_settings.items, inline=True, clear_description=False)
         source.embed.title = f"{settings.bot_name} shop"
         source.embed.description = (
@@ -230,7 +233,7 @@ class Merchant(commands.GroupCog):
             The item that you want to
         """
         try:
-            item = await MerchantItem.objects.aget(pk=item_id)
+            item = await MerchantItem.objects.select_related("event_pass", "boost").aget(pk=item_id)
         except MerchantItem.DoesNotExist:
             await interaction.response.send_message(f"Item with id `#{item_id:0X}` doesn't exist.", ephemeral=True)
             return
@@ -252,6 +255,10 @@ class Merchant(commands.GroupCog):
             return
         if not item.enabled:
             await interaction.response.send_message(f"**{item.name}** isn't available anymore.", ephemeral=True)
+            return
+        if item.sold_in_bulk:
+            # a pack or a boost asks how many first, in a modal that carries the purchase through
+            await ask_quantity(interaction, player, item)
             return
 
         await interaction.response.defer(thinking=True, ephemeral=True)
@@ -280,8 +287,9 @@ class Merchant(commands.GroupCog):
         if not items:
             await interaction.followup.send(f"{shop.name} has nothing on sale right now.")
             return
+        inside = await bundle_contents(items)
         entries: list[tuple[str, str]] = [
-            (x.name, self._price_text(x, discount)) for x in sorted(items, key=shelf_order)
+            (x.name, self._price_text(x, discount, inside.get(x.pk))) for x in sorted(items, key=shelf_order)
         ]
         source = FieldPageSource(entries, per_page=3, inline=True)
         source.embed.title = f"{settings.bot_name} {shop.name}"
@@ -309,7 +317,7 @@ class Merchant(commands.GroupCog):
             await interaction.response.send_message(f"{shop.name} doesn't any active items.", ephemeral=True)
             return
 
-        paginator = BuyItemView(interaction, shop, sorted(items, key=shelf_order))
+        paginator = BuyItemView(interaction, shop, sorted(items, key=shelf_order), await bundle_contents(items))
         await paginator.start(ephemeral=True)
 
     @app_commands.command()
@@ -533,7 +541,7 @@ class Merchant(commands.GroupCog):
             return wallet.format_tokens(item.event_pass, amount)
         return format_currency(amount, False, self.bot)
 
-    def _price_text(self, item: MerchantItem, discount: int = 0) -> str:
+    def _price_text(self, item: MerchantItem, discount: int = 0, inside: list[str] | None = None) -> str:
         asked = item.price_currency if item.paid_in_currency else item.prize
         if discount and asked:
             paid = GlobalShop.discounted(asked, discount)
@@ -547,6 +555,12 @@ class Merchant(commands.GroupCog):
             text += f"\n-# One random treasure, {item.pack_range_text}" + (
                 f", always {special.name}" if special else ""
             )
+        if item.is_bundle:
+            # the names come from the caller (`bundle_contents`), for the same reason: no query from here
+            special = specials.get(item.special_id) if item.special_id else None
+            text += f"\n-# All of: {', '.join(inside)}" if inside else "\n-# Several treasures at once"
+            if special:
+                text += f", each one {special.name}"
         # only a boost loaded with the item: fetching it here would be a query on the event loop
         if item.is_boost and item._state.fields_cache.get("boost") is not None:
             text += f"\n-# {explain(item.boost)}"
