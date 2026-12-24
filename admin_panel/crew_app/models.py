@@ -59,6 +59,17 @@ class Crew(models.Model):
         "Left empty, the crew carries no role.",
     )
     role_id: int | None
+    ship = models.ForeignKey(
+        Ball,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The treasure that is this crew's ship, e.g. the Thousand Sunny for the Straw Hats. Shown "
+        "where the crew is pictured sailing, like a player's year in review. Left empty, the crew has no "
+        "ship of its own and a default one is drawn.",
+    )
+    ship_id: int | None
     position = models.PositiveIntegerField(default=0, help_text="Crews are listed from lowest to highest.")
     created_at = models.DateTimeField(auto_now_add=True, editable=False)
 
