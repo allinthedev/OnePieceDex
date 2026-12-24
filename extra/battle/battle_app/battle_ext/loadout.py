@@ -258,6 +258,20 @@ def has_full_set(equipment: list[dict]) -> bool:
     return {entry.get("slot") for entry in equipment} >= set(SLOTS)
 
 
+def equipped_stats(ball, equipment: list[dict], full_set_percent: int) -> tuple[int, int]:
+    """
+    The attack and the health a fighter has with these items on, from its own stats: each item's share,
+    then the full set bonus when both slots are filled. `equipment` is given apart from the fighter so
+    that the same sum can be made without an item that is shut off for a while (see `engine.suppress`).
+    """
+    attack = ball.base_attack + sum(contribution(entry["attack"], entry["percent"]) for entry in equipment)
+    health = ball.base_health + sum(contribution(entry["health"], entry["percent"]) for entry in equipment)
+    if full_set_percent and has_full_set(equipment):
+        attack = round(attack * (1 + full_set_percent / 100))
+        health = round(health * (1 + full_set_percent / 100))
+    return attack, health
+
+
 def apply_equipment(ball, full_set_percent: int) -> None:
     """
     Recompute a fighter's attack and health from its own stats and what it wears, in place.
@@ -269,22 +283,22 @@ def apply_equipment(ball, full_set_percent: int) -> None:
     if not ball.base_attack and not ball.base_health:
         # a fighter written before equipment existed: what it has now is what it brought
         ball.base_attack, ball.base_health = ball.attack, ball.max_health
-    attack = ball.base_attack + sum(contribution(entry["attack"], entry["percent"]) for entry in ball.equipment)
-    health = ball.base_health + sum(contribution(entry["health"], entry["percent"]) for entry in ball.equipment)
-    if full_set_percent and has_full_set(ball.equipment):
-        attack = round(attack * (1 + full_set_percent / 100))
-        health = round(health * (1 + full_set_percent / 100))
+    attack, health = equipped_stats(ball, ball.equipment, full_set_percent)
     ball.attack = attack
     ball.max_health = health
     ball.health = health
 
 
-def equipment_line(equipment: list[dict]) -> str:
-    """What a fighter wears, on one short line for the deck display. Empty when it wears nothing."""
+def equipment_line(equipment: list[dict], shut_off: list[dict] | None = None) -> str:
+    """
+    What a fighter wears, on one short line for the deck display. Empty when it wears nothing. The items
+    of `shut_off`, the ones a Suppress has closed for now, are struck through.
+    """
     parts = []
     for slot in SLOTS:
         for entry in equipment:
             if entry.get("slot") == slot:
                 emoji = f"{entry['emoji']} " if entry.get("emoji") else ""
-                parts.append(f"{emoji}{entry['name']} ({entry['percent']}%)")
+                text = f"{emoji}{entry['name']} ({entry['percent']}%)"
+                parts.append(f"~~{text}~~ ⛓️" if shut_off and entry in shut_off else text)
     return " · ".join(parts)

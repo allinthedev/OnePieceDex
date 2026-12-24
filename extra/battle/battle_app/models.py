@@ -71,8 +71,16 @@ class Buff(models.Model):
         default=100,
         verbose_name="chance (%)",
         help_text="The chance that what the ability leaves on the opponent takes hold, once the hit has "
-        "landed: 100 for always, 30 for three times in ten. Only read by the abilities that seal, stun, "
-        "burn, weaken, break armour, block heals or drain.",
+        "landed: 100 for always, 30 for three times in ten. Only read by the abilities that seal, suppress, "
+        "stun, burn, weaken, break armour, block heals or drain.",
+    )
+    capacity_slots = models.CharField(
+        max_length=8,
+        choices=abilities.SLOT_CHOICES,
+        default=abilities.SUPPRESS_BOTH,
+        verbose_name="shuts off",
+        help_text="What a Suppress shuts off on the opponent for its turns: the devil fruit, the weapon, or "
+        "both. Read by that ability alone.",
     )
     capacity_message = models.CharField(
         max_length=200,
@@ -136,7 +144,13 @@ class Buff(models.Model):
         """What this row's Capacity does, in words, for the admin list."""
         if not self.capacity_effect:
             return "plain special attack"
-        told = abilities.describe(self.capacity_effect, self.capacity_value, self.capacity_turns, self.capacity_chance)
+        told = abilities.describe(
+            self.capacity_effect,
+            self.capacity_value,
+            self.capacity_turns,
+            self.capacity_chance,
+            slots=self.capacity_slots,
+        )
         return told.replace("**", "")
 
     def display(self):
@@ -860,6 +874,14 @@ class BattleSeasonAbility(models.Model):
     )
     chance = models.FloatField(
         default=100, verbose_name="chance (%)", help_text="The chance that what it leaves on the opponent takes hold."
+    )
+    slots = models.CharField(
+        max_length=8,
+        choices=abilities.SLOT_CHOICES,
+        default=abilities.SUPPRESS_BOTH,
+        verbose_name="shuts off",
+        help_text="What a Suppress shuts off on the opponent: the devil fruit, the weapon, or both. Read by "
+        "that ability alone.",
     )
     message = models.CharField(
         max_length=200,

@@ -54,7 +54,18 @@ from .arguments import (
     SavedCharacterTransform,
     WeaponTransform,
 )
-from .engine import BattleAction, BattleBall, end_of_turn, hp_bar, resolve_action, skips_turn, status_icons
+from .engine import (
+    BattleAction,
+    BattleBall,
+    end_of_turn,
+    hp_bar,
+    release,
+    resolve_action,
+    shut_off,
+    skips_turn,
+    status_icons,
+    worn,
+)
 from .info import DexCharacterTransform
 from .loadout import (
     ROLE_CHARACTER,
@@ -142,6 +153,7 @@ async def serialize_ball(
         capacity_value=(buff.capacity_value if buff else 0.0),
         capacity_turns=(buff.capacity_turns if buff else 0),
         capacity_chance=(buff.capacity_chance if buff else 100.0),
+        capacity_slots=(buff.capacity_slots if buff else abilities.SUPPRESS_BOTH),
         capacity_message=(buff.capacity_message if buff else ""),
         special_id=countryball.special_id,
         season_bonus=season_bonus,
@@ -227,6 +239,9 @@ async def get_equipment_multiplier(
     """
     What the defender's equipment does to this hit, given what the attacker wears or the group of characters
     the attacker belongs to. `Matchup` is the one about who the fighters are whatever they wear.
+
+    Read at every hit from what each fighter wears that counts right now (`engine.worn`): an item a
+    Suppress has shut off is not worn, on either side, for as long as it is.
     """
     rows = EquipResistance.objects.filter(Q(character_id=defender.ball_id) | Q(character__isnull=True)).filter(
         in_season(season_id)
@@ -248,12 +263,13 @@ async def get_equipment_multiplier(
     ]
     if not rules:
         return 1.0
-    worn_groups = [group for entry in defender.equipment for group in entry.get("group_ids", [])]
+    defended_with, attacked_with = worn(defender), worn(attacker)
+    worn_groups = [group for entry in defended_with for group in entry.get("group_ids", [])]
     return resistance_multiplier(
         rules,
         defender.ball_id,
-        [entry["ball_id"] for entry in defender.equipment],
-        [(entry["ball_id"], entry.get("group_ids", [])) for entry in attacker.equipment],
+        [entry["ball_id"] for entry in defended_with],
+        [(entry["ball_id"], entry.get("group_ids", [])) for entry in attacked_with],
         group_sizes(),
         floor=battle_settings.resistance_floor,
         ceiling=battle_settings.resistance_ceiling,
@@ -273,6 +289,15 @@ def current_ball(state: dict, side: str) -> Optional[dict]:
 
 def other_side(side: str) -> str:
     return "p2" if side == "p1" else "p1"
+
+
+def unsuppressed(raw: dict) -> dict:
+    """A fighter of a battle's state with what a Suppress took from it given back; itself when none did."""
+    if "suppressed" not in (raw.get("effects") or {}):
+        return raw
+    fighter = BattleBall.from_dict(raw)
+    release(fighter)
+    return fighter.to_dict()
 
 
 def total_power(balls: list[dict]) -> int:
@@ -315,9 +340,10 @@ def deck_lines(balls: list[dict]) -> str:
             lines.append(
                 f"{b['emoji']} {b['name']} `{bar}` {b['health']}/{b['max_health']}" + (f" {icons}" if icons else "")
             )
-            worn = equipment_line(b.get("equipment") or [])
-            if worn:
-                lines.append(f"-# ┗ {worn}")
+            quiet = shut_off(BattleBall.from_dict(b)) if "suppressed" in (b.get("effects") or {}) else []
+            held = equipment_line(b.get("equipment") or [], quiet)
+            if held:
+                lines.append(f"-# ┗ {held}")
     text = "\n".join(lines)
     # an embed field holds 1024 characters, and a big deck in full gear can get close
     return text if len(text) <= 1024 else text[:1020].rsplit("\n", 1)[0] + "\n…"
@@ -1935,7 +1961,7 @@ class Battle(commands.GroupCog):
             # the permanent matchups, and a season that ended since still counts for this fight
             season = state.get("season")
             # who the fighters are, then what they wear: the two multiply into the one figure the engine takes
-            worn = await get_equipment_multiplier(
+            gear = await get_equipment_multiplier(
                 attacker, defender, battle_settings, season.get("id") if season else None
             )
             seasonal = seasons.matchup_multiplier(season, attacker.ball_id, defender.ball_id)
@@ -1950,15 +1976,15 @@ class Battle(commands.GroupCog):
                 attacker,
                 defender,
                 battle_settings,
-                matchup * worn * seasonal,
+                matchup * gear * seasonal,
                 item_effect,
                 lore=matchup > 1.0,
                 allies=allies,
             )
-            if result.damage and worn != 1.0:
-                hint = "🛡️ Resisted" if worn < 1.0 else "💢 Weak point"
+            if result.damage and gear != 1.0:
+                hint = "🛡️ Resisted" if gear < 1.0 else "💢 Weak point"
                 result = result._replace(
-                    text=f"{result.text}\n-# {hint}: what they wear changed this hit (x{worn:g})."
+                    text=f"{result.text}\n-# {hint}: what they wear changed this hit (x{gear:g})."
                 )
             if result.damage and seasonal != 1.0 and season:
                 result = result._replace(
@@ -2035,6 +2061,10 @@ class Battle(commands.GroupCog):
         Called with the battle's lock held.
         """
         state = session.state
+        # a fighter the battle ends on while suppressed, standing or fallen, has its items back: what is
+        # weighed and kept from here on is the deck as it was built
+        for side in ("p1", "p2"):
+            state[f"{side}_balls"] = [unsuppressed(raw) for raw in side_balls(state, side)]
         loser_side = other_side(winner_side)
         winner_player = session.player1 if winner_side == "p1" else session.player2
         loser_player = session.player2 if winner_side == "p1" else session.player1

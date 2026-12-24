@@ -32,6 +32,7 @@ LUFFY = "Monkey D. Luffy"
 ZORO = "Roronoa Zoro"
 SANJI = "Vinsmoke Sanji"
 WADO = "Wado Ichimonji"
+GOMU = "Gomu Gomu no Mi (Gum Gum)"
 CREW = "Straw Hats"
 NOT_YOURS = "It's not your turn."
 CLOSING = "-# On top of everything above, for battles started while the season runs."
@@ -445,7 +446,7 @@ async def season_ability(w: h.World):
         capacity_of(card),
         ("Sea Stone Grip", "seal", 1.25, 3, 40.0, "{user} grins at {target}."),
     )
-    r.check("its own is kept aside for when the season is over", tuple(card["own_capacity"]), own)
+    r.check("its own is kept aside for when the season is over", tuple(card["own_capacity"]), (*own, "both"))
     r.check(
         "a season ability with no name keeps the name of the character's own Capacity",
         capacity_of(state["p1_balls"][1])[:3],
@@ -683,6 +684,224 @@ async def seal(w: h.World):
     plain = f"Turn 6: **Monkey D. Luffy** unleashes **Stretchy** on **Kaido** for **{hit(310, action=1.5)}**!"
     thrown = (state["log"][-1], state["p2_balls"][0]["capacity_uses"])
     r.check("the Capacity kept for later is thrown for real", thrown, (plain, 1))
+
+
+async def suppress(w: h.World):
+    h.script_random()
+    w.override_settings(health_multiplier=10.0, dodge_chance=0.0)
+    kaido, zoro, luffy, wado = ball("Kaido"), ball(ZORO), ball(LUFFY), ball(WADO)
+    season = await make_season("chains")
+    note = PREFIX + "chains"
+    # everything the engine reads off the blade: worn by the one hit, wielded by the one hitting, and a dodge
+    await bm.EquipResistance.objects.acreate(
+        character=zoro, equipped_item=wado, against_character=kaido, multiplier=0.5, season=season, note=note
+    )
+    await bm.EquipResistance.objects.acreate(
+        character=kaido, against_item=wado, multiplier=0.5, season=season, note=note
+    )
+    await bm.BattleSeasonDodge.objects.acreate(season=season, ball=zoro, equipped_item=wado, chance=45)
+    await bm.BattleSeasonDodge.objects.acreate(season=season, ball=zoro, chance=10)
+    await buff("Kaido", "suppress", 1, chance=100, turns=2)
+    s = await w.cog.get_settings()
+    down, up = await tier(w, "Kaido", ZORO), await tier(w, ZORO, "Kaido")
+    resisted = "-# 🛡️ Resisted: what they wear changed this hit (x0.5)."
+
+    def dodging(card: dict) -> float:
+        return round(engine.dodge_chance(engine.BattleBall.from_dict(card), s), 2)
+
+    async def strike(fight: h.Fight, n: int) -> tuple[int, bool]:
+        """A plain attack by that player: the damage dealt, and whether the log speaks of a resistance."""
+        side = "p2" if n == fight.a else "p1"
+        before = await fight.state()
+        await fight.act(n, "attack")
+        after = await fight.state()
+        line = next(text for text in reversed(after["log"]) if text.startswith("Turn "))
+        return hp(before, side) - hp(after, side), resisted in line
+
+    # -- both slots, from the Buff: the whole life of the status --
+    fight = await w.fight(171, 172, ["Kaido"], [(ZORO, [WADO, GOMU])])
+    state = await fight.state()
+    built = state["p2_balls"][0]
+    might = state["p1_balls"][0]["attack"]
+    full, own = stats(built), (built["base_attack"], built["base_health"])
+    r.ok("Zoro fights with a blade and a fruit, each adding to his own", full[0] > own[0] and full[1] > own[1], full)
+    held = {entry["slot"]: entry for entry in built["equipment"]}
+    r.check(
+        "as the fight begins, the blade is given the points of dodge that hang on it, the fruit none",
+        (held["weapon"].get("dodge"), held["fruit"].get("dodge"), built["dodge_bonus"], dodging(built)),
+        (45, None, 0.55, 0.55),
+    )
+    r.check("Kaido's hit on Zoro holding the blade is halved", await strike(fight, 171), (hit(might, down, 0.5), True))
+    r.check("and Zoro's blade is halved on Kaido", await strike(fight, 172), (hit(full[0], up, 0.5), True))
+    before = await fight.state()
+    await fight.act(171, "capacity")
+    state = await fight.state()
+    card = state["p2_balls"][0]
+    thrown = hit(might, down, 0.5, 1 + MARK)
+    told = (
+        f"Turn 3: **Kaido** unleashes **Strongest creature** on **Roronoa Zoro** for **{thrown}**!\n"
+        f"-# ⛓️ Roronoa Zoro's **{WADO}** and **{GOMU}** are shut off for **2 turns**.\n{resisted}"
+    )
+    r.check("the Suppress hits Zoro as he stood, blade in hand, then says what it shut off", state["log"][-1], told)
+    aside = hp(before, "p2") - thrown - own[1]
+    r.ok("he had more health left than he has of his own", aside > 0, aside)
+    r.check("his attack and max health are his own, and his health fits under it", stats(card), own)
+    r.check("the health above it is set aside, not lost", card["health"], own[1])
+    r.check(
+        "the status says which slots, for how long, and what it took to the point",
+        card["effects"],
+        {
+            "suppressed": {
+                "turns": 2,
+                "value": 0.0,
+                "slots": ["fruit", "weapon"],
+                "attack": full[0] - own[0],
+                "max_health": full[1] - own[1],
+                "health": aside,
+            }
+        },
+    )
+    r.check("what he wears has not moved in the state", card["equipment"], built["equipment"])
+    r.check("the dodge that needed the blade is gone, the one that needs nothing stays", dodging(card), 0.1)
+    text = fight.board.text()
+    struck = [f"{entry['name']} ({entry['percent']}%)~~ ⛓️" in text for entry in built["equipment"]]
+    r.ok("the board shows the chain with its turns, and both items struck through", "⛓️2" in text and all(struck), text)
+    r.check(
+        "Zoro hits with his own attack, and a blade he cannot use is resisted by nobody",
+        await strike(fight, 172),
+        (hit(own[0], up), False),
+    )
+    r.check("one of his turns is gone", effects(await fight.state(), "p2")["suppressed"]["turns"], 1)
+    r.check("Kaido's hit is whole: the blade is not worn", await strike(fight, 171), (hit(might, down), False))
+    before = await fight.state()
+    r.check("Zoro's second turn is played without his items too", await strike(fight, 172), (hit(own[0], up), False))
+    state = await fight.state()
+    card = state["p2_balls"][0]
+    back = f"⛓️ **Roronoa Zoro**'s **{WADO}** and **{GOMU}** are back."
+    r.check("and ends the Suppress, which the log says", state["log"][-1], back)
+    r.check(
+        "attack and max health are back to the point, with the health that was set aside",
+        (stats(card), card["health"], card["effects"]),
+        (full, hp(before, "p2") + aside, {}),
+    )
+    r.check("and so is his dodge", dodging(card), 0.55)
+    text = fight.board.text()
+    cleared = "~~" not in text and not any(f"⛓️{left}" in text for left in (1, 2))
+    r.ok("the board shows neither the chain next to him nor a strike any more", cleared, text)
+    r.check("Kaido's hit is halved again", await strike(fight, 171), (hit(might, down, 0.5), True))
+    r.check("and so is Zoro's blade, at his full attack", await strike(fight, 172), (hit(full[0], up, 0.5), True))
+    i = await w.cmd(171, "info", character=kaido)
+    told = next(value for name, value in fields_of(i.sent[0].embed).items() if name.startswith("Capacity:"))
+    does = f"An attack at **x{abilities.number(1 + MARK)}** that shuts off the opponent's devil fruit and weapon"
+    r.ok("/battle info tells the ability with what it shuts off", told.startswith(f"{does} for **2 turns**."), told)
+    await w.close_everything()
+
+    # -- the weapon alone, against somebody who holds none --
+    row = await buff("Kaido", "suppress", 1, chance=100, turns=3, slots="weapon")
+    r.ok("the list of the panel says which slot", row.capacity_summary.endswith("opponent's weapon for 3 turns"), "")
+    fight = await w.fight(173, 174, ["Kaido"], [LUFFY])
+    await fight.act(173, "capacity")
+    state = await fight.state()
+    told = (
+        "Turn 1: **Kaido** unleashes **Strongest creature** on **Monkey D. Luffy** for "
+        f"**{hit(might, action=1 + MARK)}**!\n"
+        "-# ⛓️ Monkey D. Luffy holds no weapon: there was nothing to suppress."
+    )
+    r.check(
+        "a fighter with nothing in the slot: the hit lands, and the log says why nothing follows",
+        state["log"][-1],
+        told,
+    )
+    r.check(
+        "no status is left on it", (effects(state, "p2"), 3010 - hp(state, "p2")), ({}, hit(might, action=1 + MARK))
+    )
+    await w.close_everything()
+
+    # -- the fruit alone, from an ability of the season, on a battle that ends before it lifts --
+    await bm.BattleSeasonAbility.objects.acreate(
+        season=season, ball=luffy, name="Sea Stone Net", effect="suppress", value=1, turns=3, chance=100, slots="fruit"
+    )
+    fight = await w.fight(175, 176, [LUFFY], [(ZORO, [WADO, GOMU])])
+    state = await fight.state()
+    caster = state["p1_balls"][0]
+    r.check(
+        "the season's ability comes with its slot, the fighter's own kept aside with its own",
+        (capacity_of(caster)[:4], caster["capacity_slots"], caster["own_capacity"][-1]),
+        (("Sea Stone Net", "suppress", 1.0, 3), "fruit", "both"),
+    )
+    older = engine.BattleBall.from_dict({**caster, "own_capacity": caster["own_capacity"][:6]})
+    seasons._settle_ability(older, None)
+    r.check(
+        "a deck built before Suppress, six values aside, gets its own ability back whole",
+        (older.capacity_effect, older.capacity_slots, older.own_capacity),
+        (caster["own_capacity"][1], "both", []),
+    )
+    await fight.act(175, "capacity")
+    state = await fight.state()
+    card = state["p2_balls"][0]
+    blade = next(entry for entry in card["equipment"] if entry["slot"] == "weapon")
+    armed = (
+        own[0] + h.loadout.contribution(blade["attack"], blade["percent"]),
+        own[1] + h.loadout.contribution(blade["health"], blade["percent"]),
+    )
+    r.check(
+        "only the fruit is named",
+        state["log"][-1].split("\n")[-1],
+        f"-# ⛓️ Roronoa Zoro's **{GOMU}** is shut off for **3 turns**.",
+    )
+    r.check(
+        "he keeps what the blade gives, and loses the rest",
+        (stats(card), card["effects"]["suppressed"]["slots"]),
+        (armed, ["fruit"]),
+    )
+    r.check("the blade still counts for his dodge", dodging(card), 0.55)
+    text = fight.board.text()
+    r.ok(
+        "the board strikes the fruit alone",
+        text.count("~~ ⛓️") == 1 and f"{GOMU} ({held['fruit']['percent']}%)~~" in text,
+        text,
+    )
+    i = await w.cmd(175, "info", character=luffy)
+    told = fields_of(i.sent[0].embed).get(f"Season: {season.name}") or ""
+    line = (
+        "- Its Capacity this season, in place of its own: **Sea Stone Net**: an attack at **x1** that shuts off "
+        "the opponent's devil fruit for **3 turns**."
+    )
+    r.ok("/battle info tells the season's ability with its slot", line in told, told)
+    await fight.act(176, "forfeit")
+    session = await fight.session()
+    card = session.state["p2_balls"][0]
+    r.check(
+        "a battle that ends on a suppressed fighter keeps its deck as it was built",
+        (session.status, stats(card), "suppressed" in card["effects"]),
+        ("finished", full, False),
+    )
+    await w.close_everything()
+
+    # -- the same two rules written for a kind of item --
+    kinds = held["weapon"]["group_ids"]
+    if not kinds:
+        r.note(f"{WADO} belongs to no group in this database: the rules about a kind of item are not replayed")
+        return
+    await bm.EquipResistance.objects.filter(note=note).adelete()
+    await bm.BattleSeasonAbility.objects.filter(season=season).adelete()
+    await bm.EquipResistance.objects.acreate(
+        character=zoro, equipped_group_id=kinds[0], against_character=kaido, multiplier=0.5, season=season, note=note
+    )
+    await bm.EquipResistance.objects.acreate(
+        character=kaido, against_group_id=kinds[0], multiplier=0.5, season=season, note=note
+    )
+    fight = await w.fight(177, 178, ["Kaido"], [(ZORO, [WADO])])
+    wielding = (await fight.state())["p2_balls"][0]["attack"]
+    r.check(
+        "wearing a blade of that kind, Zoro takes half from Kaido",
+        await strike(fight, 177),
+        (hit(might, down, 0.5), True),
+    )
+    r.check("and a blade of that kind is halved on Kaido", await strike(fight, 178), (hit(wielding, up, 0.5), True))
+    await fight.act(177, "capacity")
+    r.check("shut off, it is no blade of any kind in his hand", await strike(fight, 178), (hit(own[0], up), False))
+    r.check("nor one he wears", await strike(fight, 177), (hit(might, down), False))
 
 
 async def burn(w: h.World):
@@ -1166,7 +1385,7 @@ async def dodge_with_item(w: h.World):
 
 def catalogue():
     keys = [ability.key for ability in abilities.CATALOGUE]
-    r.check("the catalogue holds thirty abilities, each under a key of its own", (len(keys), len(set(keys))), (30, 30))
+    r.check("the catalogue holds 31 abilities, each under a key of its own", (len(keys), len(set(keys))), (31, 31))
     r.check("the panel offers exactly those", [key for key, _ in abilities.CHOICES], keys)
     told = {key: abilities.describe(key, 7, 2, 50) for key in keys}
     filled = all(text and "{" not in text for text in told.values())
@@ -1195,6 +1414,7 @@ async def main(w: h.World):
         ("an equip resistance of a season", seasonal_resistance),
         ("a stun takes the opponent's next turn", stun),
         ("a seal closes the opponent's Capacity", seal),
+        ("a suppress shuts off what the opponent wears", suppress),
         ("a burn at the end of each of the victim's turns", burn),
         ("a fighter killed by its burn", burnt_out),
         ("a rally reaches the crewmate behind", rally),

@@ -28,6 +28,7 @@ from dataclasses import dataclass
 
 from bd_models.models import groups
 
+from .. import abilities
 from ..models import (
     BattleSeason,
     BattleSeasonAbility,
@@ -153,6 +154,7 @@ async def snapshot(season: BattleSeason) -> dict:
                 "turns": row.turns,
                 "chance": row.chance,
                 "message": row.message,
+                "slots": row.slots,
             }
             async for row in season_abilities
         },
@@ -211,6 +213,24 @@ def dodge_bonus(season: dict | None, ball_id: int, worn_ids: set[int] | None = N
         and (row.get("equipped_item_id") is None or row["equipped_item_id"] in worn)
     )
     return points / 100
+
+
+def item_dodges(raw: dict, season: dict | None, dodge: float) -> None:
+    """
+    Write on each item of a fighter the points of dodge that hang on it this season: what the fighter
+    would lose without it. The dodge of a fighter is settled once, as the fight begins, and this is what
+    lets a turn take back the share of an item a Suppress has shut off (`engine.dodge_chance`) without
+    reading the season again. An item nothing hangs on carries no figure.
+    """
+    equipment = raw.get("equipment") or []
+    worn = {entry["ball_id"] for entry in equipment}
+    for entry in equipment:
+        without = dodge_bonus(season, raw["ball_id"], worn - {entry["ball_id"]}) if dodge else 0.0
+        points = round((dodge - without) * 100)
+        if points > 0:
+            entry["dodge"] = points
+        else:
+            entry.pop("dodge", None)
 
 
 def synergy_percent(season: dict | None, ball_id: int, deck_ball_ids: set[int]) -> int:
@@ -279,7 +299,9 @@ def _settle_ability(fighter: BattleBall, ability: dict | None) -> None:
             fighter.capacity_turns,
             fighter.capacity_chance,
             fighter.capacity_message,
-        ) = fighter.own_capacity
+        ) = fighter.own_capacity[:6]
+        # a deck built before Suppress kept six values aside: its own ability then had no slots to speak of
+        fighter.capacity_slots = (list(fighter.own_capacity[6:]) or [abilities.SUPPRESS_BOTH])[0]
         fighter.own_capacity = []
     if not ability:
         return
@@ -290,6 +312,7 @@ def _settle_ability(fighter: BattleBall, ability: dict | None) -> None:
         fighter.capacity_turns,
         fighter.capacity_chance,
         fighter.capacity_message,
+        fighter.capacity_slots,
     ]
     fighter.capacity_name = ability.get("name") or fighter.capacity_name
     fighter.capacity_effect = ability.get("effect", "")
@@ -297,6 +320,7 @@ def _settle_ability(fighter: BattleBall, ability: dict | None) -> None:
     fighter.capacity_turns = ability.get("turns", 0)
     fighter.capacity_chance = ability.get("chance", 100.0)
     fighter.capacity_message = ability.get("message", "")
+    fighter.capacity_slots = ability.get("slots") or abilities.SUPPRESS_BOTH
 
 
 def item_bonus(season: dict | None, ball_id: int) -> int:
@@ -414,6 +438,7 @@ def enter(state: dict, season: dict | None, health_multiplier: float, full_set_p
             moved = [settle_item(entry, season, health_multiplier) for entry in raw.get("equipment") or []]
             worn = {entry["ball_id"] for entry in raw.get("equipment") or []}
             dodge = dodge_bonus(season, raw["ball_id"], worn)
+            item_dodges(raw, season, dodge)
             synergy = synergy_percent(season, raw["ball_id"], deck)
             ability = season_abilities.get(str(raw["ball_id"]))
             untouched = (
