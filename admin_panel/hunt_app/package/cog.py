@@ -7,6 +7,7 @@ The database, not the button, is what stops the same stone being claimed twice.
 """
 
 import logging
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import discord
@@ -23,7 +24,7 @@ from ballsdex.core.discord import View
 from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils.broadcast import announce_to_spawn_channels
 from bd_models.models import BallInstance, Player
-from hunt_app import handin
+from hunt_app import handin, headstart
 from hunt_app.models import Hunt, HuntCompletion, Poneglyph, PoneglyphClaim
 from hunt_app.rewards import split_reward
 from settings.models import settings
@@ -138,9 +139,12 @@ class PoneglyphView(discord.ui.View):
         self.held = False
         self.surfaced = True
         self.closed = False
+        # set while this player is still in the wait of someone who claimed in the previous hunt
+        self.waiting: tuple[datetime, Hunt] | None = None
 
     async def load(self):
         now = timezone.now()
+        self.waiting = await sync_to_async(headstart.held_back)(self.hunt, self.player, now)
         self.surfaced = self.poneglyph.has_surfaced(now)
         self.closed = self.poneglyph.has_closed(now)
         self.held = self.poneglyph.pk in await stones_held(self.hunt, self.player, self.crew)
@@ -204,12 +208,27 @@ class PoneglyphView(discord.ui.View):
             )
         else:
             embed.add_field(name="Bring these", value="Nothing has been set for this stone yet.", inline=False)
+        if self.waiting and not self.held and not self.closed:
+            # said here because this message is only ever shown to the player it is about: the
+            # hunt itself, which everybody in the channel reads, says nothing of who is waiting
+            until, previous = self.waiting
+            embed.add_field(
+                name="Head start for the others",
+                value=f"You claimed a stone in **{previous.name}**, so you can hand a set in for this hunt "
+                f"{discord.utils.format_dt(until, style='R')}.",
+                inline=False,
+            )
         if url := media_url(self.hunt.poneglyph_image):
             embed.set_thumbnail(url=url)
         return embed
 
     @discord.ui.button(label="Hand the set in", style=discord.ButtonStyle.success)
     async def hand_in(self, interaction: discord.Interaction["BallsDexBot"], button: discord.ui.Button):
+        # before any copy is listed or chosen: there is no point in asking which cards go for a
+        # hand-in that is about to be refused. `handin.take` asks again, and is what decides
+        if waiting := await sync_to_async(headstart.held_back)(self.hunt, self.player):
+            await interaction.response.send_message(headstart.refusal(*waiting), ephemeral=True)
+            return
         try:
             # read now rather than when the stone was opened: the copies named in the question
             # below are the very ones that go, so they have to be the ones held at this moment
