@@ -37,9 +37,10 @@ class CrewAdmin(admin.ModelAdmin):
 
     save_on_top = True
     inlines = [CrewMembershipInline]
+    autocomplete_fields = ("ship",)
     readonly_fields = ("flag_preview", "created_at")
     fieldsets = [
-        (None, {"fields": ["name", "emoji", "description", "enabled", "position"]}),
+        (None, {"fields": ["name", "emoji", "description", "ship", "enabled", "position"]}),
         (
             "Discord role",
             {
@@ -59,7 +60,7 @@ class CrewAdmin(admin.ModelAdmin):
             },
         ),
     ]
-    list_display = ("name", "emoji", "enabled", "member_count", "role_id", "position")
+    list_display = ("name", "emoji", "ship", "enabled", "member_count", "role_id", "position")
     list_editable = ("enabled", "position")
     list_filter = ("enabled",)
     search_fields = ("name", "description")

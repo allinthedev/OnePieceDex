@@ -1,0 +1,60 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<title>OPDex Wrapped {{ year }}</title>
+<link rel="preload" href="{% static 'wrapped_app/fonts/dela-gothic-one-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="{% static 'wrapped_app/fonts/bricolage-grotesque-latin.woff2' %}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{% static 'wrapped_app/wrapped.css' %}">
+</head>
+<body>
+
+{# icon set drawn for this page #}
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="ic-fruit" viewBox="0 0 48 48"><path d="M24 14c-9 0-16 6.500-16 15.500S15 45 24 45s16-6.500 16-15.500S33 14 24 14Zm0 8a7.500 7.500 0 1 1 0 15 5 5 0 1 1 0-10 2.500 2.500 0 1 1 0 5v-2.600a.6.6 0 1 0 0-.400 2.400 2.400 0 1 0 0 5.500 5 5 0 1 0 0-10Z"/><path d="M23 14c-1-5 1-9 6-11l2 3c-3 1-4.500 4-4 8ZM30 9c4-4 9-3 11 0-3 3-8 3-11 0Z"/></symbol>
+  <symbol id="ic-character" viewBox="0 0 48 48"><circle cx="24" cy="15" r="10"/><path d="M5 45c0-11 8-17 19-17s19 6 19 17Z"/></symbol>
+  <symbol id="ic-ship" viewBox="0 0 48 48"><path d="M3 31h42c-2 8-8 13-16 13H17C10 44 5 39 3 31Z"/><path d="M22 3h3v26h-3z"/><path d="M27 6c8 3 13 10 14 21H27ZM20 9C13 12 9 18 8 27h12Z"/></symbol>
+  <symbol id="ic-weapon" viewBox="0 0 48 48"><path d="M40 3 45 8 20 33l-5-5Z"/><path d="m9 25 14 14-3.500 3.500L15 38l-8 8-5-5 8-8-4.500-4.500Z"/></symbol>
+  <symbol id="ic-compass" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44"/><path d="M50 12 58 42 88 50 58 58 50 88 42 58 12 50 42 42Z"/><circle cx="50" cy="50" r="5"/></symbol>
+</svg>
+
+<div id="app">
+  <button class="side prev" aria-label="Previous screen"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg></button>
+  <main class="stage" id="stage" data-theme="sail" tabindex="0" aria-roledescription="story" aria-label="OPDex Wrapped {{ year }}">
+    <div id="screens"></div>
+
+    <div class="sea" aria-hidden="true">
+      <svg class="wv w1" viewBox="0 0 400 40" preserveAspectRatio="none"><path d="M0 10Q25 26 50 10Q75 26 100 10Q125 26 150 10Q175 26 200 10Q225 26 250 10Q275 26 300 10Q325 26 350 10Q375 26 400 10V40H0Z"/></svg>
+      <div class="ship"><svg viewBox="0 0 80 64"><path class="sail" d="M40 6c13 5 21 15 23 30H40ZM36 12C25 16 18 24 16 36h20ZM40 2l12 4-12 4Z"/><path class="hull" d="M37 4h3v38h-3zM6 40h68c-3 12-12 20-26 20H32C19 60 10 52 6 40Z"/></svg></div>
+      <svg class="wv w2" viewBox="0 0 400 40" preserveAspectRatio="none"><path d="M0 10Q20 26 40 10Q60 26 80 10Q100 26 120 10Q140 26 160 10Q180 26 200 10Q220 26 240 10Q260 26 280 10Q300 26 320 10Q340 26 360 10Q380 26 400 10V40H0Z"/></svg>
+      <svg class="wv w3" viewBox="0 0 400 40" preserveAspectRatio="none"><path d="M0 12Q25 30 50 12Q75 30 100 12Q125 30 150 12Q175 30 200 12Q225 30 250 12Q275 30 300 12Q325 30 350 12Q375 30 400 12V40H0Z"/></svg>
+    </div>
+
+    <div class="curtain" id="curtain" aria-hidden="true">
+      <svg viewBox="0 0 100 124" preserveAspectRatio="none"><path d="M0 8Q6.250 0 12.500 8T25 8T37.500 8T50 8T62.500 8T75 8T87.500 8T100 8V116Q93.750 124 87.500 116T75 116T62.500 116T50 116T37.500 116T25 116T12.500 116T0 116Z"/></svg>
+      <div><small></small><strong></strong></div>
+    </div>
+
+    <header class="hud">
+      <div class="bars" id="bars"></div>
+      <div class="hudrow"><span id="chname"></span><span class="ct" id="count"></span>
+        <button id="soundbtn" data-nonav aria-label="Music on or off" aria-pressed="true"><svg class="on" viewBox="0 0 12 12"><path d="M1 4h2.500L7 1v10L3.500 8H1zM8.500 3.500a3.500 3.500 0 0 1 0 5v-1.400a2 2 0 0 0 0-2.200z"/></svg><svg class="off" viewBox="0 0 12 12"><path d="M1 4h2.500L7 1v10L3.500 8H1zM8 4.300l.900-.900L10 4.500l1.100-1.100.900.900L10.900 5.400 12 6.500l-.900.900L10 6.300 8.900 7.400 8 6.500l1.100-1.100z"/></svg></button>
+        <button id="pausebtn" data-nonav aria-label="Pause or resume"><svg class="ico-pause" viewBox="0 0 12 12"><path d="M2 1h3v10H2zM7 1h3v10H7z"/></svg><svg class="ico-play" viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z"/></svg></button>
+      </div>
+    </header>
+    <div class="toast" id="toast" role="status"></div>
+    <div class="hint">Paused. Release or press space to keep sailing.</div>
+    <div class="grain" aria-hidden="true"></div>
+  </main>
+  <button class="side next" aria-label="Next screen"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="m9 4 8 8-8 8"/></svg></button>
+  <p class="keys">Arrow keys to move, space to pause, hold a click to freeze the page</p>
+</div>
+<noscript><p style="position:fixed;inset:0;display:grid;place-items:center;padding:2em;text-align:center;color:#F6EFE0;background:#060A22">This page needs JavaScript to tell your year.</p></noscript>
+
+{{ page|json_script:"wrapped-data" }}
+<script src="{% static 'wrapped_app/wrapped.js' %}" defer></script>
+</body>
+</html>
