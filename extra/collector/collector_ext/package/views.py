@@ -121,9 +121,12 @@ def load_tier_states(player_id: int, tiers: list[CollectorTier]) -> list[TierSta
 
 
 class ClaimTierButton(Button["CollectorClaimView"]):
-    def __init__(self, state: TierState):
+    def __init__(self, state: TierState, *, watching: bool = False):
         level = state.tier.level
-        if state.claimed:
+        if watching:
+            # somebody else's progress: there is nothing to press, the button only says why
+            style, label = discord.ButtonStyle.secondary, "Only they can claim it"
+        elif state.claimed:
             style, label = discord.ButtonStyle.secondary, "Already claimed"
         elif not state.available:
             style, label = discord.ButtonStyle.secondary, "Not available yet"
@@ -132,7 +135,10 @@ class ClaimTierButton(Button["CollectorClaimView"]):
             style = discord.ButtonStyle.success if not state.missing else discord.ButtonStyle.primary
             label = f"Claim {level.name}"
         super().__init__(
-            style=style, label=label, emoji=level.emoji or None, disabled=state.claimed or not state.available
+            style=style,
+            label=label,
+            emoji=level.emoji or None,
+            disabled=watching or state.claimed or not state.available,
         )
 
     async def callback(self, interaction: Interaction):
@@ -184,12 +190,24 @@ class JumpModal(Modal, title="Go to a recipe"):
 class CollectorClaimView(LayoutView):
     """
     Shows one recipe per page, a tier of a collector with the player's progress on it, and a button to claim it.
+
+    `watched` is the name of the player when somebody else is looking at their progress. The menu then only
+    shows: it words every line about that player, its button is greyed out and `claim` refuses.
     """
 
-    def __init__(self, bot: "BallsDexBot", player: Player, pages: list[RecipePage], *, index: int = 0):
+    def __init__(
+        self,
+        bot: "BallsDexBot",
+        player: Player,
+        pages: list[RecipePage],
+        *,
+        index: int = 0,
+        watched: str | None = None,
+    ):
         super().__init__(timeout=300)
         self.bot = bot
         self.player = player
+        self.watched = watched
         self.pages = pages
         self.index = index
         self.message: discord.Message | None = None
@@ -223,6 +241,7 @@ class CollectorClaimView(LayoutView):
         emoji = self.bot.get_emoji(ball.emoji_id) if ball else None
         container = Container(
             TextDisplay(f"# {f'{emoji} ' if emoji else ''}{page.collector.name}"),
+            *([TextDisplay(f"-# \N{EYES} {self.watched}'s progress, not yours")] if self.watched else []),
             Separator(),
             TextDisplay(self._describe(page.state)),
             accent_colour=settings.embed_colour,
@@ -236,22 +255,35 @@ class CollectorClaimView(LayoutView):
                     PageButton("▶", 1, self.index >= len(self.pages) - 1),
                 )
             )
-        container.add_item(ActionRow(ClaimTierButton(page.state)))
+        container.add_item(ActionRow(ClaimTierButton(page.state, watching=self.watched is not None)))
         self.add_item(container)
 
     def _describe(self, state: TierState) -> str:
         level = state.tier.level
         title = f"## {f'{level.emoji} ' if level.emoji else ''}{level.name}"
+        who = self.watched
         if state.claimed:
+            if who:
+                return f"{title}\n\N{WHITE HEAVY CHECK MARK} {who} already has this collector card"
             return f"{title}\n\N{WHITE HEAVY CHECK MARK} Already claimed"
         if not state.available:
             return f"{title}\n\N{LOCK} Not available yet"
 
         lines = [title]
         if not state.statuses:
-            lines.append("No requirement, it's free to claim!")
+            lines.append(
+                f"No requirement, {who} can claim it themselves for free!"
+                if who
+                else "No requirement, it's free to claim!"
+            )
         elif state.missing:
-            lines.append(f"Missing {len(state.missing)} of {len(state.statuses)} requirements:")
+            lines.append(
+                f"{who} is missing {len(state.missing)} of {len(state.statuses)} requirements:"
+                if who
+                else f"Missing {len(state.missing)} of {len(state.statuses)} requirements:"
+            )
+        elif who:
+            lines.append(f"\N{SPARKLES} {who} meets every requirement, they can claim it themselves!")
         else:
             lines.append("\N{SPARKLES} You meet every requirement, you can claim it!")
 
@@ -280,6 +312,13 @@ class CollectorClaimView(LayoutView):
         assert state
         tier = state.tier
         tier_name = f"**{page.collector.name}** ({tier.level.name})"
+
+        if self.watched:
+            # the button is greyed out, this is for a click that got through anyway
+            await interaction.response.send_message(
+                f"This is {self.watched}'s progress on {tier_name}, only they can claim it.", ephemeral=True
+            )
+            return
 
         if state.missing:
             # tell exactly what is missing, the list above may be outdated

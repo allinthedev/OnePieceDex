@@ -8,13 +8,14 @@ from collector_app.models import CollectorInstance, CollectorRequirement, Collec
 from discord import app_commands
 from discord.ext import commands, tasks
 from discord.ui import Separator, TextDisplay
-from discord.utils import format_dt
+from discord.utils import escape_markdown, format_dt
 from django.db.models import Prefetch
 
 from ballsdex.core.discord import Container, LayoutView
 from ballsdex.core.utils.menus import Menu, TextFormatter, TextSource
 from ballsdex.core.utils.menus.old import FieldPageSource, Pages
 from ballsdex.core.utils.transformers import BallGroupTransform
+from ballsdex.core.utils.utils import inventory_privacy, is_staff
 from bd_models.models import BallGroup, Player
 from bd_models.signals import ownership_changed
 from settings.models import settings
@@ -77,9 +78,10 @@ class Collector(commands.GroupCog):
         tier: CollectorTierLevelTransform | None = None,
         show: app_commands.Choice[str] | None = None,
         group: BallGroupTransform | None = None,
+        user: discord.User | None = None,
     ):
         """
-        Claim a collector card.
+        Claim a collector card, or see what another player is still missing for one.
 
         Parameters
         ----------
@@ -91,10 +93,25 @@ class Collector(commands.GroupCog):
             When browsing, show the recipes you can claim right now or all of them.
         group: BallGroup
             When browsing, only the collectors of this group. Shows all of them unless `show` says otherwise.
+        user: discord.User
+            Look at this player's progress instead of yours. Nothing is claimed, for them or for you.
         """
         await interaction.response.defer(thinking=True)
-        player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        # naming oneself is the plain command
+        watched = user if user is not None and user.id != interaction.user.id else None
+        if watched is not None:
+            # looking only: the player whose progress is shown is read, never created nor changed
+            player = await self._watched_player(interaction, watched)
+            if player is None:
+                return
+            whose = escape_markdown(watched.display_name)
+        else:
+            player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+            whose = ""
         only_ready = show is None or show.value == "ready"
+        if watched is not None and show is None:
+            # somebody looking at a friend's recipes wants to see what the friend is missing
+            only_ready = False
         if tier is not None:
             # asking for one kind is browsing it: "ready to claim" would almost always come back empty
             only_ready = False
@@ -129,6 +146,11 @@ class Collector(commands.GroupCog):
                 among = f" in {group.name}" if group is not None else ""
                 if tier is not None:
                     text = f"No {tier.name} recipe is running{among} right now."
+                elif only_ready and watched is not None:
+                    text = (
+                        f"{whose} can't claim any collector card{among} right now. Use `show: Every recipe` to "
+                        "see them all and what they're missing."
+                    )
                 elif only_ready:
                     text = (
                         f"You can't claim any collector card{among} right now. Use `show: Every recipe` to see "
@@ -141,10 +163,43 @@ class Collector(commands.GroupCog):
                 await interaction.followup.send(text, ephemeral=True)
                 return
 
-        view = CollectorClaimView(self.bot, player, pages, index=index)
+        view = CollectorClaimView(self.bot, player, pages, index=index, watched=whose or None)
         view.restrict_author(interaction.user.id)
         await view.refresh()
         view.message = await interaction.followup.send(view=view, wait=True)
+
+    async def _watched_player(
+        self, interaction: discord.Interaction["BallsDexBot"], user: discord.User | discord.Member
+    ) -> Player | None:
+        """
+        The player whose collector progress somebody else asked to see, or None once the caller was told why
+        they can't see it. The same rules as the commands showing somebody else's inventory.
+        """
+        if user.bot:
+            await interaction.followup.send("Bots don't claim collector cards.", ephemeral=True)
+            return None
+        try:
+            player = await Player.objects.aget(discord_id=user.id)
+        except Player.DoesNotExist:
+            await interaction.followup.send(
+                f"{user.display_name} doesn't have any {settings.plural_collectible_name} yet.", ephemeral=True
+            )
+            return None
+        staff = await is_staff(interaction)
+        if user.id in self.bot.blacklist and not staff:
+            await interaction.followup.send(
+                "You cannot view the collector progress of a blacklisted user.", ephemeral=True
+            )
+            return None
+        if await inventory_privacy(self.bot, interaction, player, user) is False:
+            return None
+        caller, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
+        if await player.is_blocked(caller) and not staff:
+            await interaction.followup.send(
+                "You cannot view the collector progress of a user that has you blocked.", ephemeral=True
+            )
+            return None
+        return player
 
     async def _browse_pages(
         self,
