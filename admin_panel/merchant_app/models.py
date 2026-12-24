@@ -145,6 +145,7 @@ class MerchantItem(models.Model):
         TREASURE = "treasure", "A treasure"
         BOOST = "boost", "A boost for the whole server"
         PACK = "pack", "A random treasure wearing a special"
+        BUNDLE = "bundle", "Several treasures sold together"
 
     name = models.CharField(unique=True, max_length=64)
     kind = models.CharField(
@@ -153,7 +154,7 @@ class MerchantItem(models.Model):
         default=Kind.TREASURE,
         help_text="What the player walks away with. A boost needs no treasure and makes no card. A random "
         "pack names no treasure either: it draws one in the rarity range below and hands it over wearing the "
-        "special.",
+        "special. A bundle hands over every treasure of its list in one purchase, at the one price below.",
     )
     prize = models.PositiveIntegerField(null=True, blank=True)
     start_date = models.DateTimeField(
@@ -171,9 +172,18 @@ class MerchantItem(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         help_text="The special the card is sold with. Optional for a treasure, required for a random pack: "
-        "every treasure that comes out of the pack is guaranteed to wear it.",
+        "every treasure that comes out of the pack is guaranteed to wear it. Optional for a bundle: when set, "
+        "every treasure of the bundle wears it.",
     )
     special_id: int | None
+    bundle_balls = models.ManyToManyField(
+        Ball,
+        blank=True,
+        related_name="merchant_bundles",
+        verbose_name="bundle: treasures",
+        help_text="Bundle only. The treasures one purchase hands over, all of them, one card each. At least two. "
+        "The price, the stock and the limit per player above count bundles, not cards.",
+    )
     pack_min_rarity = models.FloatField(
         null=True,
         blank=True,
@@ -224,7 +234,8 @@ class MerchantItem(models.Model):
         null=True,
         blank=True,
         help_text="How many of this item can still be bought, all players combined. It goes down with every "
-        "purchase and the item can't be bought anymore once it reaches 0. Leave empty for an unlimited stock.",
+        "purchase and the item can't be bought anymore once it reaches 0. Leave empty for an unlimited stock. "
+        "A bundle counts as one, however many treasures it holds.",
     )
     per_player_limit = models.PositiveIntegerField(
         null=True,
@@ -250,6 +261,34 @@ class MerchantItem(models.Model):
     @property
     def is_pack(self) -> bool:
         return self.kind == self.Kind.PACK
+
+    @property
+    def is_bundle(self) -> bool:
+        return self.kind == self.Kind.BUNDLE
+
+    @property
+    def sold_in_bulk(self) -> bool:
+        """Whether a player may buy several at once: packs and boosts. A treasure or a bundle goes one at a time."""
+        return self.kind in (self.Kind.PACK, self.Kind.BOOST)
+
+    def bundle_ball_ids(self) -> list[int]:
+        """The treasures a bundle hands over, in the order the shop names them. One query."""
+        return list(self.bundle_balls.order_by("country", "pk").values_list("pk", flat=True))
+
+    def _bundle_size(self) -> int | None:
+        """
+        How many treasures the bundle list holds, or None when nothing can tell yet.
+
+        The list is a table of its own, written after the item: a form that is being validated says what it is
+        about to save through `_pending_bundle_size`, a saved item is counted, and an item that has never been
+        saved has no list to count.
+        """
+        pending = getattr(self, "_pending_bundle_size", None)
+        if pending is not None:
+            return pending
+        if self.pk is None:
+            return None
+        return self.bundle_balls.count()
 
     def pack_pool(self) -> "models.QuerySet[Ball]":
         """
@@ -352,13 +391,26 @@ class MerchantItem(models.Model):
                     "The maximum is below the minimum, so no treasure can ever come out. The minimum is the "
                     "smaller number: the rare end of the range."
                 )
+        elif self.kind == self.Kind.BUNDLE:
+            if self.ball_id is not None:
+                errors["ball"] = "A bundle names its treasures in the bundle list. Leave this empty."
+            if self.boost_id is not None:
+                errors["boost"] = "Only an item of kind boost sells a boost. Leave this empty."
+            size = self._bundle_size()
+            if size is not None and size < 2:
+                errors["bundle_balls"] = (
+                    "A bundle has to hold at least two treasures. To sell a single one, make the item a treasure."
+                )
         else:
             if self.ball_id is None:
                 errors["ball"] = "An item that sells a treasure has to name one."
             if self.boost_id is not None:
                 errors["boost"] = "Only an item of kind boost sells a boost. Leave this empty."
+        if self.kind != self.Kind.BUNDLE and self._bundle_size():
+            # a list left on another kind would be silently ignored, and read as if it did something
+            errors["bundle_balls"] = "Only a bundle reads this list of treasures. Leave it empty."
         if self.kind != self.Kind.PACK:
-            # a range left on a treasure or a boost would be silently ignored, and read as if it did something
+            # a range left on any other kind would be silently ignored, and read as if it did something
             for bound in ("pack_min_rarity", "pack_max_rarity"):
                 if getattr(self, bound) is not None:
                     errors[bound] = "Only a random pack reads a rarity range. Leave this empty."

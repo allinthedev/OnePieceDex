@@ -52,6 +52,26 @@ class MerchantSettingsAdmin(admin.ModelAdmin):
         return False
 
 
+class MerchantItemForm(forms.ModelForm):
+    """
+    Tells the item how many treasures its bundle list is about to hold.
+
+    The list is saved after the item, so `MerchantItem.clean()` cannot read it from the database while the page
+    is being checked: it would count what was there before the edit.
+    """
+
+    class Meta:
+        model = MerchantItem
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean()
+        if "bundle_balls" in self.fields:
+            picked = (cleaned or {}).get("bundle_balls")
+            self.instance._pending_bundle_size = len(picked) if picked is not None else 0
+        return cleaned
+
+
 class SaleStateFilter(admin.SimpleListFilter):
     """Where an item stands today, to find the ones of past events and clear them out in one go."""
 
@@ -89,7 +109,8 @@ class SaleStateFilter(admin.SimpleListFilter):
 
 @admin.register(MerchantItem)
 class MerchantItemAdmin(admin.ModelAdmin):
-    autocomplete_fields = ("ball", "special", "boost", "event_pass")
+    form = MerchantItemForm
+    autocomplete_fields = ("ball", "special", "boost", "event_pass", "bundle_balls")
     save_on_top = True
     readonly_fields = ("hotel_value", "pack_contents")
     fieldsets = [
@@ -116,8 +137,20 @@ class MerchantItemAdmin(admin.ModelAdmin):
             "Rewards",
             {
                 "description": "A treasure item needs a treasure, a boost item needs a boost. The other one "
-                "stays empty. A random pack needs neither: it needs the special, and its range below.",
+                "stays empty. A random pack needs neither: it needs the special, and its range below. A bundle "
+                "needs neither: it needs its list of treasures below, and the special is optional.",
                 "fields": ["ball", "special", "hotel_value", "boost"],
+            },
+        ),
+        (
+            "Bundle",
+            {
+                "description": "Read only by an item of kind <em>Several treasures sold together</em>: one "
+                "purchase hands over EVERY treasure of this list, one card each, for the single price above. "
+                "At least two treasures. With a special picked above, every card of the bundle wears it. The "
+                "stock and the limit per player count bundles, not cards. Nothing works a discount out for "
+                "you: type the price you want the bundle to cost.",
+                "fields": ["bundle_balls"],
             },
         ),
         (
@@ -200,10 +233,16 @@ class MerchantItemAdmin(admin.ModelAdmin):
             lines.append("No special is picked: the bot refuses to sell this pack until one is.")
         return format_html_join(mark_safe("<br>"), "{}", ((line,) for line in lines))
 
+    def get_queryset(self, request: HttpRequest) -> "QuerySet[MerchantItem]":
+        return super().get_queryset(request).prefetch_related("bundle_balls")
+
     @admin.display(description="Name of the ball")
     def ball_name(self, obj: MerchantItem):
         if obj.is_pack:
             return f"Random, {obj.pack_range_text}"
+        if obj.is_bundle:
+            # sorted here: ordering the relation would throw the prefetch away and query once per row
+            return "Bundle: " + ", ".join(sorted(ball.country for ball in obj.bundle_balls.all()))
         if obj.ball_id is None:
             return obj.boost.name if obj.boost_id else "-"
         return obj.ball.country
