@@ -12,13 +12,18 @@ How a title is picked
 Each rule gives a player either nothing or a rank between 0 and 1: the share of all the real players
 doing at least as well on what the rule measures, 0 being the very best. A player takes the rarest
 title they have a rank for and, within one rarity, the one where their rank is the lowest, so a feat
-few players attempt at all weighs more than a good place in what everybody does. A title with a
-numbered place ("first of", "top 4") comes before the others of its rarity. A rule whose block is
-missing gives nothing. `Cabin Hand` and `Deckhand` take whoever is left, so every page has a title.
+few players attempt at all weighs more than a good place in what everybody does. A rule whose block
+is missing gives nothing. `Cabin Hand` and `Deckhand` take whoever is left, so every page has a title.
 
 Whether a player passes a "top x%" is measured on the real players only (`ctx.excluded` left out) who
 have something to show for that figure, and a tie that straddles the line stays below it. Excluded
 accounts are measured against the same field but can never be given a legendary or a mythic title.
+
+The same few players lead most races, and each holds one title. So the titles with numbered places
+(`SEATS`: every mythic one, "first of" and "top 4") are handed out first, one after the other, to the
+best placed player who is still free, never further down the line than their depth; the sentence
+then tells the true place. Nothing else moves a player: a title whose qualifying players all hold a
+rarer one has no holder.
 
 Mythic titles are a handful by construction: three of them have a single holder, the fourth has
 `SEER_PLACES` at most, and it is taken back until mythics are fewer than legendaries.
@@ -96,14 +101,20 @@ LIGHTNING_HANDS_TOP = 0.05
 WAR_HERO_TOP = 0.03
 BROKER_TOP = 0.25  # in trades and in auction sales, both
 GENEROUS_TOP = 0.08
+EVENT_PASS_MIN_FINISHERS = 5  # players who finished a pass, for it to count among the passes of the year
 OLD_GUARD_MIN_MONTHLY = 1  # catches needed in a month for it to count as active
 
 # legendary
 YONKO_PLACES = 4
 LEADER_MIN_FIELD = 10  # a "first of" title needs that many players in the race
+# A player holds one title, so the first of a race is often already taken by a rarer one. A numbered
+# title then goes to the next in line, never further down than this, and its sentence tells the true
+# place. With 1 everywhere, a title whose leader is taken has no holder at all.
+LEADER_DEPTH = 5
+YONKO_DEPTH = 8
 STRONGEST_MIN_FIGHTS = 20
 UNSLEEPING_MIN_MONTHS = 6  # months with catches, on top of having caught at each of the 24 hours
-UNSLEEPING_TOP = 0.01  # of ALL ranked players: those with the busiest quietest hour, having caught at all 24 hours
+UNSLEEPING_TOP = 0.009  # of ALL ranked players: those with the busiest quietest hour, having caught at all 24 hours
 
 # mythic
 CROWN_TOP = 0.01
@@ -112,6 +123,37 @@ CROWNS_NEEDED = 4
 # mythic titles as a whole always stay fewer than the legendary ones (see `_thin_out`)
 SEER_PLACES = 3
 SEER = "The One Who Saw Everything"
+
+
+class Seat(NamedTuple):
+    """A title with numbered places: the first `places` of a race, looked for among its first `depth`."""
+
+    title: str
+    key: str  # the figure of the race
+    places: int
+    depth: int
+    race: str | None = None  # the figure that says how many players are in the race, when not `key`
+    level: str | None = None  # depth is instead everyone level with the leader on this figure
+    told: str | None = None  # the figure the sentence gives: the place told is the place on that figure
+
+
+# In the order they are handed out: a player seated once is not seated again.
+SEATS: tuple[Seat, ...] = (
+    Seat("King of the Pirates", "combined", 1, 1),
+    Seat("Flash of the Grand Line", "flash", 1, 1),
+    # whoever caught the rarest treasure of the year, the first of them who is still free
+    Seat("Joy Boy", "rarity", 1, 1, level="rarest_rate"),
+    Seat(SEER, "seer", SEER_PLACES, SEER_PLACES),
+    Seat("Emperor of Trade", "trades", 1, LEADER_DEPTH, told="trades"),
+    Seat("World's Strongest", "net_wins", 1, LEADER_DEPTH, race="battles", told="net_wins"),
+    Seat("Richest in the Seas", "earned", 1, LEADER_DEPTH, told="earned"),
+    Seat("Boss Slayer", "boss_kills", 1, LEADER_DEPTH, race="boss_hunt", told="boss_wins"),
+    Seat("Legendary Shipwright", "crafts", 1, LEADER_DEPTH, told="crafts"),
+    # last, having the most places to give and the longest line to give them to
+    Seat("Yonko", "catches", YONKO_PLACES, YONKO_DEPTH, told="catches"),
+)
+# the mythic seats are settled by a single fact and need no crowd behind them
+SEATS_WITHOUT_FIELD = frozenset({"King of the Pirates", "Flash of the Grand Line", "Joy Boy", SEER})
 # what the combined ranking adds up, and where "The One Who Saw Everything" looks for a top 1%
 KING_CATEGORIES = ("catches", "completion", "specials", "crafts", "trades", "earned", "wins", "claimed")
 CROWN_CATEGORIES = (
@@ -309,7 +351,11 @@ def _facts(blocks: dict[str, Any], year: int, period_months: list[int]) -> Facts
     passes = _get(blocks, "passes.list")
     if isinstance(passes, list):
         f["passes"] = len(passes)
-        f["passes_done"] = sum(1 for line in passes if isinstance(line, dict) and _pass_done(line))
+        lines = [line for line in passes if isinstance(line, dict)]
+        f["passes_finished"] = {line.get("name") or n for n, line in enumerate(lines) if _pass_done(line)}
+        # a line may say its pass was still running at the freeze (`ended` False)
+        f["passes_running"] = {line.get("name") or n for n, line in enumerate(lines) if line.get("ended") is False}
+        f["passes_done"] = len(f["passes_finished"])
     f["quests"] = _num(blocks, "passes.quests")
     f["claimed"] = _num(blocks, "daily.claimed")
     f["streak"] = _num(blocks, "daily.bestStreak")
@@ -324,7 +370,6 @@ class _Board:
         self.facts = facts
         self.ranked = [player_id for player_id in facts if player_id not in excluded]
         self._fields: dict[str, list[Any]] = {}
-        self._leaders: dict[str, int | None] = {}
 
     def score(self, player_id: int, key: str) -> Any:
         """The figure turned so that more is better; None when the player has nothing to show."""
@@ -367,20 +412,6 @@ class _Board:
             return 0.0
         return (len(self.ranked) - len(field) + bisect_left(field, score)) / len(self.ranked)
 
-    def leader(self, key: str) -> int | None:
-        """The one player at the top: level players are split by their catches, then by seniority."""
-        if key not in self._leaders:
-            best: tuple[Any, ...] | None = None
-            for player_id in self.ranked:
-                score = self.score(player_id, key)
-                if score is None:
-                    continue
-                entry = (score, self.facts[player_id]["catches"], -player_id)
-                if best is None or entry > best:
-                    best = entry
-            self._leaders[key] = -best[2] if best else None
-        return self._leaders[key]
-
 
 Test = Callable[[int, Facts, _Board], "float | None"]
 
@@ -413,26 +444,12 @@ def _front(key: str, limit: float, least: int) -> Test:
     return test
 
 
-def _first(key: str, race: str | None = None) -> Test:
-    """The one leader of a race that has enough runners, `race` being the figure that counts them."""
+def _seat(title: str) -> Test:
+    """A numbered title: handed out before any rule runs, see `_seats`."""
 
     def test(player_id: int, f: Facts, board: _Board) -> float | None:
-        if board.leader(key) != player_id or len(board.field(race or key)) < LEADER_MIN_FIELD:
-            return None
-        return 0.0
-
-    return test
-
-
-def _places(key: str, places: int) -> Test:
-    """The first few of a race; players level across the last place are all left out."""
-
-    def test(player_id: int, f: Facts, board: _Board) -> float | None:
-        share, field = board.top(player_id, key), board.field(key)
-        if share is None or len(field) < LEADER_MIN_FIELD or round(share * len(field)) > places:
-            return None
         # a numbered place comes before any title measured as a share
-        return 0.0
+        return 0.0 if title in f["seats"] else None
 
     return test
 
@@ -441,13 +458,6 @@ def _top_of_all(key: str, limit: float) -> Test:
     def test(player_id: int, f: Facts, board: _Board) -> float | None:
         share = board.top_of_all(player_id, key)
         return share if share is not None and share <= limit else None
-
-    return test
-
-
-def _only(key: str) -> Test:
-    def test(player_id: int, f: Facts, board: _Board) -> float | None:
-        return 0.0 if board.leader(key) == player_id else None
 
     return test
 
@@ -739,32 +749,32 @@ RULES: tuple[Rule, ...] = (
         "Aboard since {since_text}, and you caught treasures in each of the {months_active} months of the year.",
     ),
     # --- legendary ---
+    Rule("Yonko", "legendary", _seat("Yonko"), "{catches:,} treasures caught: number {catches_place} of all the seas."),
     Rule(
-        "Yonko",
-        "legendary",
-        _places("catches", YONKO_PLACES),
-        "{catches:,} treasures caught: number {catches_place} of all the seas.",
+        "Emperor of Trade", "legendary", _seat("Emperor of Trade"), "{trades:,} trades this year. Nobody closed more."
     ),
-    Rule("Emperor of Trade", "legendary", _first("trades"), "{trades:,} trades this year. Nobody closed more."),
     Rule(
         "World's Strongest",
         "legendary",
-        _first("net_wins"),
+        _seat("World's Strongest"),
         "{wins:,} wins for {losses:,} losses: the best record of the year.",
     ),
     Rule(
-        "Richest in the Seas", "legendary", _first("earned"), "{earned:,} berries earned this year. Nobody earned more."
+        "Richest in the Seas",
+        "legendary",
+        _seat("Richest in the Seas"),
+        "{earned:,} berries earned this year. Nobody earned more.",
     ),
     Rule(
         "Boss Slayer",
         "legendary",
-        _first("boss_kills", race="boss_hunt"),
+        _seat("Boss Slayer"),
         "Bosses beaten with you on the field: {boss_wins:,}. Nobody was there for more.",
     ),
     Rule(
         "Legendary Shipwright",
         "legendary",
-        _first("crafts"),
+        _seat("Legendary Shipwright"),
         "{crafts:,} treasures crafted this year. Nobody built more.",
     ),
     Rule(
@@ -777,25 +787,25 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "King of the Pirates",
         "mythic",
-        _only("combined"),
+        _seat("King of the Pirates"),
         "{catches:,} catches, {trades:,} trades, {wins:,} wins, {earned:,} berries: add it up, nobody stands higher.",
     ),
     Rule(
         "Joy Boy",
         "mythic",
-        _only("rarity"),
+        _seat("Joy Boy"),
         "Rarest catch of the year: {rarest_name}, a {rarest_rate:g}% spawn. Nobody landed it before you.",
     ),
     Rule(
         "Flash of the Grand Line",
         "mythic",
-        _only("flash"),
+        _seat("Flash of the Grand Line"),
         "{fastest_seconds:.2f} seconds: the fastest catch of the whole year, by anyone.",
     ),
     Rule(
         "The One Who Saw Everything",
         "mythic",
-        _front("seer", 0, SEER_PLACES),
+        _seat(SEER),
         "Top 1% of all players in {crowns} different things at once.",
     ),
 )
@@ -816,6 +826,17 @@ QUIET_REASONS = {
 }
 
 
+# for a numbered title held by someone who is not the first of its race
+LATER_REASONS = {
+    "Emperor of Trade": "{trades:,} trades this year: number {place} of all the seas.",
+    "World's Strongest": "{wins:,} wins for {losses:,} losses: record number {place} of the year.",
+    "Richest in the Seas": "{earned:,} berries earned this year: fortune number {place} of the seas.",
+    "Boss Slayer": "Bosses beaten with you on the field: {boss_wins:,}. Number {place} of the year.",
+    "Legendary Shipwright": "{crafts:,} treasures crafted this year: workshop number {place} of the seas.",
+    "Joy Boy": "Rarest catch of the year: {rarest_name}, a {rarest_rate:g}% spawn. Very few ever landed it.",
+}
+
+
 class _Shown(dict):
     """The facts as a sentence prints them: a figure that is not known reads as zero."""
 
@@ -832,11 +853,14 @@ def _reason(rule: Rule, player_id: int, f: Facts, board: _Board) -> str:
         shown[f"{key}_usual"] = round(field[len(field) // 2] * 100) if field else 0
     shown["completion_pct"] = round(f.get("completion", 0) * 100)
     shown["beaten_trades"] = min(99, int((1 - (board.top(player_id, "trades") or 1)) * 100))
-    shown["catches_place"] = board.position(player_id, "catches") or 0
+    shown["catches_place"] = f["seats"].get("Yonko") or board.position(player_id, "catches") or 0
     for key, value in list(shown.items()):
         # counts come from SQL as whole numbers, sometimes dressed as floats or Decimals
         if isinstance(value, float) and value.is_integer() and key not in ("pace", "fastest_seconds", "rarest_rate"):
             shown[key] = int(value)
+    shown["place"] = f["seats"].get(rule.name, 1)
+    if shown["place"] > 1 and rule.name in LATER_REASONS:
+        return LATER_REASONS[rule.name].format_map(shown)
     if rule.name == "Crew Mate" and not shown["war_points"]:
         return "You sailed under the flag of {crew_name} this year.".format_map(shown)
     if rule.name in QUIET_REASONS and not shown["catches"]:
@@ -893,25 +917,69 @@ def _thin_out(picked: dict[int, tuple[float, Rule]], facts: dict[int, Facts], bo
         picked[player_id] = _pick(player_id, facts[player_id], board, excluded, without=SEER)
 
 
+def _seats(facts: dict[int, Facts], board: _Board) -> None:
+    """
+    Hand out the numbered titles, the rarest first: `f["seats"]` maps the title to the true place of
+    the player in its race. Players level on the figure the sentence gives share a place: with six
+    players at one boss beaten each, whoever is seated is told that nobody beat more, which is true.
+    Excluded accounts are in no race.
+    """
+    seated: set[int] = set()
+    for seat in SEATS:
+        if seat.title not in SEATS_WITHOUT_FIELD and len(board.field(seat.race or seat.key)) < LEADER_MIN_FIELD:
+            continue
+        # level players are split by their catches, then by seniority
+        line = sorted(
+            (
+                (score, facts[player_id]["catches"], -player_id)
+                for player_id in board.ranked
+                if (score := board.score(player_id, seat.key)) is not None
+            ),
+            reverse=True,
+        )
+        depth = seat.depth
+        if seat.level and line:
+            best = facts[-line[0][2]][seat.level]
+            depth = sum(1 for entry in line if facts[-entry[2]][seat.level] == best)
+        free = seat.places
+        for place, entry in enumerate(line[:depth], start=1):
+            player_id = -entry[2]
+            if free and player_id not in seated:
+                if seat.told:
+                    place = board.position(player_id, seat.told) or place
+                facts[player_id]["seats"][seat.title] = place
+                seated.add(player_id)
+                free -= 1
+
+
 def _prepare(ctx: "Context", blocks: dict[int, dict[str, Any]]) -> tuple[dict[int, Facts], _Board]:
     """The facts of every player and the board they are ranked on, ready for the rules."""
     period_months = _months_of(ctx)
     facts = {player_id: _facts(mine or {}, ctx.year, period_months) for player_id, mine in blocks.items()}
     board = _Board(facts, frozenset(ctx.excluded))
 
-    passes_of_year = max(f.get("passes", 0) for f in facts.values())
+    # The passes of the year are the ones enough players finished: the one still running at the freeze,
+    # which a handful rushed through, is nobody's failure. A pass a line marks as running never counts.
+    finished: dict[Any, int] = {}
+    running: set[Any] = set()
+    for f in facts.values():
+        running |= f.get("passes_running", set())
+        for name in f.get("passes_finished", ()):
+            finished[name] = finished.get(name, 0) + 1
+    finishable = {name for name, count in finished.items() if count >= EVENT_PASS_MIN_FINISHERS} - running
     for player_id, f in facts.items():
-        f["passes_of_year"] = passes_of_year
+        f["seats"] = {}
         f["scales"] = _scales(player_id, board)
         f["combined"] = sum(board.below(player_id, key) for key in KING_CATEGORIES)
         f["crowns"] = sum(1 for key in CROWN_CATEGORIES if (board.top(player_id, key) or 1) <= CROWN_TOP)
 
     for f in facts.values():
-        # every pass of the year, the year having as many passes as the busiest player took part in
-        if passes_of_year and f.get("passes_done", 0) >= passes_of_year:
+        if finishable and f.get("passes_finished", set()) >= finishable:
             f["champion"] = (f["quests"] or 0) + 1
+            f["passes_done"] = len(finishable)
         if f["crowns"] >= CROWNS_NEEDED:
             f["seer"] = (f["crowns"], f["combined"], f["catches"])
+    _seats(facts, board)
     return facts, board
 
 

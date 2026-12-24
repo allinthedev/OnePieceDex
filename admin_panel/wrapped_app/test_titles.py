@@ -234,24 +234,29 @@ class AssignTests(unittest.TestCase):
             self.assertEqual(title["share"], round(holders[title["name"]] / len(self.result) * 100, 2))
         self.assertAlmostEqual(sum(holders[n] / len(self.result) for n in holders), 1)
 
-    def test_rarest_title_wins(self) -> None:
+    def assert_rarest_wins(
+        self, ctx: Any, players: dict[int, dict[str, Any]], result: dict[int, dict[str, Any]]
+    ) -> None:
         """Nobody holds a title while qualifying for a rarer one, or for a better-ranked one of the same rarity."""
-        facts, board = titles._prepare(make_ctx(self.excluded), self.players)
+        facts, board = titles._prepare(ctx, players)
         for pid, f in facts.items():
-            held = self.result[pid]
+            held = result[pid]
             ranks = {rule.name: rule.test(pid, f, board) for rule in titles.RULES}
             self.assertIsNotNone(ranks[held["name"]])
             for rule in titles.RULES:
                 # the one title that can be taken back, to keep mythics fewer than legendaries
                 if rule.name == titles.SEER and held["name"] != titles.SEER:
                     continue
-                if ranks[rule.name] is None or (pid in self.excluded and rule.rarity in titles.RESERVED):
+                if ranks[rule.name] is None or (pid in ctx.excluded and rule.rarity in titles.RESERVED):
                     continue
                 self.assertLessEqual(
                     titles.RARITIES.index(rule.rarity), titles.RARITIES.index(held["rarity"]), (pid, rule.name, held)
                 )
                 if rule.rarity == held["rarity"]:
                     self.assertGreaterEqual(ranks[rule.name], ranks[held["name"]], (pid, rule.name, held))
+
+    def test_rarest_title_wins(self) -> None:
+        self.assert_rarest_wins(make_ctx(self.excluded), self.players, self.result)
 
     def test_unique_mythics_have_one_holder_at_most(self) -> None:
         for result in (self.open, self.result):
@@ -284,11 +289,13 @@ class AssignTests(unittest.TestCase):
         for pid in range(1, 31):
             players[pid]["trades"] = {"total": pid}
             players[pid]["auctions"] = {"sold": pid}
-            players[pid]["passes"] = {"quests": pid, "list": [{"tier": 50 if pid == 7 else 3, "maxTier": 50}] * 2}
+            players[pid]["passes"] = {"quests": pid, "list": [{"tier": 50 if 3 <= pid <= 7 else 3, "maxTier": 50}] * 2}
         result = titles.assign(make_ctx(), players)
-        # 30 leads everything in such a small world; 28 and 29 are in the top 10% of both trades and sales
+        # 30 leads everything in such a small world and holds a mythic title: the next trader in line
+        # takes the legendary one, and is told their true place
         self.assertEqual(result[30]["rarity"], "mythic")
-        self.assertEqual(result[29]["name"], "The Broker")
+        self.assertEqual(result[29]["name"], "Emperor of Trade")
+        self.assertEqual(result[29]["reason"], "29 trades this year: number 2 of all the seas.")
         self.assertEqual(result[28]["name"], "The Broker")
         self.assertEqual(result[7]["name"], "Event Champion")
         self.assertEqual(result[7]["reason"], "You finished all 2 event passes of the year.")
@@ -341,6 +348,103 @@ class AssignTests(unittest.TestCase):
         by_rarity = Counter(title["rarity"] for title in result.values())
         self.assertLessEqual(sum(1 for title in result.values() if title["name"] == titles.SEER), titles.SEER_PLACES)
         self.assertLess(by_rarity["mythic"], by_rarity["legendary"])
+
+    def test_numbered_titles_go_to_the_next_in_line(self) -> None:
+        players = make_players(400, seed=11)
+        # 1 is the first of everything, 2 the second, and so on
+        for pid in range(1, 13):
+            players[pid].update(
+                player={"since": "March 2024"},
+                catches={"total": 9000 - pid, "byType": []},
+                crafts={"total": 500 - pid},
+                trades={"total": 900 - pid, "giftsSent": 0},
+                berries={"earned": 10**9 - pid, "spent": 0},
+                battles={"wins": 400 - pid, "losses": 10},
+                fastest={"seconds": 1 + pid / 100, "average": 5, "date": "2026-05-01"},
+                rarest={"treasure": {"name": "Rarest"}, "spawnRate": 0.001, "owners": 50, "date": f"2026-02-{pid:02d}"},
+            )
+        result = titles.assign(make_ctx(), players)
+        holders = Counter(title["name"] for title in result.values())
+        for seat in titles.SEATS:
+            self.assertLessEqual(holders[seat.title], seat.places, seat.title)
+        # the star of the made-up players leads every race and is the king; 1 comes second everywhere
+        # and caught the rarest treasure first; the titles of a single leader go on down the line
+        self.assertEqual(result[400]["name"], "King of the Pirates")
+        self.assertEqual(result[1]["name"], "Joy Boy")
+        self.assertEqual(result[2]["name"], "Emperor of Trade")
+        self.assertEqual(result[2]["reason"], "898 trades this year: number 3 of all the seas.")
+        self.assertEqual(result[3]["name"], "World's Strongest")
+        self.assertEqual(result[4]["name"], "Richest in the Seas")
+        # nobody is seated further down than the depth of the title
+        self.assertEqual(holders["Legendary Shipwright"], 0)
+        self.assertEqual(holders["Yonko"], 3)
+        by_rarity = Counter(title["rarity"] for title in result.values())
+        self.assertLess(by_rarity["mythic"], by_rarity["legendary"])
+
+    def test_production_volumes(self) -> None:
+        """
+        Fights, crews, bosses, crafts and auctions belong to the most active players, who nearly all
+        qualify for something rarer: the rarest title still wins, whatever it leaves without a holder.
+        """
+        rng = random.Random(5)
+        players = make_players(3000, seed=5)
+        for blocks in players.values():
+            for name in ("battles", "royale", "crew", "bosses", "crafts", "auctions", "passes"):
+                blocks.pop(name, None)
+        busiest = sorted(players, key=lambda pid: -(players[pid].get("catches") or {}).get("total", 0))
+        for pid in busiest[:140]:
+            fights = rng.randint(1, 80)
+            wins = rng.randint(0, fights)
+            players[pid]["battles"] = {"wins": wins, "losses": fights - wins}
+        for pid in busiest[:234]:
+            points = rng.choice((0, 0, rng.randint(1, 5000)))
+            players[pid]["crew"] = {"name": "Strawhats", "points": points, "pointsAllCrews": points}
+        # six players beat one boss each, the busiest player of all among them
+        fighters = [busiest[0], *rng.sample(busiest[1:234], 32)]
+        for n, pid in enumerate(fighters):
+            players[pid]["bosses"] = {"played": rng.randint(1, 4), "wins": 1 if n < 6 else 0}
+        for pid in busiest[:175]:
+            players[pid]["crafts"] = {"total": rng.randint(1, 90)}
+        for pid in busiest[:400]:
+            bids = rng.randint(0, 60)
+            players[pid]["auctions"] = {"sold": rng.choice((0, 0, rng.randint(1, 40))), "won": bids // 20, "bids": bids}
+        for n, pid in enumerate(busiest[:300]):
+            # three passes are over; the fourth is still running at the freeze and four players rushed through it
+            done = n % 20 == 0
+            players[pid]["passes"] = {
+                "quests": rng.randint(1, 90),
+                "list": [
+                    {"name": f"Pass {i}", "tier": 50 if done and (i < 3 or n < 80) else 4, "maxTier": 50}
+                    for i in range(4)
+                ],
+            }
+        ctx = make_ctx()
+        result = titles.assign(ctx, players)
+        self.assert_rarest_wins(ctx, players, result)
+        holders = Counter(title["name"] for title in result.values())
+        facts, board = titles._prepare(ctx, players)
+        able = {}
+        for rule in titles.RULES:
+            able[rule.name] = sum(1 for pid, f in facts.items() if rule.test(pid, f, board) is not None)
+            self.assertLessEqual(holders[rule.name], able[rule.name], rule.name)
+        # the running pass does not count: finishing the three others is enough
+        self.assertEqual(able["Event Champion"], 15)
+        champions = [title for title in result.values() if title["name"] == "Event Champion"]
+        for title in champions:
+            self.assertEqual(title["reason"], "You finished all 3 event passes of the year.")
+        # the first of the bosses holds a mythic title: one of the five others, all level with them
+        # at one boss beaten, is the Boss Slayer, and is not told a place they do not have
+        self.assertEqual(result[busiest[0]]["rarity"], "mythic")
+        slayers = [pid for pid, title in result.items() if title["name"] == "Boss Slayer"]
+        self.assertEqual(len(slayers), 1)
+        self.assertIn(slayers[0], fighters[1:6])
+        self.assertEqual(
+            result[slayers[0]]["reason"], "Bosses beaten with you on the field: 1. Nobody was there for more."
+        )
+        self.assertEqual(holders["World's Strongest"], 1)
+        by_rarity = Counter(title["rarity"] for title in result.values())
+        self.assertLess(by_rarity["mythic"], by_rarity["legendary"])
+        self.assertLessEqual(by_rarity["mythic"], 3 + titles.SEER_PLACES)
 
     def test_same_input_same_titles(self) -> None:
         self.assertEqual(titles.assign(make_ctx(self.excluded), make_players()), self.result)
