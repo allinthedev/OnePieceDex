@@ -2,10 +2,14 @@ import enum
 from typing import TYPE_CHECKING
 
 import discord
+from asgiref.sync import sync_to_async
 from discord.ui import Button, button
+from django.db import transaction
 
 from ballsdex.core.discord import View
+from ballsdex.core.events import BallGivenEvent, dispatch
 from ballsdex.core.game_events import Event, EventContext, bus
+from ballsdex.core.hooks import PreGiveContext
 from ballsdex.core.utils.menus import Menu
 from bd_models.enums import DonationPolicy
 from bd_models.models import BallInstance, Player, Trade, TradeObject
@@ -51,6 +55,9 @@ async def check_recipient(bot: "BallsDexBot", new_player: Player, old_player: Pl
         return "You cannot interact with a user that has blocked you."
     if new_player.discord_id in bot.blacklist:
         return "You cannot donate to a blacklisted user."
+    pre_give = await bot.hooks.run(PreGiveContext(sender=old_player, recipient=new_player))
+    if pre_give.cancelled:
+        return pre_give.reason or f"You cannot give {settings.plural_collectible_name} to this player."
     return None
 
 
@@ -77,6 +84,49 @@ async def dispatch_gift(interaction: Interaction, giver: Player, recipient: Play
         ),
         channel_id=interaction.channel_id,
     )
+
+
+@transaction.atomic()
+def perform_donation(
+    countryballs: list[BallInstance], old_player: Player, new_player: Player
+) -> tuple[Trade | None, list[BallInstance]]:
+    """
+    Transfer countryballs to a new player and register the trade. Countryballs that do not belong to `old_player`
+    anymore are skipped.
+
+    Returns
+    -------
+    tuple[Trade | None, list[BallInstance]]
+        The registered trade and the countryballs that were transferred. The trade is `None` if there were none.
+    """
+    owned = {
+        x.pk
+        for x in BallInstance.objects.select_for_update(of=("self",))
+        .filter(pk__in=[x.pk for x in countryballs], player=old_player)
+        .order_by("pk")
+        .only("pk")
+    }
+    transferred = [x for x in countryballs if x.pk in owned]
+    if not transferred:
+        return None, []
+    trade = Trade.objects.create(player1=old_player, player2=new_player)
+    for countryball in transferred:
+        countryball.favorite = False
+        countryball.trade_player = old_player
+        countryball.player = new_player
+        countryball.locked = None  # type: ignore
+        countryball.save(update_fields=("favorite", "trade_player", "player", "locked"))
+        TradeObject.objects.create(trade=trade, ballinstance=countryball, player=old_player)
+    return trade, transferred
+
+
+def dispatch_ball_given(
+    bot: "BallsDexBot", sender: Player, recipient: Player, ball_instances: list[BallInstance], trade: Trade
+):
+    """
+    Dispatch the `ballsdex_ball_given` event once countryballs were given.
+    """
+    dispatch(bot, BallGivenEvent(sender=sender, recipient=recipient, ball_instances=ball_instances, trade=trade))
 
 
 VIEW_ALL_CUSTOM_ID = "bulk_give:view_all"
@@ -143,29 +193,36 @@ class DonationRequest(View):
 
     @button(style=discord.ButtonStyle.success, emoji="\N{HEAVY CHECK MARK}\N{VARIATION SELECTOR-16}")
     async def accept(self, interaction: Interaction, button: Button):
+        if self.is_finished():  # already answered by a concurrent click
+            await interaction.response.defer()
+            return
         self.stop()
         for item in self.children:
             item.disabled = True  # type: ignore
-        self.countryball.favorite = False
-        self.countryball.trade_player = self.countryball.player
-        self.countryball.player = self.new_player
+        old_player = self.countryball.player
         # transient attribute, read by the achievements to congratulate the recipient where the gift was made
         self.countryball._notify_channel_id = interaction.channel_id  # type: ignore
-        await self.countryball.asave()
-        trade = await Trade.objects.acreate(player1=self.countryball.trade_player, player2=self.new_player)
-        await TradeObject.objects.acreate(
-            trade=trade, ballinstance=self.countryball, player=self.countryball.trade_player
-        )
+        trade, _ = await sync_to_async(perform_donation)([self.countryball], old_player, self.new_player)
+        if trade is None:
+            await interaction.response.edit_message(
+                content=interaction.message.content  # type: ignore
+                + f"\n\N{CROSS MARK} This {settings.collectible_name} is no longer available.",
+                view=self,
+            )
+            return
+        dispatch_ball_given(self.bot, old_player, self.new_player, [self.countryball], trade)
         await interaction.response.edit_message(
             content=interaction.message.content  # type: ignore
             + "\n\N{WHITE HEAVY CHECK MARK} The donation was accepted!",
             view=self,
         )
-        await self.countryball.unlock()
-        await dispatch_gift(interaction, self.countryball.trade_player, self.new_player, [self.countryball])
+        await dispatch_gift(interaction, old_player, self.new_player, [self.countryball])
 
     @button(style=discord.ButtonStyle.danger, emoji="\N{HEAVY MULTIPLICATION X}\N{VARIATION SELECTOR-16}")
     async def deny(self, interaction: Interaction, button: Button):
+        if self.is_finished():  # already answered by a concurrent click
+            await interaction.response.defer()
+            return
         self.stop()
         for item in self.children:
             item.disabled = True  # type: ignore
@@ -215,36 +272,44 @@ class BulkDonationRequest(View):
 
     @button(style=discord.ButtonStyle.success, emoji="\N{HEAVY CHECK MARK}\N{VARIATION SELECTOR-16}")
     async def accept(self, interaction: Interaction, button: Button):
+        if self.is_finished():  # already answered by a concurrent click
+            await interaction.response.defer()
+            return
         self.stop()
         for item in self.children:
             item.disabled = True  # type: ignore
-        trade = await Trade.objects.acreate(player1=self.old_player, player2=self.new_player)
         for countryball in self.countryballs:
-            countryball.favorite = False
-            countryball.trade_player = self.old_player
-            countryball.player = self.new_player
             # transient attribute, read by the achievements to congratulate the recipient where the gift was made
             countryball._notify_channel_id = interaction.channel_id  # type: ignore
-            await countryball.asave()
-            await TradeObject.objects.acreate(trade=trade, ballinstance=countryball, player=self.old_player)
-            await countryball.unlock()
+        trade, transferred = await sync_to_async(perform_donation)(self.countryballs, self.old_player, self.new_player)
+        if trade is None:
+            await interaction.response.edit_message(
+                content=(interaction.message.content if interaction.message else "")
+                + f"\n\N{CROSS MARK} These {settings.plural_collectible_name} are no longer available.",
+                view=self,
+            )
+            return
+        dispatch_ball_given(self.bot, self.old_player, self.new_player, transferred, trade)
         add_view_all_button(
             self,
             self.bot,
-            [countryball.pk for countryball in self.countryballs],
+            [countryball.pk for countryball in transferred],
             sender_id=self.old_player.discord_id,
             recipient_id=self.new_player.discord_id,
         )
         await interaction.response.edit_message(
             content=(interaction.message.content if interaction.message else "")
-            + f"\n\N{WHITE HEAVY CHECK MARK} The donation of {len(self.countryballs)} "
+            + f"\n\N{WHITE HEAVY CHECK MARK} The donation of {len(transferred)} "
             f"{settings.plural_collectible_name} was accepted!",
             view=self,
         )
-        await dispatch_gift(interaction, self.old_player, self.new_player, self.countryballs)
+        await dispatch_gift(interaction, self.old_player, self.new_player, transferred)
 
     @button(style=discord.ButtonStyle.danger, emoji="\N{HEAVY MULTIPLICATION X}\N{VARIATION SELECTOR-16}")
     async def deny(self, interaction: Interaction, button: Button):
+        if self.is_finished():  # already answered by a concurrent click
+            await interaction.response.defer()
+            return
         self.stop()
         for item in self.children:
             item.disabled = True  # type: ignore

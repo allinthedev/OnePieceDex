@@ -1,4 +1,19 @@
-from bd_models.models import Ball, Economy, Regime, Special, balls, economies, regimes, specials
+from collections import defaultdict
+
+from bd_models.models import (
+    Ball,
+    BallGroup,
+    Economy,
+    Regime,
+    Special,
+    Variant,
+    balls,
+    economies,
+    groups,
+    regimes,
+    specials,
+    variants,
+)
 
 
 async def refresh_cache():
@@ -24,3 +39,17 @@ async def refresh_cache():
     specials.clear()
     async for special in Special.objects.all():
         specials[special.pk] = special
+
+    group_ball_ids: dict[int, set[int]] = defaultdict(set)
+    async for group_id, ball_id in BallGroup.objects.values_list("id", "countryballs__id"):
+        if ball_id is not None:
+            group_ball_ids[group_id].add(ball_id)
+
+    groups.clear()
+    async for group in BallGroup.objects.all():
+        group._ball_ids = frozenset(group_ball_ids[group.pk])
+        groups[group.pk] = group
+
+    variants.clear()
+    async for variant in Variant.objects.all():
+        variants[variant.pk] = variant

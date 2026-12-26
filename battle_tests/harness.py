@@ -39,6 +39,7 @@ from django.db.models import Q  # noqa: E402
 from django.utils import timezone  # noqa: E402
 
 from ballsdex.core.game_events import bus  # noqa: E402
+from ballsdex.core.hooks import HookRegistry  # noqa: E402
 from bd_models import models as bd  # noqa: E402
 from bd_models.models import Ball, BallGroup, BallInstance, Player, Special  # noqa: E402
 
@@ -538,6 +539,12 @@ class FakeBot:
         self.views: list[tuple] = []
         # False is the bot at startup, before it has connected; True is a reload of the package
         self.ready = True
+        # the hooks a package can register, and the events the bot sent to its listeners: (name, payload)
+        self.hooks = HookRegistry()
+        self.dispatched: list[tuple[str, object]] = []
+
+    def dispatch(self, name: str, *args):
+        self.dispatched.append((name, args[0] if args else None))
 
     def is_ready(self) -> bool:
         return self.ready

@@ -24,12 +24,14 @@ from ballsdex.core.utils.buttons import ConfirmChoiceView
 from bd_models.models import (
     FRAME_SPECIAL_NAME,
     Ball,
+    BallGroup,
     BallInstance,
     Player,
     Special,
     Trade,
     TradeObject,
     frame_entry,
+    groups,
     special_filter,
 )
 from bd_models.models import balls as balls_cache
@@ -159,27 +161,6 @@ async def _no_such_frame(
     await ctx.send(f"No frame `{asked}` for {ball.country}. Available here:\n{listed}{more}", ephemeral=True)
 
 
-def _random_from(countryball_cls: type["BallSpawnView"], bot: BallsDexBot, pool: list[Ball]):
-    """
-    Draw one treasure out of `pool`, weighted by rarity the same way a wild spawn is.
-
-    Returns None when nothing in the pool can be drawn, which lets the caller fall back to the
-    whole dex rather than refusing to spawn anything.
-    """
-    drawable = [ball for ball in pool if ball.rarity > 0]
-    if not drawable:
-        return None
-    chosen = random.choices(drawable, weights=[ball.rarity for ball in drawable], k=1)[0]
-    return countryball_cls(bot, chosen)
-
-
-async def _spawn_group_pool(flags: SpawnFlags) -> list[Ball] | None:
-    """The treasures a random spawn may pick from, when it was narrowed to a group."""
-    if not flags.group:
-        return None
-    return [ball async for ball in Ball.objects.filter(enabled=True, rarity__gt=0, groups=flags.group)]
-
-
 async def _spawn_bomb(
     ctx: commands.Context[BallsDexBot],
     countryball_cls: type["BallSpawnView"],
@@ -187,10 +168,10 @@ async def _spawn_bomb(
     channel: discord.TextChannel,
     n: int,
     special: Special | None = None,
+    group: BallGroup | None = None,
     atk_bonus: int | None = None,
     hp_bonus: int | None = None,
     frame: dict | None = None,
-    pool: list[Ball] | None = None,
 ):
     spawned = 0
     message: discord.Message
@@ -212,8 +193,7 @@ async def _spawn_bomb(
     try:
         for i in range(n):
             if not countryball:
-                ball = _random_from(countryball_cls, ctx.bot, pool) if pool else None
-                ball = ball or await countryball_cls.get_random(ctx.bot)
+                ball = await countryball_cls.get_random(ctx.bot, group)
             else:
                 ball = countryball_cls(ctx.bot, countryball)
             ball.special = special
@@ -267,6 +247,20 @@ async def spawn(ctx: commands.Context[BallsDexBot], *, flags: SpawnFlags):
         )
         return
 
+    if flags.group is not None:
+        if flags.countryball is not None:
+            await ctx.send(
+                f"You cannot specify both a {settings.collectible_name} and a group.", ephemeral=True
+            )
+            return
+        cached_group = groups.get(flags.group.pk)
+        # a rarity of 0 is never drawn, and a group made only of those has nothing to pick from
+        if not cached_group or not any(x.enabled and x.rarity > 0 for x in cached_group.balls):
+            await ctx.send(
+                f"No {settings.collectible_name} in group `{flags.group.name}` can spawn.", ephemeral=True
+            )
+            return
+
     go_ahead, frame = await _spawn_frame(ctx, flags)
     if not go_ahead:
         return
@@ -284,12 +278,6 @@ async def spawn(ctx: commands.Context[BallsDexBot], *, flags: SpawnFlags):
         special_attrs.append(f"atk={flags.atk_bonus}")
     if flags.hp_bonus is not None:
         special_attrs.append(f"hp={flags.hp_bonus}")
-    pool = await _spawn_group_pool(flags)
-    if flags.group and not pool:
-        await ctx.send(
-            f"No {settings.collectible_name} in group `{flags.group.name}` can spawn.", ephemeral=True
-        )
-        return
 
     if flags.n > 1:
         await _spawn_bomb(
@@ -299,10 +287,10 @@ async def spawn(ctx: commands.Context[BallsDexBot], *, flags: SpawnFlags):
             flags.channel or ctx.channel,  # type: ignore
             flags.n,
             special,
+            flags.group,
             flags.atk_bonus,
             flags.hp_bonus,
             frame,
-            pool,
         )
         log.info(
             f"{ctx.author} spawned {settings.collectible_name}"
@@ -313,12 +301,10 @@ async def spawn(ctx: commands.Context[BallsDexBot], *, flags: SpawnFlags):
         return
 
     await ctx.defer(ephemeral=True)
-    if flags.countryball:
-        ball = cog.countryball_cls(ctx.bot, flags.countryball)
+    if not flags.countryball:
+        ball = await cog.countryball_cls.get_random(ctx.bot, flags.group)
     else:
-        ball = (_random_from(cog.countryball_cls, ctx.bot, pool) if pool else None) or await (
-            cog.countryball_cls.get_random(ctx.bot)
-        )
+        ball = cog.countryball_cls(ctx.bot, flags.countryball)
     ball.special = special
     ball.atk_bonus = flags.atk_bonus
     ball.hp_bonus = flags.hp_bonus

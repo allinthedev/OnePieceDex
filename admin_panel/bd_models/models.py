@@ -12,6 +12,7 @@ import discord
 from discord.utils import format_dt
 from django.contrib import admin
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models import F, Q
@@ -55,6 +56,7 @@ regimes: dict[int, Regime] = {}
 economies: dict[int, Economy] = {}
 specials: dict[int, Special] = {}
 groups: dict[int, BallGroup] = {}
+variants: dict[int, Variant] = {}
 
 
 class QuerySet[T: models.Model](models.QuerySet[T]):
@@ -338,6 +340,8 @@ class Special(models.Model):
         help_text=CREDITS_COLOUR_HELP,
     )
 
+    renderer = models.CharField(max_length=128, null=True, blank=True, help_text="Renderer to use")
+
     objects: Manager[Self] = Manager()
     enabled_objects = SpecialEnabledManager()
 
@@ -394,6 +398,8 @@ class Ball(models.Model):
     created_at = models.DateTimeField(blank=True, null=True, auto_now_add=True, editable=False)
     translations = models.TextField(blank=True, null=True)
 
+    renderer = models.CharField(max_length=128, null=True, blank=True, help_text="Renderer to use")
+
     objects: Manager[Self] = Manager()
     enabled_objects: EnabledManager[Self] = EnabledManager()
     tradeable_objects: TradeableManager[Self] = TradeableManager()
@@ -412,6 +418,17 @@ class Ball(models.Model):
     @property
     def cached_economy(self) -> Economy | None:
         return economies.get(self.economy_id) or self.economy if self.economy_id else None
+
+    @property
+    def cached_groups(self) -> list[BallGroup]:
+        """
+        The groups this ball belongs to, read from the cache and sorted by descending priority.
+        """
+        return sorted(
+            (group for group in groups.values() if self.pk in group._ball_ids),
+            key=lambda group: group.priority,
+            reverse=True,
+        )
 
     def __str__(self) -> str:
         return self.country
@@ -438,6 +455,9 @@ class Ball(models.Model):
 class BallGroup(models.Model):
     name = models.CharField(max_length=64, unique=True)
     countryballs = models.ManyToManyField(Ball, related_name="groups", blank=True)
+
+    icon = models.ImageField(max_length=200, null=True, blank=True, help_text="256x256 PNG image")
+    priority = models.FloatField(default=0, help_text="Priority for group list (higher is rightwards)")
 
     objects: Manager[Self] = Manager()
 
@@ -560,6 +580,24 @@ def special_filter(special: "Special", prefix: str = "") -> Q:
     return Q(**{f"{prefix}special": special})
 
 
+class Variant(models.Model):
+    name = models.CharField(max_length=64)
+
+    base_ball = models.ForeignKey(Ball, on_delete=models.CASCADE)
+    base_ball_id: int
+
+    collection_card = models.ImageField(max_length=200, null=True, help_text="Image used when displaying balls")
+    credits = models.CharField(max_length=64, help_text="Author of the variant collection-card artwork", blank=True)
+
+    renderer = models.CharField(max_length=128, null=True, blank=True, help_text="Renderer to use")
+
+    class Meta:
+        db_table = "variant"
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class BallInstance(models.Model):
     catch_date = models.DateTimeField(auto_now_add=True)
     health_bonus = models.IntegerField(default=0)
@@ -587,6 +625,9 @@ class BallInstance(models.Model):
     objects: BallInstanceManager[Self] = BallInstanceManager()
     tradeable_objects: TradeableManager[Self] = TradeableManager()
     all_objects: BaseBallInstanceManager[Self] = BaseBallInstanceManager()
+
+    variant = models.ForeignKey(Variant, null=True, blank=True, on_delete=models.SET_NULL)
+    variant_id: int | None
 
     class Meta:
         managed = True
@@ -622,6 +663,12 @@ class BallInstance(models.Model):
         if self.framed:
             text += FRAME_EMOJI
         return f"{text}#{self.pk:0X} {self.countryball.country}"
+
+    def clean(self):
+        super().clean()
+        variant = self.cached_variant
+        if variant and self.ball_id and variant.base_ball_id != self.ball_id:
+            raise ValidationError({"variant": "This variant belongs to a different ball."})
 
     def __str__(self) -> str:
         return self.short_description()
@@ -708,12 +755,25 @@ class BallInstance(models.Model):
         return isinstance(hidden, list) and self.special_id in hidden
 
     @property
+    def collection_card(self) -> "ImageFieldFile":
+        if self.cached_variant and self.cached_variant.collection_card:
+            return self.cached_variant.collection_card
+
+        return self.countryball.collection_card
+
+    @property
     def countryball(self) -> Ball:
         return balls.get(self.ball_id, None) or self.ball
 
     @property
     def specialcard(self) -> Special | None:
         return specials.get(self.special_id, None) if self.special_id else None
+
+    @property
+    def cached_variant(self) -> Variant | None:
+        if self.variant_id is None:
+            return None
+        return variants.get(self.variant_id) or self.variant
 
     @admin.display(description="Countryball")
     def admin_description(self) -> SafeText:
@@ -803,6 +863,24 @@ class BallInstance(models.Model):
     async def lock_for_trade(self):
         self.locked = timezone.now()
         await self.asave(update_fields=("locked",))
+
+    async def try_lock_for_trade(self) -> bool:
+        """
+        Atomically lock this instance, only if it is currently unlocked and still owned by the
+        same player. Returns `False` if another operation got to it first.
+
+        Prefer this over `is_locked` followed by `lock_for_trade`, which leaves room for
+        concurrent interactions (double clicks, repeated commands) to both pass the check.
+        """
+        locked = timezone.now()
+        updated = (
+            await BallInstance.objects.filter(pk=self.pk, player_id=self.player_id)
+            .filter(Q(locked=None) | Q(locked__lte=locked - timedelta(minutes=30)))
+            .aupdate(locked=locked)
+        )
+        if updated:
+            self.locked = locked
+        return bool(updated)
 
     async def unlock(self):
         self.locked = None  # type: ignore

@@ -13,7 +13,7 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from ballsdex.core.image_generator.image_gen import SOURCES_PATH, open_image
+from ballsdex.core.image_generator.renderer_default import SOURCES_PATH, open_image
 
 PADDING = 40
 HEADER = 120
