@@ -25,7 +25,7 @@ from ballsdex.core.utils.utils import is_staff
 from bd_models.models import Player
 from settings.models import settings
 
-from ..boosts import describe, snapshot
+from ..boosts import BURST_SECONDS_PER_SPAWN, describe, snapshot
 from ..boosts import refresh as refresh_boosts
 from ..models import ActiveBoost, BoostKind
 
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("eventshop")
 
 # how often the snapshot of the running boosts is rebuilt, and how often one spawn of a burst goes out
-TICK_SECONDS = 30
+TICK_SECONDS = BURST_SECONDS_PER_SPAWN
 
 
 def shop_open(event_pass: EventPass, at=None) -> bool:
@@ -171,7 +171,9 @@ class EventShopCog(commands.GroupCog, name="Event shop", group_name="shop"):
         spawner = self.bot.get_cog("CountryBallsSpawner")
         if spawner is None:
             return
-        due = ActiveBoost.objects.filter(kind=BoostKind.SPAWN_PARTY, spawns_left__gt=0, ends_at__gt=now)
+        due = ActiveBoost.objects.filter(
+            kind=BoostKind.SPAWN_PARTY, spawns_left__gt=0, started_at__lte=now, ends_at__gt=now
+        )
         async for burst in due:
             channel = await main_spawn_channel(self.bot, burst.channel_id)
             if channel is None:
