@@ -505,6 +505,34 @@ def load_details(sender: type[Settings], instance: Settings, **kwargs):
     BallInstance._meta.verbose_name_plural = f"{instance.collectible_name} instances"
 
 
+class CommandSwitch(models.Model):
+    """
+    One slash command of the bot, and whether players can use it. The bot writes the rows, staff tick the boxes.
+    """
+
+    name = models.CharField(max_length=100, unique=True, editable=False)
+    description = models.CharField(max_length=100, blank=True, default="", editable=False)
+    enabled = models.BooleanField(
+        default=True, help_text="Untick and the command answers that it is disabled. Turns off its subcommands too."
+    )
+    hidden = models.BooleanField(
+        default=False,
+        help_text="Tick to also remove the command from the list Discord shows. A hidden command cannot be used.",
+    )
+    present = models.BooleanField(
+        default=True, editable=False, help_text="Whether the bot has this command at the moment."
+    )
+
+    class Meta:
+        managed = True
+        db_table = "commandswitch"
+        ordering = ("name",)
+        verbose_name = "command"
+
+    def __str__(self) -> str:
+        return f"/{self.name}"
+
+
 class SettingsProxy:
     instance: Settings | None = None
 

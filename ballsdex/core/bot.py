@@ -28,6 +28,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ballsdex.core import tracing
+from ballsdex.core.command_switches import DISABLED_MESSAGE, CommandSwitches, CommandSwitchesCog, invoked_name
 from ballsdex.core.commands import Core
 from ballsdex.core.dev import Dev
 from ballsdex.core.game_events import bus
@@ -195,7 +196,26 @@ class CommandTree[Bot: BallsDexBot](app_commands.CommandTree[Bot]):
         elif impersonated := impersonations.get(interaction.user.id, None):
             interaction.user = impersonated
             interaction._permissions = impersonated._permissions or 0
-        return await bot.blacklist_check(interaction)
+        if not await bot.blacklist_check(interaction):
+            return False
+        if bot.switches.is_off(invoked_name(data)):  # type: ignore[arg-type]
+            if interaction.type != discord.InteractionType.autocomplete:
+                await interaction.response.send_message(DISABLED_MESSAGE, ephemeral=True)
+            return False
+        return True
+
+    def _get_all_commands(
+        self, *, guild: discord.abc.Snowflake | None = None
+    ) -> list[app_commands.Command | app_commands.Group | app_commands.ContextMenu]:
+        # this is what a sync sends to Discord. The hidden commands stay in the tree, ready to come back
+        found = super()._get_all_commands(guild=guild)
+        if guild is not None:
+            return found
+        return [
+            command
+            for command in found
+            if isinstance(command, app_commands.ContextMenu) or command.name not in self.client.switches.hidden
+        ]
 
     async def load_command_mentions(
         self, app_commands: list[app_commands.AppCommand] | None = None, *, cog: commands.Cog | None = None
@@ -212,8 +232,10 @@ class CommandTree[Bot: BallsDexBot](app_commands.CommandTree[Bot]):
             cmd.extras["mention"] = f"</{cmd.qualified_name}:{cmd_id}>"
 
     async def sync(self, *, guild: discord.abc.Snowflake | None = None) -> list[app_commands.AppCommand]:
+        hidden = self.client.switches.hidden
         app_commands = await super().sync(guild=guild)
         if not guild:
+            self.client.switches.synced_hidden = hidden
             # assign the mentions
             await self.load_command_mentions(app_commands)
             return app_commands
@@ -290,6 +312,8 @@ class BallsDexBot(commands.AutoShardedBot):
         # after 15 minutes, the cache expires a little earlier so a follow-up is never sent to a dead one.
         self.recent_interactions: TTLCache[int, discord.Interaction] = TTLCache(maxsize=10_000, ttl=60 * 13)
         self.hooks = HookRegistry()
+        self.switches = CommandSwitches()
+        self.add_check(self.switch_check)
 
         if tracing.enabled():
             log.info("OpenTelemetry tracing is enabled.")
@@ -515,12 +539,18 @@ class BallsDexBot(commands.AutoShardedBot):
         else:
             log.info("No package loaded.")
 
+        # before the sync, which leaves the hidden commands out
+        switches_cog = CommandSwitchesCog(self)
+        await self.add_cog(switches_cog)
+        await switches_cog.update()
+
         if not self.skip_tree_sync:
             log.info("Syncing global commands...")
             synced_commands = await self.tree.sync()
             log.info(f"Synced {len(synced_commands)} global commands.")
         else:
             log.warning("Skipping command synchronization.")
+        switches_cog.tick.start()
 
         if settings.prometheus_enabled:
             try:
@@ -529,6 +559,13 @@ class BallsDexBot(commands.AutoShardedBot):
                 log.exception("Failed to start Prometheus server, stats will be unavailable.")
 
         print(f"\n    [bold][red]{settings.bot_name} bot[/red] [green]is now operational![/green][/bold]\n")
+
+    async def switch_check(self, ctx: commands.Context[Self]) -> bool:
+        """The text version of a slash command is turned off with it."""
+        assert ctx.command
+        if ctx.interaction is None and self.switches.is_off(ctx.command.qualified_name):
+            raise commands.DisabledCommand(DISABLED_MESSAGE)
+        return True
 
     async def blacklist_check(self, source: discord.Interaction[Self] | commands.Context[Self]) -> bool:
         if isinstance(source, discord.Interaction):
