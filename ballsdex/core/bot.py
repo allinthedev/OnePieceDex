@@ -32,6 +32,7 @@ from ballsdex.core.commands import Core
 from ballsdex.core.dev import Dev
 from ballsdex.core.game_events import bus
 from ballsdex.core.help import HelpCommand
+from ballsdex.core.hooks import HookRegistry
 from ballsdex.core.metrics import PrometheusServer
 from ballsdex.core.theme import apply_theme
 from ballsdex.core.utils.background import set_bot_loop
@@ -45,11 +46,13 @@ from bd_models.models import (
     PlayerDataDeletion,
     Regime,
     Special,
+    Variant,
     balls,
     economies,
     groups,
     regimes,
     specials,
+    variants,
 )
 from settings.models import settings
 
@@ -59,6 +62,15 @@ if TYPE_CHECKING:
 log = logging.getLogger("ballsdex.core.bot")
 http_counter = Histogram("discord_http_requests", "HTTP requests", ["key", "code"])
 impersonations: dict[int, discord.Member] = {}
+
+# Argument errors whose message never quotes what the user typed
+SAFE_ARGUMENT_ERRORS = (
+    commands.BadArgument,
+    commands.BadFlagArgument,
+    commands.MissingFlagArgument,
+    commands.MissingRequiredFlag,
+    commands.TooManyFlags,
+)
 
 DEFAULT_PACKAGES = (
     ("admin", "ballsdex.packages.admin"),
@@ -277,6 +289,7 @@ class BallsDexBot(commands.AutoShardedBot):
         # discord_id -> their last interaction, to answer them privately in the channel. Interaction tokens die
         # after 15 minutes, the cache expires a little earlier so a follow-up is never sent to a dead one.
         self.recent_interactions: TTLCache[int, discord.Interaction] = TTLCache(maxsize=10_000, ttl=60 * 13)
+        self.hooks = HookRegistry()
 
         if tracing.enabled():
             log.info("OpenTelemetry tracing is enabled.")
@@ -347,6 +360,11 @@ class BallsDexBot(commands.AutoShardedBot):
             groups[group.pk] = group
         table.add_row("Groups", str(len(groups)))
 
+        variants.clear()
+        async for variant in Variant.objects.all():
+            variants[variant.pk] = variant
+        table.add_row("Variants", str(len(variants)))
+
         self.blacklist = set()
         async for blacklisted_id in BlacklistedID.objects.all().only("discord_id"):
             self.blacklist.add(blacklisted_id.discord_id)
@@ -379,7 +397,7 @@ class BallsDexBot(commands.AutoShardedBot):
             async with aiohttp.ClientSession() as session:
                 async with session.get(f"{base_url}/health", timeout=ClientTimeout(total=10)) as resp:
                     return resp.status == 200
-        except (aiohttp.ClientConnectionError, asyncio.TimeoutError):
+        except aiohttp.ClientConnectionError, asyncio.TimeoutError:
             return False
 
     async def setup_hook(self) -> None:
@@ -412,6 +430,7 @@ class BallsDexBot(commands.AutoShardedBot):
         # hook that will check before loading a cog that Django permission checks are valid
         await check_perms()
         await super().add_cog(cog, override=override, guild=guild, guilds=guilds)
+        self.hooks.add_cog(cog)
         if self.is_ready():
             await self.tree.load_command_mentions(cog=cog)
         # otherwise, bot is still starting, that will be done with the sync
@@ -428,6 +447,19 @@ class BallsDexBot(commands.AutoShardedBot):
     ):
         # the packages rewarding players (achievements, event passes) listen to the game event bus
         await bus.on_command_completed(interaction, command)
+
+    async def remove_cog(
+        self,
+        name: str,
+        /,
+        *,
+        guild: discord.abc.Snowflake | None = MISSING,
+        guilds: Sequence[discord.abc.Snowflake] = MISSING,
+    ) -> commands.Cog | None:
+        cog = await super().remove_cog(name, guild=guild, guilds=guilds)
+        if cog is not None:
+            self.hooks.remove_cog(cog)
+        return cog
 
     async def on_ready(self):
         if self.cogs != {}:
@@ -543,6 +575,18 @@ class BallsDexBot(commands.AutoShardedBot):
             log.info(f'{user} ({user.id}) used "{source.command.qualified_name}" in {source.guild} ({guild_id})')
         return True
 
+    @staticmethod
+    def argument_error_message(error: commands.BadArgument) -> str:
+        """
+        Text to display when a command argument was refused.
+
+        The errors built in discord.py quote what the user typed, and repeating it would let anyone
+        make the bot post whatever they want. Only messages known not to do so are displayed.
+        """
+        if type(error) in SAFE_ARGUMENT_ERRORS:
+            return str(error)
+        return "One of the arguments provided is not valid."
+
     async def on_command_error(
         self, context: commands.Context, exception: commands.errors.CommandError | app_commands.AppCommandError
     ):
@@ -552,7 +596,7 @@ class BallsDexBot(commands.AutoShardedBot):
         assert context.command
         match exception:
             case commands.BadArgument():
-                await context.send(exception.args[0])
+                await context.send(self.argument_error_message(exception))
 
             case commands.ConversionError() | commands.UserInputError():
                 # in case we need to know what happened
@@ -569,13 +613,13 @@ class BallsDexBot(commands.AutoShardedBot):
                     ephemeral=True,
                 )
 
+            case app_commands.TransformerError(__cause__=commands.BadArgument() as cause):
+                # the user's input was refused, the reason is meant to be displayed
+                log.debug("Refused command argument", exc_info=exception)
+                await context.send(self.argument_error_message(cause), ephemeral=True)
+
             case app_commands.TransformerError():
-                # a transformer that knows what is wrong says so with a BadArgument, which discord.py wraps
-                reason = exception.__cause__
-                if isinstance(reason, commands.BadArgument) and reason.args:
-                    await context.send(str(reason.args[0]), ephemeral=True)
-                else:
-                    await context.send("One of the arguments provided cannot be parsed.", ephemeral=True)
+                await context.send("One of the arguments provided cannot be parsed.", ephemeral=True)
                 log.debug("Failed running converter", exc_info=exception)
 
             case commands.CheckFailure() | app_commands.CheckFailure():
@@ -619,7 +663,7 @@ class BallsDexBot(commands.AutoShardedBot):
                         )
 
                     case discord.NotFound(code=10062) | discord.NotFound(code=10015):
-                        log.warning("Expired interaction", exc_info=exception.original)
+                        log.debug("Expired interaction", exc_info=exception.original)
 
                     case _:
                         # still including traceback because it may be a programming error

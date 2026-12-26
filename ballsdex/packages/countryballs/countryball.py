@@ -15,13 +15,16 @@ from discord.ui import ActionRow, Button, Item, MediaGallery, TextDisplay, TextI
 from django.utils import timezone
 
 from ballsdex.core.discord import Container, LayoutView, Modal
+from ballsdex.core.events import BallCaughtEvent, BallSpawnedEvent, dispatch
 from ballsdex.core.game_events import Event, EventContext, bus
+from ballsdex.core.hooks import CatchMessageContext, CatchRollContext, PreCatchContext
 from ballsdex.core.metrics import caught_balls
 from ballsdex.core.utils.formatting import format_command_mentions
 from ballsdex.core.utils.utils import can_mention
 from bd_models.models import (
     FRAME_EMOJI,
     Ball,
+    BallGroup,
     BallInstance,
     Bounty,
     GuildConfig,
@@ -30,6 +33,7 @@ from bd_models.models import (
     Trade,
     TradeObject,
     balls,
+    groups,
     specials,
 )
 from settings.models import CUSTOM_EMOJI_RE, PromptMessage, Settings, settings
@@ -59,20 +63,21 @@ class CountryballNamePrompt(Modal, title=f"Catch this {settings.collectible_name
         else:
             await interaction.response.send_message(f"An error occurred with this {settings.collectible_name}.")
 
+    async def send_slow_message(self, interaction: discord.Interaction["BallsDexBot"], player: Player):
+        slow_message = settings.get_formatted_message(
+            category=PromptMessage.PromptType.SLOW,
+            mention=interaction.user.mention,
+            model=self.view.model,
+            bot=interaction.client,
+        )
+        await interaction.followup.send(slow_message, ephemeral=True, allowed_mentions=await can_mention([player]))
+
     async def on_submit(self, interaction: discord.Interaction["BallsDexBot"]):
         await interaction.response.defer(thinking=True)
 
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         if self.view.caught:
-            slow_message = settings.get_random_message(PromptMessage.PromptType.SLOW).format(
-                user=interaction.user.mention,
-                collectible=settings.collectible_name,
-                ball=self.view.name,
-                collectibles=settings.plural_collectible_name,
-                emoji=interaction.client.get_emoji(self.view.model.emoji_id),
-            )
-
-            await interaction.followup.send(slow_message, ephemeral=True, allowed_mentions=await can_mention([player]))
+            await self.send_slow_message(interaction, player)
             return
 
         if not self.view.is_name_valid(self.name.value):
@@ -95,6 +100,19 @@ class CountryballNamePrompt(Modal, title=f"Catch this {settings.collectible_name
             return
 
         currency_settings = await CurrencySettings.aload()
+        pre_catch = await interaction.client.hooks.run(
+            PreCatchContext(view=self.view, interaction=interaction, player=player, guess=self.name.value)
+        )
+        if pre_catch.cancelled:
+            await interaction.followup.send(
+                pre_catch.reason or f"You cannot catch this {settings.collectible_name} right now.", ephemeral=True
+            )
+            return
+        # hooks may have taken some time, someone else could have caught it in the meantime
+        if self.view.caught:
+            await self.send_slow_message(interaction, player)
+            return
+
         ball, has_caught_before = await self.view.catch_ball(interaction.user, player=player, guild=interaction.guild)
         text = self.view.get_catch_message(ball, has_caught_before, interaction.user.mention)
         if self.view.ballinstance is None:
@@ -114,7 +132,19 @@ class CountryballNamePrompt(Modal, title=f"Catch this {settings.collectible_name
                     channel_id=interaction.channel_id,
                 )
 
-        await interaction.followup.send(text, allowed_mentions=discord.AllowedMentions(users=player.can_be_mentioned))
+        catch_message = await interaction.client.hooks.run(
+            CatchMessageContext(
+                view=self.view,
+                interaction=interaction,
+                player=player,
+                ball_instance=ball,
+                is_new=has_caught_before,
+                content=text,
+            )
+        )
+        await interaction.followup.send(
+            catch_message.content, allowed_mentions=discord.AllowedMentions(users=player.can_be_mentioned)
+        )
         await interaction.followup.edit_message(self.view.message.id, view=self.view)
 
 
@@ -281,11 +311,9 @@ class BallSpawnView(LayoutView):
         The ball instance must be unlocked from trades, and will be locked until caught or timed
         out.
         """
-        if await ball_instance.is_locked():
-            raise RuntimeError("This countryball is locked for a trade")
-
         # prevent countryball from being traded while spawned
-        await ball_instance.lock_for_trade()
+        if not await ball_instance.try_lock_for_trade():
+            raise RuntimeError("This countryball is locked for a trade")
 
         view = cls(bot, ball_instance.countryball)
         view.ballinstance = ball_instance
@@ -293,15 +321,32 @@ class BallSpawnView(LayoutView):
         return view
 
     @classmethod
-    async def get_random(cls, bot: "BallsDexBot", guild_id: int | None = None):
+    async def get_random(cls, bot: "BallsDexBot", group: BallGroup | None = None, *, guild_id: int | None = None):
         """
         Get a new instance with a random countryball. Rarity values are taken into account.
 
-        `guild_id` is what lets a rarity boost bought in the event shop flatten the weighting, which
-        only ever happens on the main server. Left out, the draw is the plain one — an admin
-        spawning a card by hand is not meant to ride somebody's paid hour.
+        Parameters
+        ----------
+        bot: BallsDexBot
+            The bot instance.
+        group: BallGroup | None
+            If provided, only pick from the enabled countryballs of this group.
+        guild_id: int | None
+            What lets a rarity boost bought in the event shop flatten the weighting, which only ever happens on
+            the main server. Left out, the draw is the plain one: an admin spawning a card by hand is not meant
+            to ride somebody's paid hour.
+
+        Raises
+        ------
+        RuntimeError
+            There is no enabled countryball to pick from.
         """
-        countryballs = list(filter(lambda m: m.enabled, balls.values()))
+        if group is not None:
+            cached_group = groups.get(group.pk)
+            population = cached_group.balls if cached_group else []
+        else:
+            population = balls.values()
+        countryballs = [x for x in population if x.enabled]
         if not countryballs:
             raise RuntimeError("No ball to spawn")
         rarities = boosted_weights([x.rarity for x in countryballs], guild_id)
@@ -438,11 +483,12 @@ class BallSpawnView(LayoutView):
                 self.message = await channel.send(
                     view=self, file=discord.File(self.model.wild_card.path, filename=file_name)
                 )
+                dispatch(self.bot, BallSpawnedEvent(view=self, channel=channel))
                 return True
             else:
-                log.warning("Missing permission to spawn ball in channel %s.", channel)
+                log.debug("Missing permission to spawn ball in channel %s.", channel)
         except discord.Forbidden:
-            log.warning(f"Missing permission to spawn ball in channel {channel}.")
+            log.debug(f"Missing permission to spawn ball in channel {channel}.")
         except discord.HTTPException:
             log.error("Failed to spawn ball", exc_info=True)
         return False
@@ -560,6 +606,7 @@ class BallSpawnView(LayoutView):
                 # the owner caught their own dropped countryball back, nothing changed hands
                 self.ballinstance.locked = None  # type: ignore
                 await self.ballinstance.asave(update_fields=("locked",))
+                self._dispatch_caught(user, player, guild, self.ballinstance, is_new)
                 return self.ballinstance, is_new
 
             # if specified, do not create a countryball but switch owner
@@ -572,6 +619,7 @@ class BallSpawnView(LayoutView):
             self.ballinstance.player = player
             self.ballinstance.locked = None  # type: ignore
             await self.ballinstance.asave(update_fields=("player", "trade_player", "locked"))
+            self._dispatch_caught(user, player, guild, self.ballinstance, is_new)
             return self.ballinstance, is_new
 
         # stat may vary by +/- 20% of base stat
@@ -598,12 +646,24 @@ class BallSpawnView(LayoutView):
         if bounty is not None and bounty.cached_special:
             special = bounty.cached_special
 
+        roll = await self.bot.hooks.run(
+            CatchRollContext(
+                view=self,
+                user=user,
+                player=player,
+                special=special,
+                attack_bonus=bonus_attack,
+                health_bonus=bonus_health,
+            )
+        )
+        special = roll.special
+
         ball = BallInstance(
             ball=self.model,
             player=player,
             special=special,
-            attack_bonus=bonus_attack,
-            health_bonus=bonus_health,
+            attack_bonus=roll.attack_bonus,
+            health_bonus=roll.health_bonus,
             server_id=guild.id if guild else None,
             spawned_time=self.message.created_at,
             catch_date=caught_time,
@@ -637,7 +697,21 @@ class BallSpawnView(LayoutView):
                 spawn_algo=self.algo,
             ).inc()
 
+        self._dispatch_caught(user, player, guild, ball, is_new)
         return ball, is_new
+
+    def _dispatch_caught(
+        self,
+        user: discord.User | discord.Member,
+        player: Player,
+        guild: discord.Guild | None,
+        ball: BallInstance,
+        is_new: bool,
+    ):
+        dispatch(
+            self.bot,
+            BallCaughtEvent(view=self, user=user, player=player, guild=guild, ball_instance=ball, is_new=is_new),
+        )
 
     def get_catch_message(self, ball: BallInstance, new_ball: bool, mention: str) -> str:
         """

@@ -45,7 +45,14 @@ from settings.models import settings
 
 from .bulk_give_selector import BulkGiveSelector
 from .countryballs_paginator import CountryballsDuplicateSource, CountryballsViewer
-from .donation import DonationRequest, GiveSkipReason, check_giveable, check_recipient, dispatch_gift
+from .donation import (
+    DonationRequest,
+    GiveSkipReason,
+    check_giveable,
+    check_recipient,
+    dispatch_ball_given,
+    dispatch_gift,
+)
 
 if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
@@ -119,6 +126,10 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
 
     def __init__(self, bot: "BallsDexBot"):
         self.bot = bot
+        # only consumed on a successful drop, so failed attempts don't put the user on cooldown
+        self.drop_cooldown: commands.CooldownMapping[discord.Interaction] = commands.CooldownMapping(
+            app_commands.Cooldown(1, 60), lambda i: i.user.id
+        )
 
     @app_commands.command()
     @app_commands.checks.cooldown(1, 10, key=lambda i: i.user.id)
@@ -636,6 +647,10 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         if not countryball:
             return
 
+        bucket = self.drop_cooldown.get_bucket(interaction)
+        if bucket and (retry_after := bucket.get_retry_after()):
+            raise app_commands.CommandOnCooldown(bucket, retry_after)
+
         config = await GuildConfig.objects.aget_or_none(guild_id=interaction.guild_id)
         if config and not config.manual_drop_enabled:
             await interaction.response.send_message(
@@ -672,6 +687,8 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         result = await ball.spawn(interaction.channel)  # type: ignore
 
         if result:
+            if bucket:
+                bucket.update_rate_limit()
             await interaction.followup.send(f"{settings.collectible_name.title()} dropped.", ephemeral=True)
             log.info(f"{interaction.user} dropped {countryball} (`{countryball.pk:0X}`) in {interaction.channel}.")
         else:
@@ -735,7 +752,12 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
             interaction = view.interaction_response
         else:
             await interaction.response.defer()
-        await countryball.lock_for_trade()
+        if not await countryball.try_lock_for_trade():
+            await interaction.followup.send(
+                f"This {settings.collectible_name} is currently locked for a trade. Please try again later.",
+                ephemeral=True,
+            )
+            return
         new_player, _ = await Player.objects.aget_or_create(discord_id=user.id)
         old_player = countryball.player
 
@@ -763,6 +785,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
 
         trade = await Trade.objects.acreate(player1=old_player, player2=new_player)
         await TradeObject.objects.acreate(trade=trade, ballinstance=countryball, player=old_player)
+        dispatch_ball_given(self.bot, old_player, new_player, [countryball], trade)
 
         cb_txt = (
             countryball.description(short=True, include_emoji=True, bot=self.bot, is_trade=True)
@@ -1222,7 +1245,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
             .exclude(special__hidden=True)
             .values("special__name")
             .annotate(count=Count("special__name"))
-            .order_by("-count")
+            .order_by("-count", "special__name")
         )
 
         try:

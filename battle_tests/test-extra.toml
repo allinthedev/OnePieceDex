@@ -55,7 +55,7 @@ enabled = true
 editable = false
 
 [[ballsdex.packages]]
-location = "git+https://github.com/dormieriancitizen/bd-fontchanger@v1.0.0"
+location = "git+https://github.com/dormieriancitizen/bd-fontchanger@v1.0.2"
 path = "bd_fontchanger"
 enabled = true
 

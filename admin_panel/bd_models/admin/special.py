@@ -5,6 +5,7 @@ from django.forms import Textarea
 from django.utils.safestring import mark_safe
 
 from ..models import Special
+from .mixins import RendererDropdownAdminMixin
 
 if TYPE_CHECKING:
     from django.db.models import Field
@@ -12,7 +13,7 @@ if TYPE_CHECKING:
 
 
 @admin.register(Special)
-class SpecialAdmin(admin.ModelAdmin):
+class SpecialAdmin(RendererDropdownAdminMixin):
     save_on_top = True
     fieldsets = [
         (
@@ -42,11 +43,11 @@ class SpecialAdmin(admin.ModelAdmin):
         (
             "Advanced",
             {
-                "fields": ["tradeable", "hidden", "counts_toward_collectors"],
+                "fields": ["tradeable", "hidden", "counts_toward_collectors", "renderer"],
                 "classes": ["collapse"],
                 "description": "A special given to collector cards is normally left out of every collector "
-                "requirement that does not name it, so a card cannot be the treasure it asks for. The last "
-                "option here hands that back.",
+                "requirement that does not name it, so a card cannot be the treasure it asks for. "
+                '"Counts for collectors" hands that back.',
             },
         ),
     ]

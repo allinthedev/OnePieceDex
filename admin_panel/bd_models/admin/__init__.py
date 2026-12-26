@@ -1,4 +1,4 @@
-from .ball import BallAdmin, BallGroupAdmin, EconomyAdmin, RegimeAdmin
+from .ball import BallAdmin, BallGroupAdmin, EconomyAdmin, RegimeAdmin, VariantAdmin
 from .ball_instance import BallInstanceAdmin
 from .bounty import BountyAdmin
 from .guild import GuildAdmin
@@ -11,6 +11,7 @@ __all__ = [
     "BallGroupAdmin",
     "EconomyAdmin",
     "RegimeAdmin",
+    "VariantAdmin",
     "BallInstanceAdmin",
     "BountyAdmin",
     "GuildAdmin",

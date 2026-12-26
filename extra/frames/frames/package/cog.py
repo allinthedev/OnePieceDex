@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import discord
 from discord.ext import commands
 
+from ballsdex.core.events import BallSpawnedEvent, dispatch
 from ballsdex.core.utils import checks
 from ballsdex.core.utils.transformers import BallEnabledTransform
 from bd_models.models import frames_skipped
@@ -219,11 +220,12 @@ class FramesCog(commands.Cog):
                     view_self.message = await channel.send(
                         view=view_self, file=discord.File(file_path, filename=file_name)
                     )
+                    dispatch(view_self.bot, BallSpawnedEvent(view=view_self, channel=channel))
                     return True
                 else:
-                    log.warning("Missing permission to spawn ball in channel %s.", channel)
+                    log.debug("Missing permission to spawn ball in channel %s.", channel)
             except discord.Forbidden:
-                log.warning("Missing permission to spawn ball in channel %s.", channel)
+                log.debug("Missing permission to spawn ball in channel %s.", channel)
             except discord.HTTPException:
                 log.error("Failed to spawn ball", exc_info=True)
             return False
