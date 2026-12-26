@@ -21,16 +21,12 @@ class BossSchedule(models.Model):
         ALTERNATE = "alternate", "Attack, defend, attack, defend..."
         RANDOM = "random", "Random order"
 
-    name = models.CharField(
-        max_length=64, help_text="For your own reference in this list, e.g. 'Kaido, Friday night'."
-    )
+    name = models.CharField(max_length=64, help_text="For your own reference in this list, e.g. 'Kaido, Friday night'.")
     ball = models.ForeignKey(
         Ball, on_delete=models.CASCADE, related_name="boss_schedules", help_text="The treasure fought as the boss."
     )
     ball_id: int
-    hp = models.PositiveBigIntegerField(
-        validators=(MinValueValidator(1),), help_text="The boss's health pool."
-    )
+    hp = models.PositiveBigIntegerField(validators=(MinValueValidator(1),), help_text="The boss's health pool.")
     channel_id = models.BigIntegerField(help_text="Discord channel ID the fight runs in.")
     starts_at = models.DateTimeField(help_text="When the bot opens the fight for players to join. UTC.")
     join_minutes = models.PositiveIntegerField(
@@ -103,7 +99,7 @@ class BossSchedule(models.Model):
         verbose_name_plural = "planned bosses"
         constraints = (
             models.CheckConstraint(
-                condition=models.Q(max_damage__gte=models.F("min_damage")), name="boss_damage_range",
+                condition=models.Q(max_damage__gte=models.F("min_damage")), name="boss_damage_range"
             ),
         )
 

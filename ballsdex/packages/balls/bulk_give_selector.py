@@ -58,9 +58,9 @@ class BulkGiveSelector(BaseBulkSelector):
         for child in self.view.walk_children():
             if hasattr(child, "disabled"):
                 child.disabled = True  # type: ignore
-        if self.view.original_message:
+        if self.view.original_message:  # pyright: ignore[reportAttributeAccessIssue]
             try:
-                await self.view.original_message.edit(view=self.view)
+                await self.view.original_message.edit(view=self.view)  # pyright: ignore[reportAttributeAccessIssue]
             except discord.NotFound:
                 pass
 

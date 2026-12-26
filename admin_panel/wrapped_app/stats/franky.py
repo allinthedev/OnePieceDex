@@ -164,7 +164,7 @@ def read(folder: Path, guild_id: str | None = None) -> dict[int, dict[str, Any]]
         block = {"level": None, "xp": None, "xpProgress": None, "messages": None, "quizCorrect": None}
         block.update(levels.get(discord_id, {}))
         if quiz.get(discord_id):
-            block["quizCorrect"] = quiz[discord_id]
+            block["quizCorrect"] = quiz[discord_id]  # pyright: ignore[reportArgumentType]
         if any(value is not None for value in block.values()):
             blocks[discord_id] = block
     return blocks

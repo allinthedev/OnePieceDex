@@ -278,7 +278,7 @@ def _crews(ctx: "Context") -> dict[int, dict[str, Any]]:
         current = crew_id is not None
         if crew_id is None and mine:
             crew_id = mine["last"][1]
-        crew = crews.get(crew_id)
+        crew = crews.get(crew_id)  # pyright: ignore[reportArgumentType]
         if crew is None:
             continue
         specialty = None
@@ -292,8 +292,8 @@ def _crews(ctx: "Context") -> dict[int, dict[str, Any]]:
             "current": current,
             "points": mine["by_crew"].get(crew_id, 0) if mine else 0,
             "pointsAllCrews": sum(mine["by_crew"].values()) if mine else 0,
-            "warsFought": fought.get(crew_id, 0),
-            "warsWon": won.get(crew_id, 0),
+            "warsFought": fought.get(crew_id, 0),  # pyright: ignore[reportArgumentType, reportCallIssue]
+            "warsWon": won.get(crew_id, 0),  # pyright: ignore[reportArgumentType, reportCallIssue]
             "ownWarsFought": sum(1 for war_id, _ in own_wars if war_id in winners),
             "ownWarsWon": sum(1 for war_id, at_crew in own_wars if at_crew in winners.get(war_id, ())),
             "specialty": specialty,

@@ -40,16 +40,7 @@ class ItemAdmin(admin.ModelAdmin):
             },
         ),
     ]
-    list_display = (
-        "name",
-        "section",
-        "position",
-        "prize",
-        "suggested",
-        "cards",
-        "minimum_rarity",
-        "maximum_rarity",
-    )
+    list_display = ("name", "section", "position", "prize", "suggested", "cards", "minimum_rarity", "maximum_rarity")
     list_editable = ("section", "position", "prize", "cards", "minimum_rarity", "maximum_rarity")
     list_filter = ("section", "created_at", "special")
     ordering = ["section", "position", "prize"]
@@ -257,8 +248,7 @@ class BerryTransactionAdmin(admin.ModelAdmin):
             if rows[-1].balance_after != player.money:
                 self.message_user(
                     request,
-                    f"{player}: current balance is {player.money:,} but the ledger ends at "
-                    f"{rows[-1].balance_after:,}.",
+                    f"{player}: current balance is {player.money:,} but the ledger ends at {rows[-1].balance_after:,}.",
                     level=messages.ERROR,
                 )
             elif not gaps:

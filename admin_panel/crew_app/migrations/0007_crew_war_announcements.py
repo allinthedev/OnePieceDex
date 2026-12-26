@@ -2,11 +2,7 @@
 
 from django.db import migrations, models
 
-SCOPES = [
-    ("all", "Every spawn channel"),
-    ("main", "The main server only"),
-    ("none", "Nowhere, announce nothing"),
-]
+SCOPES = [("all", "Every spawn channel"), ("main", "The main server only"), ("none", "Nowhere, announce nothing")]
 
 
 class Migration(migrations.Migration):
@@ -47,7 +43,6 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddIndex(
-            model_name="crewwarpayout",
-            index=models.Index(fields=["announced_at"], name="crewwar_payout_told_idx"),
+            model_name="crewwarpayout", index=models.Index(fields=["announced_at"], name="crewwar_payout_told_idx")
         ),
     ]

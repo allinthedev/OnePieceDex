@@ -253,7 +253,7 @@ class AssignTests(unittest.TestCase):
                     titles.RARITIES.index(rule.rarity), titles.RARITIES.index(held["rarity"]), (pid, rule.name, held)
                 )
                 if rule.rarity == held["rarity"]:
-                    self.assertGreaterEqual(ranks[rule.name], ranks[held["name"]], (pid, rule.name, held))
+                    self.assertGreaterEqual(ranks[rule.name], ranks[held["name"]], (pid, rule.name, held))  # pyright: ignore[reportArgumentType, reportCallIssue]
 
     def test_rarest_title_wins(self) -> None:
         self.assert_rarest_wins(make_ctx(self.excluded), self.players, self.result)

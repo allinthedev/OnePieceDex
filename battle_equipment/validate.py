@@ -29,7 +29,7 @@ FRUIT_TYPES = ("Logia", "Zoan", "Paramecia")
 UNTOUCHED = ("venustoken",)
 MULTIPLIER_MIN, MULTIPLIER_MAX = 0.25, 2.0
 RELATION_HEADER = ["attacker", "defender", "group", "multiplier", "note"]
-RELATION_MIN, RELATION_MAX = 0.1, 5.0        # the range load_battle_equipment accepts for a relation
+RELATION_MIN, RELATION_MAX = 0.1, 5.0  # the range load_battle_equipment accepts for a relation
 
 errors: list[str] = []
 warnings: list[str] = []
@@ -151,7 +151,7 @@ def between(text: str, name: str, file: str) -> list[str]:
 
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # pyright: ignore[reportAttributeAccessIssue]
     dump_path = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_DUMP
     if not dump_path.is_file():
         print(f"dump not found: {dump_path}")
@@ -167,10 +167,10 @@ def main() -> int:
     active = set(enabled.values())
     group_name = {group["id"]: group["name"] for group in tables["ballgroup"]}
     dump_groups = set(group_name.values())
-    in_group: dict[str, set[str]] = defaultdict(set)      # group -> active treasures
+    in_group: dict[str, set[str]] = defaultdict(set)  # group -> active treasures
     for link in tables["ballgroup_countryballs"]:
         if link["ball_id"] in enabled:
-            in_group[group_name[link["ballgroup_id"]]].add(enabled[link["ball_id"]])
+            in_group[group_name[link["ballgroup_id"]]].add(enabled[link["ball_id"]])  # pyright: ignore[reportArgumentType]
 
     # ----------------------------------------------------------------------- weapon_groups.sql
     sql_path = HERE / "weapon_groups.sql"
@@ -199,7 +199,7 @@ def main() -> int:
                 error(f"weapon_groups.sql: group {group!r} neither exists nor is created by the script")
             if ball in UNTOUCHED:
                 error(f"weapon_groups.sql: {ball!r} must not be touched")
-    for ball, group in members:                             # the groups as they will be after the script
+    for ball, group in members:  # the groups as they will be after the script
         if ball in active:
             in_group[group].add(ball)
     groups = dump_groups | set(new_groups)
@@ -219,7 +219,10 @@ def main() -> int:
                 error(f"weapon_groups.sql: {ball!r} is in {group!r} but is not in {WEAPONS!r}")
     for weapon in sorted(weapons):
         if len(precise_of[weapon]) != 1:
-            error(f"weapon {weapon!r} is in {len(precise_of[weapon])} precise weapon groups instead of 1: {precise_of[weapon]}")
+            error(
+                f"weapon {weapon!r} is in {len(precise_of[weapon])} precise weapon groups instead of 1: "
+                f"{precise_of[weapon]}"
+            )
     for group in new_groups:
         if not in_group[group]:
             error(f"weapon_groups.sql: group {group!r} has no member")
@@ -228,8 +231,8 @@ def main() -> int:
     affinities = read_csv(HERE / "affinities.csv", AFFINITY_HEADER)
     seen: dict[tuple[str, str, str], int] = {}
     layers = Counter()
-    owned: set[str] = set()                                 # items that have a layer 2 line
-    canon: dict[str, set[str]] = defaultdict(set)           # character -> items of its layer 2 lines
+    owned: set[str] = set()  # items that have a layer 2 line
+    canon: dict[str, set[str]] = defaultdict(set)  # character -> items of its layer 2 lines
     defaults: set[str] = set()
     for number, row in affinities:
         where = f"affinities.csv:{number}"
@@ -318,11 +321,14 @@ def main() -> int:
             error(f"{where}: same character + equipped_item + against_item + against_group as line {seen_rule[key]}")
         seen_rule[key] = number
         by_defender[(character, worn)].append((against_item, against_group, number))
-    for (character, worn), rules in by_defender.items():      # an item rule and a group rule that both fire
+    for (character, worn), rules in by_defender.items():  # an item rule and a group rule that both fire
         for against_item, _, number in rules:
             for _, against_group, other in rules:
                 if against_item and against_group and against_item in in_group[against_group]:
-                    warn(f"resistances.csv:{number} and :{other}: {against_item!r} is also in {against_group!r}, both rules fire together")
+                    warn(
+                        f"resistances.csv:{number} and :{other}: {against_item!r} is also in "
+                        f"{against_group!r}, both rules fire together"
+                    )
 
     # ----------------------------------------------------------------------- relations.csv
     relations = read_csv(HERE / "relations.csv", RELATION_HEADER)
@@ -368,10 +374,13 @@ def main() -> int:
         if key in seen_relation:
             error(f"{where}: same attacker + defender + group as line {seen_relation[key]}")
         seen_relation[key] = number
-    for first, second in combinations(sorted(set(crews)), 2):   # two group lines for the same pair of fighters
+    for first, second in combinations(sorted(set(crews)), 2):  # two group lines for the same pair of fighters
         shared = in_group[first] & in_group[second] & characters
         if len(shared) > 1:
-            warn(f"relations.csv: groups {first!r} and {second!r} share {sorted(shared)}; between them the engine keeps the line of the smaller group")
+            warn(
+                f"relations.csv: groups {first!r} and {second!r} share {sorted(shared)}; "
+                f"between them the engine keeps the line of the smaller group"
+            )
 
     # ----------------------------------------------------------------------- REVIEW.md
     review = read_text(HERE / "REVIEW.md")
@@ -399,7 +408,9 @@ def main() -> int:
                 error(f"REVIEW.md: character line with {len(cells)} cells instead of 6: {line[:80]!r}")
                 continue
             listed.append(cells[1])
-            shown = {re.sub(r" \(\d+ %\)$", "", item) for cell in cells[2:4] for item in cell.split("<br>") if item != "—"}
+            shown = {
+                re.sub(r" \(\d+ %\)$", "", item) for cell in cells[2:4] for item in cell.split("<br>") if item != "—"
+            }
             if shown != canon[cells[1]]:
                 warn(f"REVIEW.md: the items shown for {cells[1]!r} differ from affinities.csv (document out of date?)")
         for name, count in Counter(listed).items():
@@ -415,12 +426,19 @@ def main() -> int:
             error("REVIEW.md: no '## Doutes' section")
 
     # ----------------------------------------------------------------------- report
-    print(f"dump: {dump_path.name} - {len(active)} active treasures: {len(characters)} characters, "
-          f"{len(fruits)} devil fruits, {len(weapons)} weapons")
-    print(f"weapon groups: {len(new_groups)} - " + ", ".join(f"{group} ({len(in_group[group])})" for group in new_groups))
+    print(
+        f"dump: {dump_path.name} - {len(active)} active treasures: {len(characters)} characters, "
+        f"{len(fruits)} devil fruits, {len(weapons)} weapons"
+    )
+    print(
+        f"weapon groups: {len(new_groups)} - " + ", ".join(f"{group} ({len(in_group[group])})" for group in new_groups)
+    )
     print(f"affinities: {len(affinities)} lines - layer 1: {layers[1]}, layer 2: {layers[2]}, layer 3: {layers[3]}")
     print(f"resistances: {len(resistances)} rules")
-    print(f"relations: {len(relations)} rules - {len(crews)} on a group, {len(relations) - len(crews)} between two characters")
+    print(
+        f"relations: {len(relations)} rules - {len(crews)} on a group, "
+        f"{len(relations) - len(crews)} between two characters"
+    )
     print(f"items: {len(owned)} with a layer 2 line, {len(ownerless)} ownerless")
     print(f"REVIEW.md: {doubts} doubts")
     for message in warnings:

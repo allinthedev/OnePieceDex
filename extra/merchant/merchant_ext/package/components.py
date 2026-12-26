@@ -28,12 +28,7 @@ log = logging.getLogger(__name__)
 
 
 # what a shop shows first: the treasures people come for and the bundles of them, then the packs, then the boosts
-SHELVES = (
-    MerchantItem.Kind.TREASURE,
-    MerchantItem.Kind.BUNDLE,
-    MerchantItem.Kind.PACK,
-    MerchantItem.Kind.BOOST,
-)
+SHELVES = (MerchantItem.Kind.TREASURE, MerchantItem.Kind.BUNDLE, MerchantItem.Kind.PACK, MerchantItem.Kind.BOOST)
 
 
 def shelf_order(item: MerchantItem) -> tuple[int, int, str]:
@@ -123,12 +118,7 @@ class QuantityModal(discord.ui.Modal):
         await interaction.response.defer(thinking=True, ephemeral=True)
         try:
             bought = await buy_many(
-                self.bot,
-                self.player,
-                self.item,
-                quantity,
-                server_id=interaction.guild_id,
-                discount_percent=discount,
+                self.bot, self.player, self.item, quantity, server_id=interaction.guild_id, discount_percent=discount
             )
         except PurchaseError as error:
             await interaction.followup.send(str(error), ephemeral=True)
@@ -211,25 +201,21 @@ class BuyItemView(Pages):
                 description = f"Price: {str(asked) + unit if asked else 'Free'}"
             if item.stock is not None:
                 description += f" • {item.stock_text}"
-            if item.is_boost and item._state.fields_cache.get("boost") is not None:
+            if item.is_boost and item._state.fields_cache.get("boost") is not None:  # pyright: ignore[reportAttributeAccessIssue]
                 # a menu line holds 100 characters: the effect itself, the price first
                 boost = item.boost
-                special = boost.cached_special
-                what = describe(boost.kind, boost.magnitude, boost.spawns, special.name if special else "")
+                special = boost.cached_special  # pyright: ignore[reportAttributeAccessIssue]
+                what = describe(boost.kind, boost.magnitude, boost.spawns, special.name if special else "")  # pyright: ignore[reportAttributeAccessIssue]
                 description = f"{description} • {what}"
             if item.is_bundle and self.inside.get(item.pk):
                 description = f"{description} • {', '.join(self.inside[item.pk])}"
-            options.append(
-                discord.SelectOption(label=item.name, description=description[:100], value=str(item.pk))
-            )
+            options.append(discord.SelectOption(label=item.name, description=description[:100], value=str(item.pk)))
         self.buy_item_select.options = options
 
     @select(placeholder="Select an item to buy")
     async def buy_item_select(self, interaction: discord.Interaction["BallsDexBot"], select: Select):
         value = int(select.values[0])
-        item = await MerchantItem.objects.select_related("event_pass", "boost", "ball", "special").aget(
-            pk=value
-        )
+        item = await MerchantItem.objects.select_related("event_pass", "boost", "ball", "special").aget(pk=value)
         if item.sold_out:
             await interaction.response.send_message(f"**{item.name}** is sold out!", ephemeral=True)
             return
@@ -260,12 +246,8 @@ class BuyItemView(Pages):
             return
 
         try:
-            bought = await buy_item(
-                self.bot, player, item, server_id=interaction.guild_id, discount_percent=discount
-            )
+            bought = await buy_item(self.bot, player, item, server_id=interaction.guild_id, discount_percent=discount)
         except PurchaseError as error:
             await interaction.followup.send(str(error))
             return
-        await interaction.followup.send(
-            await purchase_message(self.bot, item, bought, discount_percent=discount)
-        )
+        await interaction.followup.send(await purchase_message(self.bot, item, bought, discount_percent=discount))

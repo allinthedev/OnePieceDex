@@ -52,6 +52,8 @@ class SecretSanta(models.Model):
         help_text="What every card in a parcel comes out as. The Christmas special.",
     )
     special_id: int
+    entries: models.QuerySet["SantaEntry"]
+    gifts: models.QuerySet["SantaGift"]
 
     signup_opens_at = models.DateTimeField(help_text="Players can sign up from here. Times are UTC.")
     signup_closes_at = models.DateTimeField(help_text="And not after. The draw happens once this has passed.")
@@ -176,6 +178,8 @@ class SantaEntry(models.Model):
         help_text="The entry this one gives to, set by the draw.",
     )
     gives_to_id: int | None
+    gift_given: models.QuerySet["SantaGift"]
+    wishes: models.QuerySet["SantaWish"]
     joined_at = models.DateTimeField(auto_now_add=True, editable=False)
 
     class Meta:

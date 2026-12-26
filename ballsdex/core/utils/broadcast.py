@@ -26,11 +26,7 @@ CONCURRENCY = 10
 
 
 async def announce_to_spawn_channels(
-    bot: "BallsDexBot",
-    embed: discord.Embed,
-    *,
-    scope: str = AnnouncementScope.ALL,
-    concurrency: int = CONCURRENCY,
+    bot: "BallsDexBot", embed: discord.Embed, *, scope: str = AnnouncementScope.ALL, concurrency: int = CONCURRENCY
 ) -> tuple[int, int]:
     """
     Post an embed in the spawn channels the scope asks for. Returns `(sent, missed)`.

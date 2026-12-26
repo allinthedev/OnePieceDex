@@ -79,7 +79,7 @@ def base_price(rarity: float, min_price: int, max_price: int) -> int | None:
     except ImportError:
         return None
     try:
-        return pricing.base_value(rarity, SimpleNamespace(min_price=min_price, max_price=max_price))
+        return pricing.base_value(rarity, SimpleNamespace(min_price=min_price, max_price=max_price))  # pyright: ignore[reportArgumentType]
     except (TypeError, ZeroDivisionError):
         return None
 

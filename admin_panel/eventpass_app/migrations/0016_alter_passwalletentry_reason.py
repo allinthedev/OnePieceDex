@@ -23,5 +23,5 @@ class Migration(migrations.Migration):
             model_name="passwalletentry",
             name="reason",
             field=models.CharField(choices=REASONS, default="admin", max_length=16),
-        ),
+        )
     ]

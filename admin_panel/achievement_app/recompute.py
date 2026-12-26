@@ -92,7 +92,7 @@ def _progress_by_player(achievement: Achievement) -> tuple[dict[int, int], int]:
                 progress = {}
                 for row in given.values("trade_id", "player_id").annotate(n=Count("id")):
                     progress[row["player_id"]] = max(progress.get(row["player_id"], 0), row["n"])
-                return progress, target
+                return progress, target  # pyright: ignore[reportReturnType]
             rows = given.values("player_id").annotate(progress=Count("id"))
             return {row["player_id"]: row["progress"] for row in rows}, target
 
@@ -154,7 +154,7 @@ def _progress_by_player(achievement: Achievement) -> tuple[dict[int, int], int]:
 
         case AchievementType.PLAYTIME:
             now = timezone.now()
-            days_per_unit = DAYS_PER_UNIT[achievement.time_unit]
+            days_per_unit = DAYS_PER_UNIT[achievement.time_unit]  # pyright: ignore[reportArgumentType]
             return {
                 player_id: (now - first_catch).days // days_per_unit
                 for player_id, first_catch in PlayerAchievementStats.objects.filter(

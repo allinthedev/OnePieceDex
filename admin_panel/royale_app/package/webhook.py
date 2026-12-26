@@ -99,7 +99,7 @@ async def handle_report(request: web.Request) -> web.Response:
         return web.json_response({"error": str(error)}, status=400)
 
     guild_id = body.get("guild_id")
-    if not config.allows(guild_id):
+    if not config.allows(guild_id):  # pyright: ignore[reportOptionalMemberAccess]
         return _refuse_server(guild_id)
 
     try:
@@ -132,7 +132,7 @@ async def handle_crews(request: web.Request) -> web.Response:
         return web.json_response({"error": "the body is not valid JSON"}, status=400)
 
     guild_id = body.get("guild_id") if isinstance(body, dict) else None
-    if not config.allows(guild_id):
+    if not config.allows(guild_id):  # pyright: ignore[reportOptionalMemberAccess]
         return _refuse_server(guild_id)
 
     try:

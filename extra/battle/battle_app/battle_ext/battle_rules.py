@@ -75,7 +75,7 @@ def rarity_range(rules: dict[str, Any]) -> str | None:
     if low is None and high is None:
         return None
     if low is None:
-        return f"nothing more common than rarity **{number(high)}**"
+        return f"nothing more common than rarity **{number(high)}**"  # pyright: ignore[reportArgumentType]
     if high is None:
         return f"nothing rarer than rarity **{number(low)}**"
     if low == high:

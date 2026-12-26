@@ -190,7 +190,7 @@ class MerchantItemAdmin(admin.ModelAdmin):
         """What the Hotel pays for the treasure behind this item, to price it against."""
         if obj.ball_id is None:
             return "-"
-        return treasure_value.short_label(obj.ball.rarity)
+        return treasure_value.short_label(obj.ball.rarity)  # pyright: ignore[reportOptionalMemberAccess]
 
     @admin.display(description="In currency")
     def currency_price(self, obj: MerchantItem):
@@ -204,7 +204,7 @@ class MerchantItemAdmin(admin.ModelAdmin):
     def hotel_value(self, obj: MerchantItem | None):
         if obj is None or obj.ball_id is None:
             return "Pick the treasure below and save, and what the Hotel pays for it shows up here."
-        lines = treasure_value.detail_lines(obj.ball.rarity)
+        lines = treasure_value.detail_lines(obj.ball.rarity)  # pyright: ignore[reportOptionalMemberAccess]
         return format_html_join(mark_safe("<br>"), "{}", ((line,) for line in lines))
 
     @admin.display(description="In the range right now")
@@ -225,7 +225,7 @@ class MerchantItemAdmin(admin.ModelAdmin):
         rarest, commonest = pool.first(), pool.last()
         lines = [
             f"{count} treasure{'s' if count > 1 else ''} at {obj.pack_range_text} right now, from "
-            f"{rarest.country} ({rarest.rarity:g}, the rarest) to {commonest.country} ({commonest.rarity:g}, the "
+            f"{rarest.country} ({rarest.rarity:g}, the rarest) to {commonest.country} ({commonest.rarity:g}, the "  # pyright: ignore[reportOptionalMemberAccess]
             "commonest).",
             "Counted: enabled, tradeable, rarity above 0. Anything else never comes out of a pack.",
         ]
@@ -244,8 +244,8 @@ class MerchantItemAdmin(admin.ModelAdmin):
             # sorted here: ordering the relation would throw the prefetch away and query once per row
             return "Bundle: " + ", ".join(sorted(ball.country for ball in obj.bundle_balls.all()))
         if obj.ball_id is None:
-            return obj.boost.name if obj.boost_id else "-"
-        return obj.ball.country
+            return obj.boost.name if obj.boost_id else "-"  # pyright: ignore[reportAttributeAccessIssue]
+        return obj.ball.country  # pyright: ignore[reportOptionalMemberAccess]
 
     @admin.display(description="Name of the special")
     def special_name(self, obj: MerchantItem):
@@ -254,14 +254,7 @@ class MerchantItemAdmin(admin.ModelAdmin):
 
 @admin.register(GlobalShop)
 class GlobalShopAdmin(admin.ModelAdmin):
-    list_display = (
-        "pk",
-        "name",
-        "item_count",
-        "happy_hour_discount_percent",
-        "auto_announce_weekday",
-        "announced_at",
-    )
+    list_display = ("pk", "name", "item_count", "happy_hour_discount_percent", "auto_announce_weekday", "announced_at")
     search_fields = ("name",)
     filter_horizontal = ("items",)
     save_on_top = True

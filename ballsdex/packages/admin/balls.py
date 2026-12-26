@@ -139,9 +139,7 @@ async def _spawn_frame(ctx: commands.Context[BallsDexBot], flags: SpawnFlags) ->
     return False, None
 
 
-async def _no_such_frame(
-    ctx: commands.Context[BallsDexBot], ball: Ball, asked: str, special: Special | None
-) -> None:
+async def _no_such_frame(ctx: commands.Context[BallsDexBot], ball: Ball, asked: str, special: Special | None) -> None:
     """
     Tell an admin the frame they named is not on this treasure, and list what is.
 
@@ -152,8 +150,7 @@ async def _no_such_frame(
     choices = _frame_choices(ball, special_id)
     if not choices:
         await ctx.send(
-            f"No frame `{asked}` for {ball.country}, and it has no frame at all for these settings.",
-            ephemeral=True,
+            f"No frame `{asked}` for {ball.country}, and it has no frame at all for these settings.", ephemeral=True
         )
         return
     listed = "\n".join(f"- {choice}" for choice in choices[:25])
@@ -201,7 +198,7 @@ async def _spawn_bomb(
             ball.hp_bonus = hp_bonus
             if frame is not None:
                 # read by the frames package when the spawn draws itself, and kept by the treasure caught from it
-                ball.forced_frame = frame
+                ball.forced_frame = frame  # pyright: ignore[reportAttributeAccessIssue]
             result = await ball.spawn(channel)
             if not result:
                 task.cancel()
@@ -249,16 +246,12 @@ async def spawn(ctx: commands.Context[BallsDexBot], *, flags: SpawnFlags):
 
     if flags.group is not None:
         if flags.countryball is not None:
-            await ctx.send(
-                f"You cannot specify both a {settings.collectible_name} and a group.", ephemeral=True
-            )
+            await ctx.send(f"You cannot specify both a {settings.collectible_name} and a group.", ephemeral=True)
             return
         cached_group = groups.get(flags.group.pk)
         # a rarity of 0 is never drawn, and a group made only of those has nothing to pick from
         if not cached_group or not any(x.enabled and x.rarity > 0 for x in cached_group.balls):
-            await ctx.send(
-                f"No {settings.collectible_name} in group `{flags.group.name}` can spawn.", ephemeral=True
-            )
+            await ctx.send(f"No {settings.collectible_name} in group `{flags.group.name}` can spawn.", ephemeral=True)
             return
 
     go_ahead, frame = await _spawn_frame(ctx, flags)
@@ -310,7 +303,7 @@ async def spawn(ctx: commands.Context[BallsDexBot], *, flags: SpawnFlags):
     ball.hp_bonus = flags.hp_bonus
     if frame is not None:
         # read by the frames package when the spawn draws itself, and kept by the treasure caught from it
-        ball.forced_frame = frame
+        ball.forced_frame = frame  # pyright: ignore[reportAttributeAccessIssue]
     result = await ball.spawn(flags.channel or ctx.channel)  # type: ignore
 
     if result:
@@ -489,9 +482,7 @@ async def bulkgive(ctx: commands.Context[BallsDexBot], *, flags: BulkGiveFlags):
     else:
         pool = [(pk, rarity) async for pk, rarity in _bulk_give_pool(flags).values_list("pk", "rarity")]
         if not pool:
-            await ctx.send(
-                f"No {settings.collectible_name} matches that: {_bulk_give_scope(flags)}.", ephemeral=True
-            )
+            await ctx.send(f"No {settings.collectible_name} matches that: {_bulk_give_scope(flags)}.", ephemeral=True)
             return
         what = f"at random out of {len(pool)} ({_bulk_give_scope(flags)})"
 
@@ -817,11 +808,7 @@ async def balls_transferinv(
 @balls.command(name="dropinv", with_app_command=False)
 @checks.has_permissions("bd_models.change_ballinstance")
 async def balls_dropinv(
-    ctx: commands.Context[BallsDexBot],
-    user: discord.User,
-    channel: discord.TextChannel,
-    *,
-    flags: DropInventoryFlags,
+    ctx: commands.Context[BallsDexBot], user: discord.User, channel: discord.TextChannel, *, flags: DropInventoryFlags
 ):
     """
     Drop a user's inventory in a channel, to be caught by others.
@@ -865,9 +852,7 @@ async def balls_dropinv(
 
     dropped = locked = 0
     failed = False
-    instances = [
-        card async for card in qs.select_related("player", "ball", "special").order_by("pk")[: flags.n]
-    ]
+    instances = [card async for card in qs.select_related("player", "ball", "special").order_by("pk")[: flags.n]]
     for card in instances:
         try:
             ball = await cog.countryball_cls.from_existing(ctx.bot, card)

@@ -13,8 +13,8 @@ if TYPE_CHECKING:
 def default_settings_forward(apps: "Apps", schema_editor: "BaseDatabaseSchemaEditor"):
     settings = cast(type["CurrencySettings"], apps.get_model("currency_app", "CurrencySettings"))
     instance = settings.objects.create()
-    instance.name = "Coin"
-    instance.plural_name = "Coins"
+    instance.name = "Coin"  # pyright: ignore[reportAttributeAccessIssue]
+    instance.plural_name = "Coins"  # pyright: ignore[reportAttributeAccessIssue]
     instance.save()
 
 

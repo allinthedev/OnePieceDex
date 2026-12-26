@@ -202,10 +202,7 @@ class AdventCog(commands.GroupCog, name="Advent", group_name="advent"):
             player,
             Event.ADVENT_OPEN,
             context=EventContext(
-                day=result.day,
-                total=result.opened_total,
-                amount=-result.paid,
-                server_id=interaction.guild_id,
+                day=result.day, total=result.opened_total, amount=-result.paid, server_id=interaction.guild_id
             ),
             channel_id=interaction.channel_id,
         )

@@ -338,7 +338,7 @@ def _dated_key(day: date, special_id: int | None, name: str, capacity: dict[str,
     variant = slugify_frame_name(name)
     plain = frame_key(day, special_id)
     held = capacity.get(plain)
-    taken_by_another = is_frame_entry(held) and slugify_frame_name(str(held.get("name") or "")) != variant
+    taken_by_another = is_frame_entry(held) and slugify_frame_name(str(held.get("name") or "")) != variant  # pyright: ignore[reportOptionalMemberAccess]
     return frame_key(day, special_id, variant) if taken_by_another and variant else plain
 
 

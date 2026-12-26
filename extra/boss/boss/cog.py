@@ -231,7 +231,7 @@ class Boss(commands.GroupCog, name="boss"):
         self.balls = []  # Track selected balls to prevent duplicates
         self.round = 0  # Will be set to 1 when battle starts
         self.picking = False
-        self.attack = True
+        self.attack = True  # pyright: ignore[reportAttributeAccessIssue]
         self.bossattack = 0
         self.disqualified = []  # Track disqualified users
         self.lasthitter = 0  # Track last person to hit boss
@@ -262,7 +262,7 @@ class Boss(commands.GroupCog, name="boss"):
                 if not dj_user.is_active:
                     return False
                 return await dj_user.ahas_perms(["bd_models.add_ballinstance"])
-            except user_model.DoesNotExist:
+            except user_model.DoesNotExist:  # pyright: ignore[reportPossiblyUnboundVariable]
                 return False
 
         return app_commands.check(check)
@@ -302,9 +302,7 @@ class Boss(commands.GroupCog, name="boss"):
 
         try:
             await interaction.followup.send(f"Boss battle started with {countryball.country}!", ephemeral=True)
-            await self._open_fight(
-                interaction.channel, countryball, hp_amount, start_image, attack_image, defend_image
-            )
+            await self._open_fight(interaction.channel, countryball, hp_amount, start_image, attack_image, defend_image)
         except Exception as e:
             log.error(f"Error starting boss battle: {e}")
             await interaction.followup.send(f"Error starting boss battle: {e}", ephemeral=True)
@@ -481,17 +479,17 @@ class Boss(commands.GroupCog, name="boss"):
 
         # Create totalstats.txt file
         stats_content = f"{total}{total2}"
-        stats_file = discord.File(fp=io.StringIO(stats_content), filename="totalstats.txt")
+        stats_file = discord.File(fp=io.StringIO(stats_content), filename="totalstats.txt")  # pyright: ignore[reportArgumentType]
 
         await self._announce_participation(bosswinner, interaction.channel_id)
 
         if bosswinner == 0 or winner == "None":
             await interaction.followup.send("Boss successfully concluded", ephemeral=True)
-            await interaction.channel.send(
+            await interaction.channel.send(  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
                 f"# Boss has concluded {self.bot.get_emoji(self.bossball.emoji_id) if self.bossball else ''}"
                 f"\nThe boss has won the Boss Battle!"
             )
-            await interaction.channel.send(file=stats_file)
+            await interaction.channel.send(file=stats_file)  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
 
             # Reset all battle state
             self._reset_battle_state()
@@ -500,7 +498,7 @@ class Boss(commands.GroupCog, name="boss"):
         # Reward the winner
         await self._reward_winner(bosswinner, channel=interaction.channel)
         await interaction.followup.send("Boss successfully concluded", ephemeral=True)
-        await interaction.channel.send(file=stats_file)
+        await interaction.channel.send(file=stats_file)  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
 
         # Reset battle state
         self._reset_battle_state()
@@ -593,7 +591,7 @@ class Boss(commands.GroupCog, name="boss"):
             await channel.send(f"# Round {self.round} has ended {emoji}\n{outcome}")
 
         if self.currentvalue:
-            await channel.send(file=discord.File(fp=io.StringIO(self.currentvalue), filename="roundstats.txt"))
+            await channel.send(file=discord.File(fp=io.StringIO(self.currentvalue), filename="roundstats.txt"))  # pyright: ignore[reportArgumentType]
         self.currentvalue = ""
 
     @admin.command()
@@ -625,11 +623,11 @@ class Boss(commands.GroupCog, name="boss"):
         one go through exactly the same steps.
         """
         self.round += 1
-        file = await self._boss_file(self.bossattack_image, self.bossball.wild_card)
+        file = await self._boss_file(self.bossattack_image, self.bossball.wild_card)  # pyright: ignore[reportOptionalMemberAccess]
 
         await channel.send(
-            f"Round {self.round}\n# {self.bossball.country} is preparing to attack! "
-            f"{self.bot.get_emoji(self.bossball.emoji_id)}",
+            f"Round {self.round}\n# {self.bossball.country} is preparing to attack! "  # pyright: ignore[reportOptionalMemberAccess]
+            f"{self.bot.get_emoji(self.bossball.emoji_id)}",  # pyright: ignore[reportOptionalMemberAccess]
             file=file,
         )
         await channel.send(
@@ -638,7 +636,7 @@ class Boss(commands.GroupCog, name="boss"):
         )
 
         self.picking = True
-        self.attack = True
+        self.attack = True  # pyright: ignore[reportAttributeAccessIssue]
         self.bossattack = attack_amount if attack_amount is not None else random.randint(DAMAGERNG[0], DAMAGERNG[1])
 
     @admin.command()
@@ -673,11 +671,11 @@ class Boss(commands.GroupCog, name="boss"):
     async def _begin_defend(self, channel):
         """Open a round where the boss defends. Shared by the command and the auto driver."""
         self.round += 1
-        file = await self._boss_file(self.bossdefend_image, self.bossball.wild_card)
+        file = await self._boss_file(self.bossdefend_image, self.bossball.wild_card)  # pyright: ignore[reportOptionalMemberAccess]
 
         await channel.send(
-            f"Round {self.round}\n# {self.bossball.country} is preparing to defend! "
-            f"{self.bot.get_emoji(self.bossball.emoji_id)}",
+            f"Round {self.round}\n# {self.bossball.country} is preparing to defend! "  # pyright: ignore[reportOptionalMemberAccess]
+            f"{self.bot.get_emoji(self.bossball.emoji_id)}",  # pyright: ignore[reportOptionalMemberAccess]
             file=file,
         )
         await channel.send(
@@ -686,7 +684,7 @@ class Boss(commands.GroupCog, name="boss"):
         )
 
         self.picking = True
-        self.attack = False
+        self.attack = False  # pyright: ignore[reportAttributeAccessIssue]
 
     @admin.command()
     @admin_permissions_check()
@@ -791,7 +789,7 @@ class Boss(commands.GroupCog, name="boss"):
         self.balls = []
         self.round = 0
         self.picking = False
-        self.attack = True
+        self.attack = True  # pyright: ignore[reportAttributeAccessIssue]
         self.pending_selections = {}
 
         file = await self._boss_file(start_image, ball.collection_card)
@@ -801,7 +799,7 @@ class Boss(commands.GroupCog, name="boss"):
             file=file,
             view=view,
         )
-        view.message = message
+        view.message = message  # pyright: ignore[reportAttributeAccessIssue]
         return message
 
     async def _wait_for_picks(self, channel, seconds: int):
@@ -825,9 +823,7 @@ class Boss(commands.GroupCog, name="boss"):
         waiting = [user_id for user_id in self.users if [user_id, self.round] not in self.usersinround]
         if waiting:
             mentions = " ".join(f"<@{user_id}>" for user_id in waiting)
-            await channel.send(
-                f"⏰ **One minute left** to pick, or you are out of this round.\n{mentions}"
-            )
+            await channel.send(f"⏰ **One minute left** to pick, or you are out of this round.\n{mentions}")
         await asyncio.sleep(WARNING_SECONDS)
 
     async def _run_auto(self, channel, swings: int, low: int, high: int, pattern: str, seconds: int):
@@ -962,9 +958,9 @@ class Boss(commands.GroupCog, name="boss"):
         open the same one.
         """
         now = timezone.now()
-        due = BossSchedule.objects.filter(
-            enabled=True, started_at__isnull=True, starts_at__lte=now
-        ).select_related("ball")
+        due = BossSchedule.objects.filter(enabled=True, started_at__isnull=True, starts_at__lte=now).select_related(
+            "ball"
+        )
         async for plan in due:
             if self.boss_enabled:
                 return  # a fight is already running; try again next minute
@@ -983,17 +979,10 @@ class Boss(commands.GroupCog, name="boss"):
     async def _run_planned(self, plan: BossSchedule, channel):
         """Open a planned fight, hold the joining window, then play it out if it was told to."""
         await self._open_fight(
-            channel,
-            plan.ball,
-            plan.hp,
-            plan.start_image or None,
-            plan.attack_image or None,
-            plan.defend_image or None,
+            channel, plan.ball, plan.hp, plan.start_image or None, plan.attack_image or None, plan.defend_image or None
         )
         log.info(f"boss: planned fight {plan.name!r} opened in {plan.channel_id}", extra={"webhook": True})
-        await channel.send(
-            f"-# Joining closes in {plan.join_minutes} min. Press the button above to take part."
-        )
+        await channel.send(f"-# Joining closes in {plan.join_minutes} min. Press the button above to take part.")
         await asyncio.sleep(plan.join_minutes * 60)
 
         if not self.boss_enabled:
@@ -1003,15 +992,12 @@ class Boss(commands.GroupCog, name="boss"):
             self._reset_battle_state()
             return
         if not plan.auto:
-            await channel.send(
-                f"-# {len(self.users)} fighters are in. An admin drives the rounds from here."
-            )
+            await channel.send(f"-# {len(self.users)} fighters are in. An admin drives the rounds from here.")
             return
 
         await channel.send(f"-# {len(self.users)} fighters are in. The fight begins.")
         self.auto_task = asyncio.create_task(
-            self._run_auto(channel, plan.swings, plan.min_damage, plan.max_damage, plan.pattern,
-                           plan.seconds_per_round)
+            self._run_auto(channel, plan.swings, plan.min_damage, plan.max_damage, plan.pattern, plan.seconds_per_round)
         )
 
     @start_planned_fights.before_loop
@@ -1041,9 +1027,13 @@ class Boss(commands.GroupCog, name="boss"):
         """
         await interaction.response.defer(ephemeral=True, thinking=True)
 
+        if not user and not user_id:
+            await interaction.followup.send("You must provide either `user` or `user_id`.", ephemeral=True)
+            return
+
         if not user:
             try:
-                user = await self.bot.fetch_user(int(user_id))
+                user = await self.bot.fetch_user(int(user_id))  # pyright: ignore[reportArgumentType]
             except ValueError:
                 await interaction.followup.send("The user ID you gave is not valid.", ephemeral=True)
                 return
@@ -1053,23 +1043,23 @@ class Boss(commands.GroupCog, name="boss"):
         else:
             user_id = str(user.id)
 
-        if int(user_id) in self.disqualified:
+        if int(user_id) in self.disqualified:  # pyright: ignore[reportArgumentType]
             if undisqualify:
-                self.disqualified.remove(int(user_id))
+                self.disqualified.remove(int(user_id))  # pyright: ignore[reportArgumentType]
                 await interaction.followup.send(f"{user} has been removed from disqualification.", ephemeral=True)
             else:
                 await interaction.followup.send(f"{user} has already been disqualified.", ephemeral=True)
         elif undisqualify:
             await interaction.followup.send(f"{user} has **not** been disqualified yet.", ephemeral=True)
         elif not self.boss_enabled:
-            self.disqualified.append(int(user_id))
+            self.disqualified.append(int(user_id))  # pyright: ignore[reportArgumentType]
             await interaction.followup.send(f"{user} will be disqualified from the next fight.", ephemeral=True)
-        elif int(user_id) not in self.users:
-            self.disqualified.append(int(user_id))
+        elif int(user_id) not in self.users:  # pyright: ignore[reportArgumentType]
+            self.disqualified.append(int(user_id))  # pyright: ignore[reportArgumentType]
             await interaction.followup.send(f"{user} has been disqualified successfully.", ephemeral=True)
         else:
-            self.users.remove(int(user_id))
-            self.disqualified.append(int(user_id))
+            self.users.remove(int(user_id))  # pyright: ignore[reportArgumentType]
+            self.disqualified.append(int(user_id))  # pyright: ignore[reportArgumentType]
             await interaction.followup.send(f"{user} has been disqualified successfully.", ephemeral=True)
 
     @admin.command()
@@ -1098,7 +1088,7 @@ class Boss(commands.GroupCog, name="boss"):
 
         if not user:
             try:
-                user = await self.bot.fetch_user(int(user_id))
+                user = await self.bot.fetch_user(int(user_id))  # pyright: ignore[reportArgumentType]
             except ValueError:
                 await interaction.followup.send("The user ID you gave is not valid.", ephemeral=True)
                 return
@@ -1110,12 +1100,12 @@ class Boss(commands.GroupCog, name="boss"):
 
         if not self.boss_enabled:
             return await interaction.followup.send("Boss is disabled", ephemeral=True)
-        if int(user_id) in self.users:
+        if int(user_id) in self.users:  # pyright: ignore[reportArgumentType]
             return await interaction.followup.send("This user is already in the boss battle.", ephemeral=True)
 
-        self.users.append(int(user_id))
-        if int(user_id) in self.disqualified:
-            self.disqualified.remove(int(user_id))
+        self.users.append(int(user_id))  # pyright: ignore[reportArgumentType]
+        if int(user_id) in self.disqualified:  # pyright: ignore[reportArgumentType]
+            self.disqualified.remove(int(user_id))  # pyright: ignore[reportArgumentType]
 
         await interaction.followup.send(f"{user} has been force-joined into the Boss Battle.", ephemeral=True)
         await self._log_action(
@@ -1152,7 +1142,7 @@ class Boss(commands.GroupCog, name="boss"):
             await interaction.followup.send("All users have selected", ephemeral=True)
         elif len(pingsmsg) < 2000:
             await interaction.followup.send("Ping Successful", ephemeral=True)
-            await interaction.channel.send(pingsmsg)
+            await interaction.channel.send(pingsmsg)  # pyright: ignore[reportAttributeAccessIssue, reportOptionalMemberAccess]
         else:
             await interaction.followup.send("Message too long, exceeds 2000 character limit", ephemeral=True)
 
@@ -1222,7 +1212,7 @@ Damage Records: {len(self.usersdamage)}"""
 
                 if channel:
                     await channel.send(
-                        f"# Boss has concluded {self.bot.get_emoji(self.bossball.emoji_id)}"
+                        f"# Boss has concluded {self.bot.get_emoji(self.bossball.emoji_id)}"  # pyright: ignore[reportOptionalMemberAccess]
                         f"\n<@{bosswinner}> has won the Boss Battle!\n\n"
                         f"`Boss` `{self.bossball}` {settings.collectible_name} was successfully given.\n"
                     )
@@ -1248,7 +1238,7 @@ Damage Records: {len(self.usersdamage)}"""
         self.usersdamage = []
         self.usersinround = []
         self.bossHP = 0
-        self.attack = False
+        self.attack = False  # pyright: ignore[reportAttributeAccessIssue]
         self.bossattack = 0
         self.bossball = None
         self.bossattack_image = None

@@ -58,9 +58,7 @@ def crew_places(war: CrewWar) -> dict[int, int]:
     Crews on the same score share a place, so two crews tied at the top are both first and
     nobody is handed second place for a draw they did not lose.
     """
-    rows = list(
-        CrewWarEntry.objects.filter(war=war).values("crew_id").annotate(total=Sum("points")).order_by("-total")
-    )
+    rows = list(CrewWarEntry.objects.filter(war=war).values("crew_id").annotate(total=Sum("points")).order_by("-total"))
     places: dict[int, int] = {}
     place = 0
     previous = None
@@ -234,8 +232,7 @@ def hand_out(war: CrewWar) -> tuple[int, int, int]:
             else:
                 already += 1
     log.info(
-        f"Crew war {war.name}: handed out {paid} reward(s) to {len(players)} player(s), "
-        f"{already} were already paid.",
+        f"Crew war {war.name}: handed out {paid} reward(s) to {len(players)} player(s), {already} were already paid.",
         extra={"webhook": True},
     )
     return paid, already, len(players)

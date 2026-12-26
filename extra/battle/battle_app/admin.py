@@ -135,7 +135,7 @@ class BattleSettingsAdmin(admin.ModelAdmin):
                     "turn_timeout_seconds",
                     "max_deck_size",
                     "max_presets",
-                ]
+                ],
             },
         ),
         (
@@ -143,7 +143,7 @@ class BattleSettingsAdmin(admin.ModelAdmin):
             {
                 "description": (
                     "A tier is a band of rarities, cut by the bounds below. A lower rarity number is a rarer "
-                    "card, so \"enemy is a tier higher\" means the enemy is rarer than your attacker. The "
+                    'card, so "enemy is a tier higher" means the enemy is rarer than your attacker. The '
                     "multipliers run from 0.9 to 1.0 by default: a gap in rarity never costs more than 10% of "
                     "the damage."
                 ),
@@ -420,11 +420,11 @@ class EquipAffinityAdmin(admin.ModelAdmin):
 
     @admin.display(description="Character", ordering="character__country")
     def who(self, obj: EquipAffinity) -> str:
-        return obj.character.country if obj.character_id else "Anybody"
+        return obj.character.country if obj.character_id else "Anybody"  # pyright: ignore[reportOptionalMemberAccess]
 
     @admin.display(description="Item")
     def what(self, obj: EquipAffinity) -> str:
-        return obj.item.country if obj.item_id else f"any of “{obj.item_group}”"
+        return obj.item.country if obj.item_id else f"any of “{obj.item_group}”"  # pyright: ignore[reportOptionalMemberAccess]
 
     @admin.display(description="Layer")
     def layer(self, obj: EquipAffinity) -> str:
@@ -454,7 +454,7 @@ class EquipResistanceAdmin(admin.ModelAdmin):
             "The defender",
             {
                 "description": "Who takes the hit, and what they have to be wearing. Every field left empty "
-                "means \"anybody\" or \"whatever they wear\"; the ones filled in all have to be true.",
+                'means "anybody" or "whatever they wear"; the ones filled in all have to be true.',
                 "fields": ("character", "equipped_item", "equipped_group"),
             },
         ),
@@ -463,7 +463,7 @@ class EquipResistanceAdmin(admin.ModelAdmin):
             {
                 "description": "Two questions about the attacker; answer one or both. <b>What they wear</b>: "
                 "an exact item or a kind of item. <b>Who they are</b>: one character or a group of characters. "
-                "With both, both have to be true: \"Kuina wielding the Wado Ichimonji\". With only who they "
+                'With both, both have to be true: "Kuina wielding the Wado Ichimonji". With only who they '
                 "are, the rule holds whatever they wear, even nothing.",
                 "fields": ("against_item", "against_group", "against_character", "against_character_group"),
             },

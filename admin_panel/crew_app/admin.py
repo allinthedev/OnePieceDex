@@ -95,7 +95,7 @@ class CrewSettingsAdmin(admin.ModelAdmin):
                 "is let into a full crew on purpose.",
                 "fields": ["max_members"],
             },
-        ),
+        )
     ]
 
     def has_add_permission(self, request: HttpRequest) -> bool:
@@ -193,8 +193,7 @@ class CrewWarRewardAdmin(admin.ModelAdmin):
         (
             "What it pays",
             {
-                "description": "The berries here, the cards below. A rung can pay only berries, only cards, "
-                "or both.",
+                "description": "The berries here, the cards below. A rung can pay only berries, only cards, or both.",
                 "fields": ["money", "message"],
             },
         ),
@@ -309,6 +308,7 @@ class CrewWarAdmin(admin.ModelAdmin):
         from .scoring import invalidate
 
         invalidate()
+
     fieldsets = [
         (None, {"fields": ["name", "description", "enabled"]}),
         (
@@ -436,16 +436,11 @@ class CrewWarAdmin(admin.ModelAdmin):
         if obj is None or obj.pk is None:
             return "The table appears here once the war has been saved and someone has scored."
         rows = (
-            CrewWarEntry.objects.filter(war=obj)
-            .values("crew__name")
-            .annotate(total=Sum("points"))
-            .order_by("-total")
+            CrewWarEntry.objects.filter(war=obj).values("crew__name").annotate(total=Sum("points")).order_by("-total")
         )
         if not rows:
             return "Nobody has scored yet."
-        return format_html_join(
-            mark_safe("<br>"), "{} — {}", ((row["crew__name"], row["total"]) for row in rows)
-        )
+        return format_html_join(mark_safe("<br>"), "{} — {}", ((row["crew__name"], row["total"]) for row in rows))
 
 
 @admin.register(CrewWarEntry)

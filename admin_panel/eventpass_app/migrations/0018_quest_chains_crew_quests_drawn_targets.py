@@ -135,11 +135,7 @@ class Migration(migrations.Migration):
             options={"db_table": "eventpasscrewquest", "managed": True},
         ),
         migrations.AddIndex(
-            model_name="crewquest",
-            index=models.Index(fields=["quest", "crew"], name="eventpass_cq_quest_idx"),
+            model_name="crewquest", index=models.Index(fields=["quest", "crew"], name="eventpass_cq_quest_idx")
         ),
-        migrations.AlterUniqueTogether(
-            name="crewquest",
-            unique_together={("quest", "crew", "period")},
-        ),
+        migrations.AlterUniqueTogether(name="crewquest", unique_together={("quest", "crew", "period")}),
     ]

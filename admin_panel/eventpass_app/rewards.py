@@ -111,7 +111,7 @@ def _give_treasure(
     Create the treasures of one line. `ball` overrides the one the line names, for a pool line whose treasure was
     drawn or picked by the player.
     """
-    ball = ball or balls.get(line.ball_id) or line.ball
+    ball = ball or balls.get(line.ball_id) or line.ball  # pyright: ignore[reportArgumentType]
     if ball is None:
         return []
     no_frame = wants_no_frame(line.frame_key)
@@ -351,7 +351,7 @@ def _offer_choice(
     close the pass and come back to a choice that has not moved — and can never claim it twice.
     """
     options = _options(lines)
-    treasures = [ball or balls.get(line.ball_id) or line.ball for line, ball in options]
+    treasures = [ball or balls.get(line.ball_id) or line.ball for line, ball in options]  # pyright: ignore[reportArgumentType]
     ball_ids = [ball.pk for ball in treasures if ball is not None]
     picks = max(reward.pick, 1)
     if len(ball_ids) <= picks:
@@ -436,7 +436,7 @@ def _resolve(choice_id: int, ball_ids: list[int], server_id: int | None, channel
         # a pool line carries the settings of the treasure (special, frame, bonuses); fall back to a plain one
         line = None
         if choice.reward_id:
-            line = choice.reward.lines.filter(kind=RewardKind.TREASURE).first()
+            line = choice.reward.lines.filter(kind=RewardKind.TREASURE).first()  # pyright: ignore[reportOptionalMemberAccess]
         if line is None:
             line = RewardLine(kind=RewardKind.TREASURE, quantity=1, bonus_mode=BonusMode.RANDOM)
 

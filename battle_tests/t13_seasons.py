@@ -614,9 +614,7 @@ async def item_modifiers(w: h.World):
         told.texts(),
     )
     r.check(
-        "the bearer's own stats are left alone: no character group is boosted",
-        state["p1_balls"][0]["season_bonus"],
-        0,
+        "the bearer's own stats are left alone: no character group is boosted", state["p1_balls"][0]["season_bonus"], 0
     )
     await w.close_everything()
 

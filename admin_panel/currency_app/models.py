@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import Iterable
 
 from asgiref.sync import sync_to_async
@@ -110,6 +111,8 @@ class BerryTransaction(models.Model):
     list, which flags any row that doesn't line up with the one before it.
     """
 
+    get_reason_display: Callable[[], str]
+
     DESCRIPTION_MAX_LENGTH = 256
 
     class Reason(models.TextChoices):
@@ -217,9 +220,7 @@ class Item(models.Model):
     # The defaults reproduce the single-treasure pack this model described before they existed,
     # so every pack already in the shop keeps behaving exactly as it did.
     cards = models.PositiveIntegerField(
-        default=1,
-        validators=(MinValueValidator(1),),
-        help_text="How many treasures this pack hands over at once.",
+        default=1, validators=(MinValueValidator(1),), help_text="How many treasures this pack hands over at once."
     )
     packs_per_command = models.PositiveIntegerField(
         default=1,
@@ -258,6 +259,7 @@ class Item(models.Model):
     )
 
     balls: models.QuerySet["ItemBall"]
+    special_id: int | None
 
     def save(
         self,
@@ -289,9 +291,7 @@ class Item(models.Model):
             models.CheckConstraint(condition=Q(packs_per_command__gte=1), name="item_packs_per_command_gte_1"),
             models.CheckConstraint(condition=Q(rarity_flatten__gte=0), name="item_rarity_flatten_gte_0"),
             models.CheckConstraint(condition=Q(luck_ramp__gte=0), name="item_luck_ramp_gte_0"),
-            models.CheckConstraint(
-                condition=Q(special_chance_factor__gte=0), name="item_special_chance_factor_gte_0"
-            ),
+            models.CheckConstraint(condition=Q(special_chance_factor__gte=0), name="item_special_chance_factor_gte_0"),
         ]
 
     def __str__(self) -> str:

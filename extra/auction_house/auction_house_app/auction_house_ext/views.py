@@ -53,7 +53,7 @@ class MyBidsView(View):
         embed.add_field(
             name="Status",
             value=(
-                f"🔴 Highest bid is now **{format_currency(top_amount, False, self.bot)}** (not yours) — "
+                f"🔴 Highest bid is now **{format_currency(top_amount, False, self.bot)}** (not yours) — "  # pyright: ignore[reportArgumentType]
                 "add more or you may lose out."
                 if outbid
                 else "🟢 You're currently the highest bidder."

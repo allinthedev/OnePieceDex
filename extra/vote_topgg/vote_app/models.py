@@ -58,6 +58,8 @@ class VoteRecord(models.Model):
     twice for the same vote from being rewarded twice.
     """
 
+    player_id: int
+
     player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="vote_records")
     vote_id = models.BigIntegerField(
         null=True,

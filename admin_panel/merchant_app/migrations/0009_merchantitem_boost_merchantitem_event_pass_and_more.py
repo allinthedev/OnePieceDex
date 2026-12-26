@@ -7,9 +7,7 @@ BOOST_HELP = (
     "The boost this item starts, for an item that sells one. Boosts run on the main server and never need "
     "an event to be running."
 )
-PASS_HELP = (
-    "Which wallet the price below is taken from. Only read when there is a price in a currency."
-)
+PASS_HELP = "Which wallet the price below is taken from. Only read when there is a price in a currency."
 KIND_HELP = "What the player walks away with. A boost needs no treasure and makes no card."
 PRICE_HELP = (
     "What it costs in the event pass's own currency, like Snowflakes. Fill this one OR the berry price, "
@@ -30,12 +28,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="merchantitem",
             name="kind",
-            field=models.CharField(
-                choices=KINDS,
-                default="treasure",
-                help_text=KIND_HELP,
-                max_length=8,
-            ),
+            field=models.CharField(choices=KINDS, default="treasure", help_text=KIND_HELP, max_length=8),
         ),
         migrations.AddField(
             model_name="merchantitem",
@@ -65,20 +58,14 @@ class Migration(migrations.Migration):
             model_name="merchantitem",
             name="price_currency",
             field=models.PositiveBigIntegerField(
-                blank=True,
-                null=True,
-                help_text=PRICE_HELP,
-                verbose_name="price in the pass currency",
+                blank=True, null=True, help_text=PRICE_HELP, verbose_name="price in the pass currency"
             ),
         ),
         migrations.AlterField(
             model_name="merchantitem",
             name="ball",
             field=models.ForeignKey(
-                blank=True,
-                null=True,
-                on_delete=django.db.models.deletion.CASCADE,
-                to="bd_models.ball",
+                blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to="bd_models.ball"
             ),
         ),
     ]

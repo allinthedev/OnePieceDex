@@ -128,9 +128,7 @@ class Migration(migrations.Migration):
             field=models.CharField(
                 choices=TIME_UNITS,
                 default="days",
-                help_text=(
-                    "The unit the goal is counted in, for a quest about how long the player has been playing."
-                ),
+                help_text=("The unit the goal is counted in, for a quest about how long the player has been playing."),
                 max_length=8,
             ),
         ),

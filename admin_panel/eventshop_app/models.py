@@ -17,7 +17,6 @@ from datetime import timedelta
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
-from eventpass_app.models import EventPass, Reward
 
 from bd_models.models import Player, Special, specials
 
@@ -115,6 +114,7 @@ class Boost(models.Model):
 
     def __str__(self) -> str:
         return self.name
+
 
 class ActiveBoost(models.Model):
     """

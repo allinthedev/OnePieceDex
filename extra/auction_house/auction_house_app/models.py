@@ -212,6 +212,9 @@ class AuctionListing(models.Model):
     expires_at = models.DateTimeField()
 
     offers: models.QuerySet["AuctionOffer"]
+    id: int
+    instance_id: int
+    seller_id: int
 
     class Meta:
         managed = True
@@ -232,6 +235,10 @@ class AuctionListing(models.Model):
 
 
 class AuctionOffer(models.Model):
+    buyer_id: int
+    id: int
+    listing_id: int
+
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         ACCEPTED = "accepted", "Accepted"
@@ -255,6 +262,8 @@ class AuctionOffer(models.Model):
 
 
 class HotelStock(models.Model):
+    id: int
+
     class Status(models.TextChoices):
         AVAILABLE = "available", "Available"
         SOLD = "sold", "Sold"
@@ -291,6 +300,8 @@ class DirectSaleRecord(models.Model):
     limit is now a global (all-servers) count query against this table, and admins can click
     into a record to see exactly what was sold, by whom, where, and for how much.
     """
+
+    player_id: int
 
     player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="auction_direct_sales")
     server_id = models.BigIntegerField(help_text="Server the /sell command was used in.")
@@ -424,6 +435,9 @@ class FeaturedAuction(models.Model):
 
     items: models.QuerySet["FeaturedAuctionItem"]
     bids: models.QuerySet["FeaturedAuctionBid"]
+    creator_id: int
+    current_bidder_id: int | None
+    id: int
 
     class Meta:
         managed = True
@@ -435,6 +449,9 @@ class FeaturedAuction(models.Model):
 
 
 class FeaturedAuctionItem(models.Model):
+    auction_id: int
+    instance_id: int
+
     auction = models.ForeignKey(FeaturedAuction, on_delete=models.CASCADE, related_name="items")
     # Plain FK for the same reason as AuctionListing.instance: closed auctions are kept as history,
     # so a treasure can appear in a later auction. "Only one live commitment per treasure" can't be a
@@ -451,6 +468,8 @@ class FeaturedAuctionItem(models.Model):
 
 
 class FeaturedAuctionBid(models.Model):
+    auction_id: int
+
     auction = models.ForeignKey(FeaturedAuction, on_delete=models.CASCADE, related_name="bids")
     bidder = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="featured_auction_bids")
     amount = models.PositiveBigIntegerField()

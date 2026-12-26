@@ -93,7 +93,7 @@ class BountyAdmin(admin.ModelAdmin):
             if moment is None:
                 del initial[name]
                 continue
-            initial[name] = timezone.make_aware(moment) if timezone.is_naive(moment) else moment
+            initial[name] = timezone.make_aware(moment) if timezone.is_naive(moment) else moment  # pyright: ignore[reportArgumentType]
         return initial
 
     def get_queryset(self, request: "HttpRequest") -> "QuerySet[Bounty]":

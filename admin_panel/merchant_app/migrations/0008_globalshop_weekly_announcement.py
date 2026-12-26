@@ -32,8 +32,7 @@ class Migration(migrations.Migration):
             name="auto_announce_hour",
             field=models.PositiveSmallIntegerField(
                 default=20,
-                help_text="The hour, UTC, of the weekly announcement above. 20 is 8pm UTC, so 9pm in Paris in "
-                "winter.",
+                help_text="The hour, UTC, of the weekly announcement above. 20 is 8pm UTC, so 9pm in Paris in winter.",
                 validators=[django.core.validators.MaxValueValidator(23)],
             ),
         ),

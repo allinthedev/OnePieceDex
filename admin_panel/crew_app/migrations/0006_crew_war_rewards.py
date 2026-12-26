@@ -105,7 +105,7 @@ class Migration(migrations.Migration):
                         default="",
                         max_length=32,
                         help_text="Frame given to the card, as its name or its key in the Frames section. Leave "
-                        'empty to give whatever frame runs on the day it is handed over, like a catch, and write '
+                        "empty to give whatever frame runs on the day it is handed over, like a catch, and write "
                         '"none" for a card that always stays plain.',
                     ),
                 ),
@@ -121,10 +121,7 @@ class Migration(migrations.Migration):
             name="CrewWarPayout",
             fields=[
                 ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
-                (
-                    "points",
-                    models.IntegerField(default=0, help_text="What the player had brought when this was paid."),
-                ),
+                ("points", models.IntegerField(default=0, help_text="What the player had brought when this was paid.")),
                 (
                     "summary",
                     models.CharField(
@@ -152,9 +149,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="crewwarrewardcard",
             name="ball",
-            field=models.ForeignKey(
-                on_delete=django.db.models.deletion.CASCADE, related_name="+", to="bd_models.ball"
-            ),
+            field=models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name="+", to="bd_models.ball"),
         ),
         migrations.AddField(
             model_name="crewwarrewardcard",
@@ -193,14 +188,10 @@ class Migration(migrations.Migration):
                 to="crew_app.crew",
             ),
         ),
-        migrations.AlterUniqueTogether(
-            name="crewwarreward", unique_together={("war", "scope", "threshold")}
-        ),
+        migrations.AlterUniqueTogether(name="crewwarreward", unique_together={("war", "scope", "threshold")}),
         migrations.AlterUniqueTogether(name="crewwarpayout", unique_together={("reward", "player")}),
         # -- rules that name a treasure, a special or a collector -------------------------------
-        migrations.AlterModelOptions(
-            name="crewwarrule", options={"managed": True, "ordering": ("source", "-id")}
-        ),
+        migrations.AlterModelOptions(name="crewwarrule", options={"managed": True, "ordering": ("source", "-id")}),
         migrations.AlterUniqueTogether(name="crewwarrule", unique_together=set()),
         migrations.AddField(
             model_name="crewwarrule",

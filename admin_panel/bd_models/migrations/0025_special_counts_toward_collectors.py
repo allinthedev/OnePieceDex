@@ -18,5 +18,5 @@ class Migration(migrations.Migration):
                 "treasure it asks for. Tick this when the special is also earned another way, or when its "
                 "cards are meant to be spent on a further craft, like an elemental.",
             ),
-        ),
+        )
     ]

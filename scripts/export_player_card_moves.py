@@ -176,9 +176,9 @@ for trade in trades:
             receiver,
             card,
             from_cards_in_trade=given.get(item.player_id, 0),
-            to_cards_in_trade=given.get(receiver, 0),
+            to_cards_in_trade=given.get(receiver, 0),  # pyright: ignore[reportArgumentType, reportCallIssue]
             from_berries=berries.get(item.player_id, 0),
-            to_berries=berries.get(receiver, 0),
+            to_berries=berries.get(receiver, 0),  # pyright: ignore[reportArgumentType, reportCallIssue]
             note="one-sided: nothing came back" if one_sided else "",
         )
     for giver, amount in berries.items():

@@ -124,9 +124,9 @@ def reward_text(reward: BattleTournamentReward, event_pass, currency: str) -> st
     if reward.war_points:
         parts.append(f"{reward.war_points:,} crew war points")
     if reward.ball_id:
-        special = f"{reward.special.name} " if reward.special_id else ""
+        special = f"{reward.special.name} " if reward.special_id else ""  # pyright: ignore[reportOptionalMemberAccess]
         copies = f"{reward.amount}× " if reward.amount > 1 else ""
-        parts.append(f"{copies}{special}{reward.ball.country}")
+        parts.append(f"{copies}{special}{reward.ball.country}")  # pyright: ignore[reportOptionalMemberAccess]
     return ", ".join(parts)
 
 
@@ -144,7 +144,7 @@ def pay(tournament_id: int) -> list[tuple[int, int]]:
     entries = list(BattleTournamentEntry.objects.filter(tournament=tournament))
     points: list[tuple[int, int]] = []
     for reward in tournament.rewards.select_related("ball", "special"):
-        label = f"Tournament {tournament.name}: {PLACE_NAMES[reward.place]}"
+        label = f"Tournament {tournament.name}: {PLACE_NAMES[reward.place]}"  # pyright: ignore[reportArgumentType]
         for entry in entries:
             if reward.place != TournamentPlace.EVERYONE and entry.place != reward.place:
                 continue
@@ -291,7 +291,7 @@ class Tournaments(commands.Cog):
         if channel is None:
             return
         try:
-            await channel.send(text)
+            await channel.send(text)  # pyright: ignore[reportAttributeAccessIssue]
         except discord.HTTPException:
             log.warning("Tournaments: could not write in %s", channel_id)
 
@@ -339,7 +339,7 @@ class Tournaments(commands.Cog):
         if channel is None or not tournament.message_id:
             return
         try:
-            message = await channel.fetch_message(tournament.message_id)
+            message = await channel.fetch_message(tournament.message_id)  # pyright: ignore[reportAttributeAccessIssue]
             embed = await self.announcement(tournament, closing)
             if keep_buttons:
                 await message.edit(embed=embed)
@@ -419,7 +419,7 @@ class Tournaments(commands.Cog):
         tournament.status = TournamentStatus.ANNOUNCED
         view = TournamentView(self, tournament.pk)
         try:
-            message = await channel.send(embed=await self.announcement(tournament), view=view)
+            message = await channel.send(embed=await self.announcement(tournament), view=view)  # pyright: ignore[reportAttributeAccessIssue]
         except discord.HTTPException:
             # given back: the next round of checks tries again
             await BattleTournament.objects.filter(pk=tournament.pk).aupdate(status=TournamentStatus.DRAFT)
@@ -501,8 +501,8 @@ class Tournaments(commands.Cog):
             channel = await self._channel(tournament.channel_id)
             if channel is None:
                 return
-            name1, name2 = await self._name(first), await self._name(second)
-            thread = await channel.create_thread(
+            name1, name2 = await self._name(first), await self._name(second)  # pyright: ignore[reportArgumentType]
+            thread = await channel.create_thread(  # pyright: ignore[reportAttributeAccessIssue, reportCallIssue]
                 name=f"{tournament.name} · R{match.round} · {name1} vs {name2}"[:100],
                 type=discord.ChannelType.public_thread,
                 auto_archive_duration=1440,
@@ -510,8 +510,8 @@ class Tournaments(commands.Cog):
             match.thread_id, match.deadline = thread.id, now + minutes
             await match.asave(update_fields=("thread_id", "deadline"))
             await thread.send(
-                f"🏆 **{tournament.name}**, round {match.round}: <@{first.discord_id}> vs <@{second.discord_id}>\n"
-                f"Be ready {stamp(match.deadline, 'R')}: whoever is not forfeits."
+                f"🏆 **{tournament.name}**, round {match.round}: <@{first.discord_id}> vs <@{second.discord_id}>\n"  # pyright: ignore[reportOptionalMemberAccess]
+                f"Be ready {stamp(match.deadline, 'R')}: whoever is not forfeits."  # pyright: ignore[reportArgumentType]
             )
         else:
             thread = await self._channel(match.thread_id)
@@ -541,7 +541,7 @@ class Tournaments(commands.Cog):
             await match.asave(update_fields=("status", "session_id", "deadline"))
             await self._say(
                 match.thread_id,
-                f"This battle was interrupted. A new plan is open: be ready {stamp(match.deadline, 'R')}.",
+                f"This battle was interrupted. A new plan is open: be ready {stamp(match.deadline, 'R')}.",  # pyright: ignore[reportArgumentType]
             )
         elif session.status == BattleSessionStatus.FINISHED:
             # the battle told its match as it ended; this is for the one that could not
@@ -552,7 +552,7 @@ class Tournaments(commands.Cog):
             )
             if record is not None and record.winner_id:
                 winner = match.player1 if record.winner_id == match.player1_id else match.player2
-                await self._settle(match, winner, "", f"<@{winner.discord_id}> goes through.")
+                await self._settle(match, winner, "", f"<@{winner.discord_id}> goes through.")  # pyright: ignore[reportOptionalMemberAccess]
         elif session.status == BattleSessionStatus.PROPOSED and match.deadline and now >= match.deadline:
             side = no_show_winner(session.state)
             await battle.close_tournament_plan(session.pk)
@@ -564,7 +564,7 @@ class Tournaments(commands.Cog):
                     match,
                     winner,
                     FORFEIT,
-                    f"Time is up: <@{winner.discord_id}> goes through, the other player was not ready.",
+                    f"Time is up: <@{winner.discord_id}> goes through, the other player was not ready.",  # pyright: ignore[reportOptionalMemberAccess]
                 )
 
     async def _next_round(self, tournament: BattleTournament, now: datetime) -> None:
@@ -609,7 +609,7 @@ class Tournaments(commands.Cog):
         entries = BattleTournamentEntry.objects.filter(tournament=tournament, place__isnull=False)
         podium: dict[int, list[str]] = {}
         async for entry in entries.select_related("player"):
-            podium.setdefault(entry.place, []).append(f"<@{entry.player.discord_id}>")
+            podium.setdefault(entry.place, []).append(f"<@{entry.player.discord_id}>")  # pyright: ignore[reportArgumentType]
         lines = [f"🏆 **{tournament.name}** is over!"]
         if winner is None:
             lines.append("Nobody was left standing: there is no winner.")

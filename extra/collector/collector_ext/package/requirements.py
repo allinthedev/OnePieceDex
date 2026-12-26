@@ -144,8 +144,9 @@ def collector_cards() -> CardPairs:
     if not pairs:
         return frozenset()
     kept = set(
-        Special.objects.filter(pk__in={special_id for _, special_id in pairs}, counts_toward_collectors=True)
-        .values_list("pk", flat=True)
+        Special.objects.filter(
+            pk__in={special_id for _, special_id in pairs}, counts_toward_collectors=True
+        ).values_list("pk", flat=True)
     )
     return frozenset(pair for pair in pairs if pair[1] not in kept)
 
@@ -237,7 +238,7 @@ def requirement_queryset(
         queryset = queryset.filter(extra_data__name=name) if name else queryset.none()
     if requirement.special_id:
         # the "Frame" special is never given to a treasure, it asks for a framed copy whatever special it carries
-        queryset = queryset.filter(special_filter(requirement.cached_special or requirement.special))
+        queryset = queryset.filter(special_filter(requirement.cached_special or requirement.special))  # pyright: ignore[reportArgumentType]
     elif requirement.frame_key:
         # a frame line asks for the frame, and a framed copy wears whatever special it was caught with, so it
         # still counts them all. Only the collector cards are kept out.
@@ -473,7 +474,7 @@ def claim_tier(player_id: int, tier_id: int, server_id: int | None) -> ClaimResu
         # a tier can give its card another illustration, like the anniversary craft turning tokens into a frame
         no_frame = wants_no_frame(tier.frame_key)
         treasure = balls.get(tier.collector.ball_id) or tier.collector.ball
-        frame = None if no_frame else frame_entry(treasure, tier.frame_key)
+        frame = None if no_frame else frame_entry(treasure, tier.frame_key)  # pyright: ignore[reportArgumentType]
         card = BallInstance(
             player_id=player_id,
             ball_id=tier.collector.ball_id,

@@ -6,6 +6,7 @@ of crews — a hunt run as a race between them, a war scored over a season — r
 from here rather than keeping its own idea of who is on which side.
 """
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
@@ -50,7 +51,7 @@ class Crew(models.Model):
         help_text="Turn this off to stop players joining it. Members already in it stay, so a crew can be "
         "retired without losing its history.",
     )
-    role_id = models.BigIntegerField(
+    role_id = models.BigIntegerField(  # pyright: ignore[reportAssignmentType]
         null=True,
         blank=True,
         verbose_name="Discord role",
@@ -178,9 +179,7 @@ class CrewWar(models.Model):
     enabled = models.BooleanField(default=True, help_text="Turn this off to stop scoring without deleting it.")
     starts_at = models.DateTimeField(null=True, blank=True, help_text="Nothing scores before this.")
     ends_at = models.DateTimeField(null=True, blank=True, help_text="And nothing scores after it.")
-    image = models.ImageField(
-        max_length=200, null=True, blank=True, help_text="Banner for the standings. A GIF works."
-    )
+    image = models.ImageField(max_length=200, null=True, blank=True, help_text="Banner for the standings. A GIF works.")
     announce_to = models.CharField(
         max_length=8,
         choices=AnnouncementScope.choices,
@@ -231,6 +230,7 @@ class CrewWar(models.Model):
 
     rules: models.QuerySet["CrewWarRule"]
     rewards: models.QuerySet["CrewWarReward"]
+    entries: models.QuerySet["CrewWarEntry"]
 
     def in_window(self, at=None) -> bool:
         """Whether this war is switched on and between its two dates, whatever else it is waiting for."""
@@ -448,6 +448,7 @@ class CrewWarRule(models.Model):
         "battle' with Marines here pays for a win with a team of Marines and nothing else.",
     )
     deck_group_id: int | None
+    get_source_display: Callable[[], str]
     deck_min_rarity = models.FloatField(
         null=True,
         blank=True,
@@ -504,19 +505,19 @@ class CrewWarRule(models.Model):
         """
         loaded = self._state.fields_cache
         parts = []
-        if self.special_id and (special := specials.get(self.special_id) or loaded.get("special")):
+        if self.special_id and (special := specials.get(self.special_id) or loaded.get("special")):  # pyright: ignore[reportAttributeAccessIssue]
             parts.append(special.name)
-        if self.ball_id and (ball := balls.get(self.ball_id) or loaded.get("ball")):
+        if self.ball_id and (ball := balls.get(self.ball_id) or loaded.get("ball")):  # pyright: ignore[reportAttributeAccessIssue]
             parts.append(ball.country)
-        if self.collector_id and (collector := loaded.get("collector")):
+        if self.collector_id and (collector := loaded.get("collector")):  # pyright: ignore[reportAttributeAccessIssue]
             parts.append(collector.name)
-        if self.tier_level_id and (tier := loaded.get("tier_level")):
+        if self.tier_level_id and (tier := loaded.get("tier_level")):  # pyright: ignore[reportAttributeAccessIssue]
             parts.append(tier.name)
         label = " ".join(parts)
         conditions = self.deck_conditions
         if not conditions:
             return label
-        group = (groups.get(self.deck_group_id) or loaded.get("deck_group")) if self.deck_group_id else None
+        group = (groups.get(self.deck_group_id) or loaded.get("deck_group")) if self.deck_group_id else None  # pyright: ignore[reportAttributeAccessIssue]
         phrases = describe(conditions, group_name=group.name if group else "")
         return ", ".join(([label] if label else []) + phrases)
 
@@ -655,6 +656,7 @@ class CrewWarEntry(models.Model):
         "whole source: a rule naming one treasure deserves its own cap, not the generic one's.",
     )
     rule_id: int | None
+    get_source_display: Callable[[], str]
     points = models.IntegerField()
     note = models.CharField(
         max_length=128,
@@ -773,7 +775,7 @@ class CrewWarReward(models.Model):
         rather than querying: whoever wants the name of the currency reads the rungs with
         `select_related("event_pass")`.
         """
-        return self._state.fields_cache.get("event_pass") if self.event_pass_id else None
+        return self._state.fields_cache.get("event_pass") if self.event_pass_id else None  # pyright: ignore[reportAttributeAccessIssue]
 
     @property
     def tokens_label(self) -> str:
@@ -807,10 +809,10 @@ class CrewWarReward(models.Model):
                 }
             )
         event_pass = self.event_pass
-        if not (event_pass.currency_name or "").strip():
+        if not (event_pass.currency_name or "").strip():  # pyright: ignore[reportAttributeAccessIssue]
             raise ValidationError(
                 {
-                    "event_pass": f"{event_pass.name} has no currency of its own, so there is nothing to pay "
+                    "event_pass": f"{event_pass.name} has no currency of its own, so there is nothing to pay "  # pyright: ignore[reportAttributeAccessIssue]
                     "in. Name its currency on the pass first, or pick another pass."
                 }
             )
@@ -853,7 +855,7 @@ class CrewWarRewardCard(models.Model):
         max_length=32,
         blank=True,
         default="",
-        help_text='Frame given to the card, as its name or its key in the Frames section. Leave empty to give '
+        help_text="Frame given to the card, as its name or its key in the Frames section. Leave empty to give "
         'whatever frame runs on the day it is handed over, like a catch, and write "none" for a card that '
         "always stays plain.",
     )
@@ -868,13 +870,13 @@ class CrewWarRewardCard(models.Model):
         `label` is read from the bot's async code, where a lazy foreign key raises rather than
         querying, so this looks in the cache first and at the loaded row second.
         """
-        return balls.get(self.ball_id) or self._state.fields_cache.get("ball")
+        return balls.get(self.ball_id) or self._state.fields_cache.get("ball")  # pyright: ignore[reportAttributeAccessIssue]
 
     @property
     def cached_special(self) -> Special | None:
         if not self.special_id:
             return None
-        return specials.get(self.special_id) or self._state.fields_cache.get("special")
+        return specials.get(self.special_id) or self._state.fields_cache.get("special")  # pyright: ignore[reportAttributeAccessIssue]
 
     @property
     def label(self) -> str:

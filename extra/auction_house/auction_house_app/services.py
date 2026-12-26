@@ -90,9 +90,10 @@ async def is_blacklisted_bidder(user: discord.User | discord.Member, server_id: 
         return True
     if isinstance(user, discord.Member):
         role_ids = member_role_ids(user)
-        if role_ids and await AuctionBidBlacklistRole.objects.filter(
-            server_id=server_id, role_id__in=role_ids
-        ).aexists():
+        if (
+            role_ids
+            and await AuctionBidBlacklistRole.objects.filter(server_id=server_id, role_id__in=role_ids).aexists()
+        ):
             return True
     return False
 
@@ -181,9 +182,7 @@ def settle_direct_sale(instance_id: int, price: int, resale_price: int, server_i
         instance.favorite = False
         instance.save(update_fields=["player", "favorite"])
 
-        HotelStock.objects.create(
-            instance=instance, server_id=server_id, buyout_price=price, resale_price=resale_price
-        )
+        HotelStock.objects.create(instance=instance, server_id=server_id, buyout_price=price, resale_price=resale_price)
         sale_context = EventContext(instances=[instance], price=price, amount=price, server_id=server_id)
         seller_id = player.pk
         transaction.on_commit(lambda: bus.dispatch_soon(seller_id, Event.SELL, context=sale_context))

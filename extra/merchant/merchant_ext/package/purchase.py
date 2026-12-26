@@ -115,8 +115,7 @@ def _take_limit_and_stock(player: Player, item: MerchantItem, quantity: int) -> 
             if left <= 0:
                 raise PurchaseError(f"**{item.name}** is sold out!")
             raise PurchaseError(
-                f"Only {left} of **{item.name}** left in stock. You asked for {quantity}, nothing was taken "
-                "from you."
+                f"Only {left} of **{item.name}** left in stock. You asked for {quantity}, nothing was taken from you."
             )
 
 
@@ -143,7 +142,7 @@ def _charge(
         try:
             wallet.adjust(
                 player.pk,
-                item.event_pass_id,
+                item.event_pass_id,  # pyright: ignore[reportArgumentType]
                 -total,
                 reason=PassWalletEntry.Reason.SHOP,
                 description=f"Bought {what} from the merchant"[: PassWalletEntry.DESCRIPTION_MAX_LENGTH],
@@ -153,12 +152,12 @@ def _charge(
             if quantity > 1:
                 raise PurchaseError(
                     f"You don't have enough to buy {quantity} of **{item.name}**: that is "
-                    f"{wallet.format_tokens(event_pass, total)} and you hold "
-                    f"{wallet.format_tokens(event_pass, error.held)}. Nothing was taken from you."
+                    f"{wallet.format_tokens(event_pass, total)} and you hold "  # pyright: ignore[reportArgumentType]
+                    f"{wallet.format_tokens(event_pass, error.held)}. Nothing was taken from you."  # pyright: ignore[reportArgumentType]
                 )
             raise PurchaseError(
                 f"You don't have enough to buy **{item.name}**\n"
-                f"You hold {wallet.format_tokens(event_pass, error.held)}."
+                f"You hold {wallet.format_tokens(event_pass, error.held)}."  # pyright: ignore[reportArgumentType]
             )
         return
     try:
@@ -171,7 +170,7 @@ def _charge(
             server_id=server_id,
         )
     except ValueError:
-        player.refresh_from_db(fields=("money",))
+        player.refresh_from_db(fields=("money",))  # pyright: ignore[reportArgumentType]
         if quantity > 1:
             raise PurchaseError(
                 f"You don't have enough {settings.currency_display_plural(bot)} to buy {quantity} of "
@@ -266,12 +265,7 @@ def buy_bulk(
 
 
 def buy_pack(
-    bot: "BallsDexBot",
-    player: Player,
-    item: MerchantItem,
-    *,
-    server_id: int | None = None,
-    discount_percent: int = 0,
+    bot: "BallsDexBot", player: Player, item: MerchantItem, *, server_id: int | None = None, discount_percent: int = 0
 ) -> BallInstance:
     """
     Buy one random pack: draw one treasure in the item's rarity range and hand it over wearing the item's
@@ -289,12 +283,7 @@ def buy_pack(
 
 
 def buy_bundle(
-    bot: "BallsDexBot",
-    player: Player,
-    item: MerchantItem,
-    *,
-    server_id: int | None = None,
-    discount_percent: int = 0,
+    bot: "BallsDexBot", player: Player, item: MerchantItem, *, server_id: int | None = None, discount_percent: int = 0
 ) -> list[BallInstance]:
     """
     Buy a bundle: every treasure of the item's list, one card each, for the item's single price.
@@ -369,12 +358,7 @@ async def _announce_purchase(
         await bus.dispatch(
             player,
             Event.EVENT_SHOP_BUY,
-            context=EventContext(
-                instances=cards,
-                merchant_item_id=item.pk,
-                tokens=price,
-                server_id=server_id,
-            ),
+            context=EventContext(instances=cards, merchant_item_id=item.pk, tokens=price, server_id=server_id),
         )
 
 
@@ -510,17 +494,15 @@ async def buy_item(
                 try:
                     await wallet.aadjust(
                         player.pk,
-                        item.event_pass_id,
+                        item.event_pass_id,  # pyright: ignore[reportArgumentType]
                         -price,
                         reason=PassWalletEntry.Reason.SHOP,
-                        description=f"Bought {item.name} from the merchant"[
-                            : PassWalletEntry.DESCRIPTION_MAX_LENGTH
-                        ],
+                        description=f"Bought {item.name} from the merchant"[: PassWalletEntry.DESCRIPTION_MAX_LENGTH],
                     )
                 except wallet.NotEnough as error:
                     raise PurchaseError(
                         f"You don't have enough to buy **{item.name}**\n"
-                        f"You hold {wallet.format_tokens(event_pass, error.held)}."
+                        f"You hold {wallet.format_tokens(event_pass, error.held)}."  # pyright: ignore[reportArgumentType]
                     )
             else:
                 try:
@@ -532,7 +514,7 @@ async def buy_item(
                         server_id=server_id,
                     )
                 except ValueError:
-                    await player.arefresh_from_db(fields=("money",))
+                    await player.arefresh_from_db(fields=("money",))  # pyright: ignore[reportArgumentType]
                     raise PurchaseError(
                         f"You don't have enough {settings.currency_display_plural(bot)} to buy **{item.name}**\n"
                         f"Your actual balance: {format_currency(player.money, False, bot)}"
@@ -582,7 +564,7 @@ async def _refund(
     if in_currency:
         await wallet.aadjust(
             player.pk,
-            item.event_pass_id,
+            item.event_pass_id,  # pyright: ignore[reportArgumentType]
             price,
             reason=PassWalletEntry.Reason.REFUND,
             description=f"Refunded {item.name}, the purchase failed"[: PassWalletEntry.DESCRIPTION_MAX_LENGTH],
@@ -602,7 +584,7 @@ async def price_label(bot: "BallsDexBot", item: MerchantItem, amount: int) -> st
         return "**free!**"
     if item.paid_in_currency:
         event_pass = await _event_pass(item)
-        return f"**{wallet.format_tokens(event_pass, amount)}!**"
+        return f"**{wallet.format_tokens(event_pass, amount)}!**"  # pyright: ignore[reportArgumentType]
     return f"**{format_currency(amount, False, bot)}!**"
 
 
@@ -659,27 +641,27 @@ async def purchase_message(
                 line += f"\n-# Each of the {quantity} added its own time to the boost."
         text = f"{head}\n{line}\n-# Boosts only ever apply to the main server."
     elif item.is_bundle:
-        special = bought.specialcard
+        special = bought.specialcard  # pyright: ignore[reportAttributeAccessIssue]
         wearing = f" Every one wears **{special.name}**." if special else ""
         text = f"{head}\nInside, {len(everything)} treasures.{wearing}\n{_card_lines(bot, everything)}"
     elif item.is_pack and quantity > 1:
-        special = bought.specialcard
+        special = bought.specialcard  # pyright: ignore[reportAttributeAccessIssue]
         wearing = f", each wearing **{special.name}**" if special else ""
         text = f"{head}\nInside, {quantity} treasures{wearing}:\n{_card_lines(bot, everything)}"
     elif item.is_pack:
-        special = bought.specialcard
+        special = bought.specialcard  # pyright: ignore[reportAttributeAccessIssue]
         wearing = f", wearing **{special.name}**" if special else ""
         text = (
             f"{head}\n"
-            f"Inside: {bought.description(short=True, include_emoji=True, bot=bot)}{wearing}\n"
-            f"-# Rarity {bought.countryball.rarity:g} · ATK {bought.attack_bonus:+d}% · HP {bought.health_bonus:+d}%"
+            f"Inside: {bought.description(short=True, include_emoji=True, bot=bot)}{wearing}\n"  # pyright: ignore[reportAttributeAccessIssue]
+            f"-# Rarity {bought.countryball.rarity:g} · ATK {bought.attack_bonus:+d}% · HP {bought.health_bonus:+d}%"  # pyright: ignore[reportAttributeAccessIssue]
         )
     else:
-        text = f"{head}\n{bought.description(include_emoji=True, bot=bot)}"
+        text = f"{head}\n{bought.description(include_emoji=True, bot=bot)}"  # pyright: ignore[reportAttributeAccessIssue]
     asked = item.price_currency if item.paid_in_currency else item.prize
     if discount_percent and asked and unit != asked:
         shown = (
-            wallet.format_tokens(await _event_pass(item), asked)
+            wallet.format_tokens(await _event_pass(item), asked)  # pyright: ignore[reportArgumentType]
             if item.paid_in_currency
             else format_currency(asked, False, bot)
         )

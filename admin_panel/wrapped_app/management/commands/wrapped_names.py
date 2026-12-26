@@ -269,12 +269,12 @@ class Command(BaseCommand):
                 if user is None:
                     tally.unknown += 1
                     continue
-                name = display_name(user)
+                name = display_name(user)  # pyright: ignore[reportArgumentType]
                 if not name:
                     tally.deleted += 1
                     continue
                 row.display_name = name
-                row.avatar_url = avatar_url(user)[:300]
+                row.avatar_url = avatar_url(user)[:300]  # pyright: ignore[reportArgumentType]
                 changed.append(row)
                 tally.named += 1
                 if options["dry_run"] or options["only"] is not None:
@@ -337,10 +337,10 @@ class Command(BaseCommand):
             for server_id, guild in guilds.items():
                 if guild is False:
                     failed += 1
-                elif guild is None or not guild.get("name"):
+                elif guild is None or not guild.get("name"):  # pyright: ignore[reportAttributeAccessIssue]
                     unknown += 1
                 else:
-                    names[str(server_id)] = str(guild["name"])[:100]
+                    names[str(server_id)] = str(guild["name"])[:100]  # pyright: ignore[reportIndexIssue]
             self.stdout.write(f"  {min(index + BATCH, len(todo))} / {len(todo)}  ({time.monotonic() - started:.0f} s)")
 
         changed = [row for row in rows if isinstance(row.data, dict) and name_servers(row.data, names)]

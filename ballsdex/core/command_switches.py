@@ -90,7 +90,7 @@ class CommandSwitches:
             return
         await CommandSwitch.objects.abulk_create(
             [CommandSwitch(name=name, description=description) for name, description in found.items()],
-            update_conflicts=True,
+            update_conflicts=True,  # pyright: ignore[reportArgumentType]
             unique_fields=("name",),
             update_fields=("description", "present"),
         )

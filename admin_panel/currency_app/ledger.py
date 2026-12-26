@@ -21,12 +21,7 @@ from bd_models.models import Player
 
 
 def adjust_money(
-    player: "Player | int",
-    amount: int,
-    *,
-    reason: str = "",
-    description: str = "",
-    server_id: int | None = None,
+    player: "Player | int", amount: int, *, reason: str = "", description: str = "", server_id: int | None = None
 ) -> int:
     """
     Applies a signed berry change to a player and records it in the ledger.
@@ -65,9 +60,7 @@ def adjust_money(
         # every berry movement is an event, which is what lets goals count what players spend and earn without
         # each shop having to announce its own sales. Sent once the movement is committed, never before.
         if amount:
-            context = EventContext(
-                amount=amount, reason=reason or BerryTransaction.Reason.UNKNOWN, server_id=server_id
-            )
+            context = EventContext(amount=amount, reason=reason or BerryTransaction.Reason.UNKNOWN, server_id=server_id)
             transaction.on_commit(lambda: bus.dispatch_soon(player_id, Event.ECONOMY, context=context))
 
     if not isinstance(player, int):
@@ -76,12 +69,7 @@ def adjust_money(
 
 
 async def aadjust_money(
-    player: "Player | int",
-    amount: int,
-    *,
-    reason: str = "",
-    description: str = "",
-    server_id: int | None = None,
+    player: "Player | int", amount: int, *, reason: str = "", description: str = "", server_id: int | None = None
 ) -> int:
     """Async wrapper around [`adjust_money`][]."""
     return await sync_to_async(adjust_money)(
@@ -90,12 +78,7 @@ async def aadjust_money(
 
 
 def adjust_money_to(
-    player: "Player | int",
-    balance: int,
-    *,
-    reason: str = "",
-    description: str = "",
-    server_id: int | None = None,
+    player: "Player | int", balance: int, *, reason: str = "", description: str = "", server_id: int | None = None
 ) -> int:
     """
     Sets a player's balance to an absolute value, recording the difference as the movement.
@@ -108,18 +91,11 @@ def adjust_money_to(
 
     with transaction.atomic():
         current = Player.objects.select_for_update().values_list("money", flat=True).get(pk=player_id)
-        return adjust_money(
-            player, balance - current, reason=reason, description=description, server_id=server_id
-        )
+        return adjust_money(player, balance - current, reason=reason, description=description, server_id=server_id)
 
 
 async def aadjust_money_to(
-    player: "Player | int",
-    balance: int,
-    *,
-    reason: str = "",
-    description: str = "",
-    server_id: int | None = None,
+    player: "Player | int", balance: int, *, reason: str = "", description: str = "", server_id: int | None = None
 ) -> int:
     """Async wrapper around [`adjust_money_to`][]."""
     return await sync_to_async(adjust_money_to)(

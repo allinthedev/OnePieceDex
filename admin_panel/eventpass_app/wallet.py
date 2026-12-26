@@ -211,9 +211,7 @@ def give_to_player(sender_id: int, receiver_id: int, event_pass_id: int, amount:
         )
 
 
-async def agive_to_player(
-    sender_id: int, receiver_id: int, event_pass_id: int, amount: int, *, label: str = ""
-) -> int:
+async def agive_to_player(sender_id: int, receiver_id: int, event_pass_id: int, amount: int, *, label: str = "") -> int:
     """Async wrapper around [`give_to_player`][]."""
     return await sync_to_async(give_to_player)(sender_id, receiver_id, event_pass_id, amount, label=label)
 

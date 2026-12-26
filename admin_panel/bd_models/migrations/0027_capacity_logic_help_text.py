@@ -22,8 +22,6 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.AlterField(
-            model_name="ball",
-            name="capacity_logic",
-            field=models.JSONField(blank=True, default=dict, help_text=HELP),
+            model_name="ball", name="capacity_logic", field=models.JSONField(blank=True, default=dict, help_text=HELP)
         )
     ]

@@ -79,7 +79,7 @@ def rendered_widgets(field: forms.Field) -> list[forms.Widget]:
     """
     widget = field.widget
     inner = getattr(widget, "widget", None)
-    return [widget, inner] if isinstance(inner, forms.Widget) else [widget]
+    return [widget, inner] if isinstance(inner, forms.Widget) else [widget]  # pyright: ignore[reportReturnType]
 
 
 def configure_parameter_widgets(form: forms.BaseForm):
@@ -633,6 +633,7 @@ class PassWalletAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request: HttpRequest) -> bool:
         return False
+
 
 @admin.register(PassWalletEntry)
 class PassWalletEntryAdmin(admin.ModelAdmin):

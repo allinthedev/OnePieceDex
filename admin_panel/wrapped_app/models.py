@@ -29,9 +29,9 @@ class WrappedEdition(models.Model):
     what was counted by hand on Discord and no table holds (messages sent, pings, bosses).
     """
 
-    year = models.PositiveSmallIntegerField(unique=True)
-    starts_at = models.DateTimeField(help_text="Start of the period, inclusive.")
-    frozen_at = models.DateTimeField(
+    year = models.PositiveSmallIntegerField(unique=True)  # pyright: ignore[reportAssignmentType]
+    starts_at = models.DateTimeField(help_text="Start of the period, inclusive.")  # pyright: ignore[reportAssignmentType]
+    frozen_at = models.DateTimeField(  # pyright: ignore[reportAssignmentType]
         null=True, blank=True, help_text="End of the period, exclusive. Set by the command that works it out."
     )
     published = models.BooleanField(
@@ -48,6 +48,7 @@ class WrappedEdition(models.Model):
     year: int
     starts_at: "datetime"
     frozen_at: "datetime | None"
+    wrappeds: models.QuerySet["PlayerWrapped"]
 
     class Meta:
         managed = True

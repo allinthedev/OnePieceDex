@@ -117,7 +117,23 @@ known-first-party = ["ballsdex", "bd_models", "admin_panel", "preview", "setting
 split-on-trailing-comma = false
 
 [tool.pyright]
-extraPaths = ["./admin_panel"]
+extraPaths = [
+    "./admin_panel",
+    "./extra/auction_house",
+    "./extra/augment",
+    "./extra/balls_extension",
+    "./extra/battle",
+    "./extra/boss",
+    "./extra/collectible",
+    "./extra/collector",
+    "./extra/frames",
+    "./extra/merchant",
+    "./extra/pack",
+    "./extra/v2_completion",
+    "./extra/vote_topgg",
+]
+# the battle tests replace Discord with stand-ins on purpose, which no type can describe: they are run, not type-checked
+exclude = ["**/node_modules", "**/__pycache__", "**/.*", "battle_tests"]
 pythonVersion = "3.14"
 reportIncompatibleMethodOverride = "warning"
 reportIncompatibleVariableOverride = "warning"

@@ -25,7 +25,7 @@ from ballsdex.core.utils.utils import is_staff
 from bd_models.models import Player
 from settings.models import settings
 
-from ..boosts import BURST_SECONDS_PER_SPAWN, describe, snapshot
+from ..boosts import BURST_SECONDS_PER_SPAWN, describe
 from ..boosts import refresh as refresh_boosts
 from ..models import ActiveBoost, BoostKind
 
@@ -183,7 +183,7 @@ class EventShopCog(commands.GroupCog, name="Event shop", group_name="shop"):
                 spawns_left=burst.spawns_left - 1
             ):
                 continue
-            ball = await spawner.countryball_cls.get_random(self.bot, guild_id=channel.guild.id)
+            ball = await spawner.countryball_cls.get_random(self.bot, guild_id=channel.guild.id)  # pyright: ignore[reportAttributeAccessIssue]
             await ball.spawn(channel)
 
     # ── the commands ────────────────────────────────────────────────────────────────────────────

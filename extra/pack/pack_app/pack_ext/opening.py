@@ -232,7 +232,7 @@ async def open_packs_for(
             )
         except ValueError:
             # the balance moved between the check above and here
-            await player.arefresh_from_db(fields=("money",))
+            await player.arefresh_from_db(fields=("money",))  # pyright: ignore[reportArgumentType]
             raise PackError(
                 f"You don't have enough {settings.currency_display_plural(bot)} to buy **{pack.name}**\n"
                 f"Your actual balance: {format_currency(player.money, False, bot)}"

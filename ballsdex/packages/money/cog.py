@@ -212,7 +212,7 @@ class Money(commands.GroupCog):
             if view.value is not True:
                 return
             # the balance can move while the prompt is open, so it is checked again below
-            await old_player.arefresh_from_db(fields=("money",))
+            await old_player.arefresh_from_db(fields=("money",))  # pyright: ignore[reportArgumentType]
 
         if event_pass is not None:
             try:
@@ -337,9 +337,7 @@ class Money(commands.GroupCog):
         ]
         for candidate in matching_roles:
             if candidate.bonus_amount:
-                lines.append(
-                    f"+{candidate.bonus_amount:,} bonus applied for being a <@&{candidate.role_id}> supporter"
-                )
+                lines.append(f"+{candidate.bonus_amount:,} bonus applied for being a <@&{candidate.role_id}> supporter")
         # whatever event is running pays its own currency alongside the berries, which is what
         # replaces a paid track: everybody who shows up daily earns the event's shop money
         # the roles that pay in the event's currency add to that same grant, and say so on its line

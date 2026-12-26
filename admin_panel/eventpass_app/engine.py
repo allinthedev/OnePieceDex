@@ -318,7 +318,7 @@ class EventPassEngine:
             if not self._matches(quest, context, event):
                 continue
             if quest.draw_treasure and event != Event.SYNC:
-                if not any(instance.ball_id == row.drawn_ball_id for instance in context.instances):
+                if not any(instance.ball_id == row.drawn_ball_id for instance in context.instances):  # pyright: ignore[reportOptionalMemberAccess]
                     continue
             if quest.with_friend and not await self._with_a_friend(player_id, context):
                 continue
@@ -400,9 +400,7 @@ class EventPassEngine:
             log.warning("Quest %s draws a target but nothing matches its filters", quest.pk)
             return row
         await PlayerQuest.objects.filter(pk=row.pk, drawn_ball__isnull=True).aupdate(drawn_ball_id=drawn)
-        row.drawn_ball_id = (
-            await PlayerQuest.objects.filter(pk=row.pk).values_list("drawn_ball_id", flat=True).afirst()
-        )
+        row.drawn_ball_id = await PlayerQuest.objects.filter(pk=row.pk).values_list("drawn_ball_id", flat=True).afirst()
         return row
 
     async def _shared(
@@ -426,9 +424,7 @@ class EventPassEngine:
         total = shared.progress
         if isinstance(result, Increment) and result.amount:
             await CrewQuest.objects.filter(pk=shared.pk).aupdate(progress=F("progress") + result.amount)
-            total = (
-                await CrewQuest.objects.filter(pk=shared.pk).values_list("progress", flat=True).afirst()
-            ) or 0
+            total = (await CrewQuest.objects.filter(pk=shared.pk).values_list("progress", flat=True).afirst()) or 0
         elif isinstance(result, Absolute) and result.value > total:
             # a streak or a best in one go does not add up across members: the crew stands where its best does
             await CrewQuest.objects.filter(pk=shared.pk, progress__lt=result.value).aupdate(progress=result.value)
@@ -491,7 +487,7 @@ class EventPassEngine:
                 if first_catch is None:
                     return None
                 days = (timezone.now() - first_catch).days
-                return Absolute(days // DAYS_PER_UNIT.get(quest.time_unit, 1))
+                return Absolute(days // DAYS_PER_UNIT.get(quest.time_unit, 1))  # pyright: ignore[reportArgumentType, reportCallIssue]
 
             case QuestType.IN_CREW:
                 return Absolute(1 if await self._crew_id(player_id) else 0)
@@ -652,9 +648,7 @@ class EventPassEngine:
                 return False
         return True
 
-    def _evaluate(
-        self, quest: Quest, context: EventContext, event: Event
-    ) -> Increment | Absolute | Distinct | None:
+    def _evaluate(self, quest: Quest, context: EventContext, event: Event) -> Increment | Absolute | Distinct | None:
         """
         How much this action moves the quest, `None` when it doesn't count at all.
         """
@@ -811,12 +805,7 @@ class EventPassEngine:
                     return None
                 return Increment(1)
 
-            case (
-                QuestType.ROYALE_WIN
-                | QuestType.ROYALE_KILL
-                | QuestType.ROYALE_CHEST
-                | QuestType.ROYALE_BOUNTY
-            ):
+            case QuestType.ROYALE_WIN | QuestType.ROYALE_KILL | QuestType.ROYALE_CHEST | QuestType.ROYALE_BOUNTY:
                 return Increment(1) if self._right_royale(quest, event) else None
 
             case QuestType.ADVENT_OPEN:
