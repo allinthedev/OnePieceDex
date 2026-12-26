@@ -188,6 +188,8 @@ class Info(commands.Cog):
 
             content = ""
             for app_command in cog.walk_app_commands():
+                if self.bot.switches.is_off(app_command.qualified_name):
+                    continue
                 translated = await self.bot.tree.translator.translate(  # type: ignore
                     locale_str(app_command.description),
                     interaction.locale,

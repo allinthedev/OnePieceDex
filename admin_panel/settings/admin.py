@@ -5,9 +5,10 @@ from django import forms
 from django.contrib import admin, messages
 from django.db import models
 from django.forms import widgets
+from django.utils.html import format_html
 from django_admin_action_forms import AdminActionForm, action_with_form
 
-from .models import PromptMessage, Settings, Tip
+from .models import CommandSwitch, PromptMessage, Settings, Tip
 from .services.yml_import import import_settings_from_yaml
 
 if TYPE_CHECKING:
@@ -55,6 +56,67 @@ class TipAdmin(admin.ModelAdmin):
         if obj.settings_id is None:
             obj.settings = Settings.objects.first()
         super().save_model(request, obj, form, change)
+
+
+class CommandSwitchForm(forms.ModelForm):
+    class Meta:
+        model = CommandSwitch
+        fields = ("enabled", "hidden")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if " " in self.instance.name and "hidden" in self.fields:
+            # Discord takes a command whole: one of its subcommands can only be turned off
+            self.fields["hidden"].disabled = True
+            self.fields["hidden"].widget = forms.HiddenInput()
+
+
+@admin.register(CommandSwitch)
+class CommandSwitchAdmin(admin.ModelAdmin):
+    """
+    Which commands players can use. The bot fills the list when it starts and reads the boxes every half minute.
+    """
+
+    search_help_text = """Untick "enabled" and the command answers that it is disabled, its subcommands included.
+Tick "hidden" and it also leaves the list Discord shows, which can take a few minutes.
+The bot follows within half a minute, no restart needed. Buttons on messages already sent keep working."""
+
+    list_display = ("command", "description", "enabled", "hidden")
+    list_editable = ("enabled", "hidden")
+    list_display_links = None
+    list_filter = ("enabled", "hidden")
+    search_fields = ("name", "description")
+    list_per_page = 300
+    actions = ("turn_on", "turn_off")
+
+    @admin.display(description="Command", ordering="name")
+    def command(self, obj: CommandSwitch):
+        depth = obj.name.count(" ")
+        if not depth:
+            return format_html("<b>/{}</b>", obj.name)
+        return format_html('<span style="padding-left: {}em">/{}</span>', depth * 2, obj.name)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(present=True)
+
+    def get_changelist_form(self, request, **kwargs):
+        return CommandSwitchForm
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
+
+    @admin.action(description="Turn the selected commands on", permissions=("change",))
+    def turn_on(self, request, queryset):
+        count = queryset.update(enabled=True, hidden=False)
+        self.message_user(request, f"{count} turned on. The bot follows within half a minute.")
+
+    @admin.action(description="Turn the selected commands off", permissions=("change",))
+    def turn_off(self, request, queryset):
+        count = queryset.update(enabled=False)
+        self.message_user(request, f"{count} turned off. The bot follows within half a minute.")
 
 
 @admin.register(Settings)
