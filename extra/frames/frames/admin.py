@@ -16,6 +16,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path as urlpath
 from django.urls import reverse
 
+from ballsdex.core.image_generator.animation import upload_problem
 from bd_models.models import FRAME_SPECIAL_NAME, Ball, BallInstance, Special
 
 from .models import FrameBall
@@ -215,7 +216,7 @@ class FrameForm(forms.Form):
     card_art = forms.ImageField(
         required=False,
         help_text="Collection card art image (same format as a regular ball collection card). "
-        "Leave blank to keep existing.",
+        "Leave blank to keep existing. An animated WebP, GIF or PNG makes the card move.",
     )
     card_layout = forms.ChoiceField(
         choices=CARD_LAYOUTS,
@@ -238,6 +239,12 @@ class FrameForm(forms.Form):
         help_text="Probability (1–100) that a new treasure gets this frame, decided when it spawns. "
         "Defaults to 100 (always).",
     )
+
+    def clean_card_art(self):
+        art = self.cleaned_data.get("card_art")
+        if art and (problem := upload_problem(art)):
+            raise ValidationError(problem)
+        return art
 
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean()

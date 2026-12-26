@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -23,6 +25,7 @@ from django.utils.safestring import SafeText, mark_safe
 from django.utils.timezone import now
 
 from ballsdex.core.discord import View
+from ballsdex.core.image_generator import animation
 from ballsdex.core.image_generator.image_gen import draw_card
 from settings.models import settings
 
@@ -43,12 +46,23 @@ if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
 
 
+log = logging.getLogger("bd_models")
+
+
 def transform_media(path: str) -> str:
     return path.replace("/static/uploads/", "").replace("/ballsdex/core/image_generator/src/", "default/")
 
 
 def image_display(image_link: str) -> SafeText:
     return mark_safe(f'<img src="/media/{transform_media(image_link)}" width="80%" />')
+
+
+def validate_animation(file: "ImageFieldFile"):
+    """Check an animation when it is uploaded. One already stored is left alone."""
+    if getattr(file, "_committed", True):
+        return
+    if problem := animation.upload_problem(file, needs_transparency=True):
+        raise ValidationError(problem)
 
 
 balls: dict[int, Ball] = {}
@@ -319,6 +333,14 @@ class Special(models.Model):
         help_text="Where the image above is drawn. A background replaces the regime's one and the card art "
         "goes over it; a foreground is laid over the finished card, so it needs transparency. The name, "
         "ability, stats and credits always stay on top of both.",
+    )
+    animation = models.ImageField(
+        max_length=200,
+        blank=True,
+        null=True,
+        validators=(validate_animation,),
+        help_text="Optional animated WebP, GIF or PNG with transparency, played over the card and the image above. "
+        "It works with or without an image. Portrait, 857x1200 is enough, 20 pictures at most are kept.",
     )
     tradeable = models.BooleanField(help_text="Whether balls of this event can be traded", default=True)
     hidden = models.BooleanField(help_text="Hides the event from user commands", default=False)
@@ -728,6 +750,9 @@ class BallInstance(models.Model):
         there is no special or when it lays its art over the card instead.
         """
         if self.specialcard and not self.specialcard.overlay and not self.frame_hides_special:
+            if not self.specialcard.background and self.specialcard.animation:
+                # only here to move over the card, which keeps its own background
+                return None
             return self.specialcard.background or self.countryball.collection_card
         return None
 
@@ -740,6 +765,21 @@ class BallInstance(models.Model):
         if self.specialcard and self.specialcard.overlay and not self.frame_hides_special:
             return self.specialcard.background or None
         return None
+
+    @property
+    def special_animation(self) -> "ImageFieldFile | None":
+        """The animation the special plays over the card, under the text, whatever layer its own art is on."""
+        if self.specialcard and not self.frame_hides_special:
+            return self.specialcard.animation or None
+        return None
+
+    @property
+    def animated_card(self) -> bool:
+        """Whether this treasure's card moves: its special plays an animation, or it wears a frame that does."""
+        if self.special_animation:
+            return True
+        art = self.extra_data.get("card") if isinstance(self.extra_data, dict) else None
+        return isinstance(art, str) and animation.moves("./media/" + art)
 
     @property
     def frame_hides_special(self) -> bool:
@@ -808,6 +848,35 @@ class BallInstance(models.Model):
         return text
 
     def draw_card(self) -> BytesIO:
+        """The card as a file, animated when it has something that moves. Slow: never call it on the event loop."""
+        if self.animated_card and (data := self._draw_moving_card()):
+            return BytesIO(data)
+        with animation.still():
+            return self._draw_card_once()
+
+    def _draw_moving_card(self) -> bytes | None:
+        """The animated card, from the ones drawn lately if possible. None when it has to be sent still instead."""
+        moves = self.special_animation
+        look = json.dumps(self.extra_data, sort_keys=True, default=str)
+        key = (self.ball_id, self.special_id, self.variant_id, self.attack, self.health, look, moves and moves.name)
+        if data := animation.cached_card(key):
+            return data
+        try:
+            with animation.drawing_slot() as free:
+                if not free:
+                    log.info("Too many animated cards at once, sending a still one")
+                    return None
+                data = self._draw_card_once().getvalue()
+        except Exception:
+            log.exception("Could not draw the animated card of %s, sending a still one", self.pk)
+            return None
+        if len(data) > animation.MAX_CARD_BYTES:
+            log.warning("The animated card of %s weighs %s bytes, sending a still one", self.pk, len(data))
+            return None
+        animation.keep_card(key, data)
+        return data
+
+    def _draw_card_once(self) -> BytesIO:
         image, kwargs = draw_card(self)
         buffer = BytesIO()
         image.save(buffer, **kwargs)

@@ -26,6 +26,7 @@ class SpecialAdmin(RendererDropdownAdminMixin):
                     "emoji",
                     "background",
                     "layer",
+                    "animation",
                     "credits",
                     "credits_colour",
                 ]

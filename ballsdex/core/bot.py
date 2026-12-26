@@ -34,6 +34,7 @@ from ballsdex.core.dev import Dev
 from ballsdex.core.game_events import bus
 from ballsdex.core.help import HelpCommand
 from ballsdex.core.hooks import HookRegistry
+from ballsdex.core.image_generator import animation
 from ballsdex.core.metrics import PrometheusServer
 from ballsdex.core.theme import apply_theme
 from ballsdex.core.utils.background import set_bot_loop
@@ -408,6 +409,7 @@ class BallsDexBot(commands.AutoShardedBot):
         table.add_row("Blacklisted guilds", str(len(self.blacklist_guild)))
 
         log.info("Cache loaded, summary displayed below:")
+        animation.forget_cards()
         console = Console()
         console.print(table)
 
