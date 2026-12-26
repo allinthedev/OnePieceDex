@@ -126,7 +126,7 @@ def draw(santa_id: int) -> int:
         # cleared in its own statement first, so assigning the new chain cannot collide with the old one
         SantaEntry.objects.filter(santa=santa).update(gives_to=None)
         for index, entry in enumerate(entries):
-            entry.gives_to = entries[(index + 1) % len(entries)]
+            entry.gives_to = entries[(index + 1) % len(entries)]  # pyright: ignore[reportAttributeAccessIssue]
         SantaEntry.objects.bulk_update(entries, ["gives_to"])
         santa.drawn_at = timezone.now()
         santa.save(update_fields=("drawn_at",))

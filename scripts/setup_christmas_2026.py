@@ -795,7 +795,7 @@ try:
                 # a ladder written before rungs could pay snowflakes: filled in once, and never on a rung
                 # somebody already priced by hand or that has already been handed out
                 if not fresh_rung and flakes and not rung.tokens and not rung.payouts.exists():
-                    rung.tokens, rung.event_pass = flakes, event_pass
+                    rung.tokens, rung.event_pass = flakes, event_pass  # pyright: ignore[reportAttributeAccessIssue]
                     rung.save(update_fields=("tokens", "event_pass"))
                     count("rungs given snowflakes")
                 if not card or rung.cards.exists():

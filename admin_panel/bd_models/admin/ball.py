@@ -93,10 +93,7 @@ class BallAdmin(RendererDropdownAdminMixin):
     readonly_fields = ("collection_image", "spawn_image", "hotel_value")
     save_on_top = True
     fieldsets = [
-        (
-            None,
-            {"fields": ["country", "health", "attack", "rarity", "hotel_value", "emoji_id", "economy", "regime"]},
-        ),
+        (None, {"fields": ["country", "health", "attack", "rarity", "hotel_value", "emoji_id", "economy", "regime"]}),
         (
             "Assets",
             {

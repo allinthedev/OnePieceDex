@@ -214,12 +214,7 @@ async def score(player_id: int, source: str, *, context: EventContext | None = N
         return 0
 
     await CrewWarEntry.objects.acreate(
-        war=war,
-        crew_id=membership.crew_id,
-        player_id=player_id,
-        source=source,
-        rule=rule,
-        points=rule.points,
+        war=war, crew_id=membership.crew_id, player_id=player_id, source=source, rule=rule, points=rule.points
     )
     log.debug("crew war: %s scored %s for %s", player_id, rule.points, source)
     # said back to the bus so other systems can pay for bringing a crew points, not only for the deed itself.
@@ -238,9 +233,7 @@ async def _announce(player_id: int, points: int, deed: str):
     token = _announcing.set(True)
     try:
         await bus.dispatch(
-            player_id,
-            Event.CREW_POINTS,
-            context=EventContext(points=points, deed=deed[:64], amount=points),
+            player_id, Event.CREW_POINTS, context=EventContext(points=points, deed=deed[:64], amount=points)
         )
     except Exception:
         log.exception("crew war: could not announce %s points for player %s", points, player_id)
@@ -277,12 +270,7 @@ async def award(
     by hand looks exactly like one the bus scored - same war, same crew, same table.
     """
     entry = await CrewWarEntry.objects.acreate(
-        war=war,
-        crew_id=crew_id,
-        player_id=player_id,
-        source=source,
-        points=points,
-        note=note[:128],
+        war=war, crew_id=crew_id, player_id=player_id, source=source, points=points, note=note[:128]
     )
     log.info("crew war: %s given %s points by hand (%s)", player_id, points, note or "no reason")
     await _announce(player_id, points, note or "given by hand")
@@ -406,7 +394,7 @@ def name_of(entry: CrewWarEntry) -> str:
     turns into a query from async code. Deeds scored before rules could name a treasure carry no
     rule at all, and there the source stands in.
     """
-    rule = entry._state.fields_cache.get("rule")
+    rule = entry._state.fields_cache.get("rule")  # pyright: ignore[reportAttributeAccessIssue]
     if rule is not None:
         return rule.label
     # a line given by hand has no rule and carries its own reason instead

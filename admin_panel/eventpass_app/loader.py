@@ -393,7 +393,7 @@ class PassLoader:
         if quest_type not in QuestType.values:
             self.errors.append(f"{where}: unknown type {quest_type!r}.")
             return None
-        definition = TYPES[quest_type]
+        definition = TYPES[quest_type]  # pyright: ignore[reportArgumentType]
         self._check_keys(data, QUEST_KEYS | FILTER_NAMES, where)
 
         # every filter starts from its default, so one removed from the file is also removed from the quest

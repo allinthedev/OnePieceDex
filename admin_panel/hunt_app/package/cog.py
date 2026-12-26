@@ -70,9 +70,9 @@ def stone_icon(stone: Poneglyph, held: bool, at=None) -> str:
 def stone_note(stone: Poneglyph, at=None) -> str:
     """What to say beside a stone's name in an embed: when it opens, or when it closed."""
     if not stone.has_surfaced(at):
-        return f" — surfaces {discord.utils.format_dt(stone.opens_at, style='R')}"
+        return f" — surfaces {discord.utils.format_dt(stone.opens_at, style='R')}"  # pyright: ignore[reportArgumentType]
     if stone.has_closed(at):
-        return f" — closed {discord.utils.format_dt(stone.closes_at, style='R')}"
+        return f" — closed {discord.utils.format_dt(stone.closes_at, style='R')}"  # pyright: ignore[reportArgumentType]
     if stone.closes_at:
         return f" — until {discord.utils.format_dt(stone.closes_at, style='R')}"
     return ""
@@ -176,7 +176,7 @@ class PoneglyphView(discord.ui.View):
             embed.add_field(
                 name="Not surfaced yet",
                 value="This stone has not been read yet. It surfaces "
-                f"{discord.utils.format_dt(self.poneglyph.opens_at, style='R')}, and only then does it say "
+                f"{discord.utils.format_dt(self.poneglyph.opens_at, style='R')}, and only then does it say "  # pyright: ignore[reportArgumentType]
                 "what it asks for.",
                 inline=False,
             )
@@ -186,15 +186,13 @@ class PoneglyphView(discord.ui.View):
         if self.closed:
             embed.add_field(
                 name="Closed",
-                value=f"This stone closed {discord.utils.format_dt(self.poneglyph.closes_at, style='R')}. "
+                value=f"This stone closed {discord.utils.format_dt(self.poneglyph.closes_at, style='R')}. "  # pyright: ignore[reportArgumentType]
                 "Whatever it asked for, it is no longer taking it.",
                 inline=False,
             )
         elif self.poneglyph.closes_at:
             embed.add_field(
-                name="Closes",
-                value=discord.utils.format_dt(self.poneglyph.closes_at, style="R"),
-                inline=False,
+                name="Closes", value=discord.utils.format_dt(self.poneglyph.closes_at, style="R"), inline=False
             )
         if self.rows:
             embed.add_field(
@@ -239,7 +237,10 @@ class PoneglyphView(discord.ui.View):
         confirm = HandInView(interaction, self.hunt, self.poneglyph, self.crew, lines)
         listed = confirm.embed()
         await interaction.response.send_message(
-            confirm.content(), view=confirm, ephemeral=True, **({"embed": listed} if listed else {})
+            confirm.content(),
+            view=confirm,
+            ephemeral=True,
+            **({"embed": listed} if listed else {}),  # pyright: ignore[reportArgumentType]
         )
         await confirm.wait()
         if not confirm.value:
@@ -261,7 +262,7 @@ class PoneglyphView(discord.ui.View):
         try:
             # this view was sent ephemerally, so it can only be edited back through the
             # follow-up. Message.edit has no real message to act on and answers 404
-            await interaction.followup.edit_message(interaction.message.id, view=self)
+            await interaction.followup.edit_message(interaction.message.id, view=self)  # pyright: ignore[reportOptionalMemberAccess]
         except (discord.HTTPException, AttributeError):
             pass
 
@@ -702,9 +703,7 @@ class HuntView(discord.ui.View):
         emoji = self.hunt.poneglyph_emoji or "🗿"
         holder = self.crew.label if self.hunt.is_crew_hunt and self.crew else user.display_name
         embed.add_field(
-            name="Stones held",
-            value=f"{emoji} **{len(self.held)}/{len(self.stones)}** — {holder}",
-            inline=False,
+            name="Stones held", value=f"{emoji} **{len(self.held)}/{len(self.stones)}** — {holder}", inline=False
         )
         if self.stones:
             now = timezone.now()
@@ -807,9 +806,7 @@ class HuntCog(commands.Cog):
         )
         return True, "\n".join(lines)
 
-    async def shares(
-        self, hunt: Hunt, player: Player, crew: Crew | None
-    ) -> tuple[dict[int, int], set[int], set[int]]:
+    async def shares(self, hunt: Hunt, player: Player, crew: Crew | None) -> tuple[dict[int, int], set[int], set[int]]:
         """
         Who is paid for finishing a hunt: the berries owed to each player, who gets the treasure,
         and who claimed a stone.
@@ -945,10 +942,7 @@ class HuntCog(commands.Cog):
             embed.set_image(url=url)
 
         sent, missed = await announce_to_spawn_channels(self.bot, embed, scope=hunt.announce_to)
-        log.info(
-            f"Hunt {hunt.name} completion announced to {sent} channels, {missed} missed.",
-            extra={"webhook": True},
-        )
+        log.info(f"Hunt {hunt.name} completion announced to {sent} channels, {missed} missed.", extra={"webhook": True})
 
     @app_commands.command(name="hunt")
     @app_commands.describe(name="Which hunt, when more than one is running")
@@ -978,9 +972,9 @@ class HuntCog(commands.Cog):
     @hunt.autocomplete("name")
     async def hunt_autocomplete(self, interaction: discord.Interaction["BallsDexBot"], current: str):
         names = [hunt.name async for hunt in Hunt.objects.all() if hunt.is_live()]
-        return [
-            app_commands.Choice(name=name, value=name) for name in names if current.casefold() in name.casefold()
-        ][:25]
+        return [app_commands.Choice(name=name, value=name) for name in names if current.casefold() in name.casefold()][
+            :25
+        ]
 
     @tasks.loop(minutes=5)
     async def announce_stones(self):
@@ -1015,9 +1009,7 @@ class HuntCog(commands.Cog):
             if url := media_url(stone.hunt.poneglyph_image):
                 embed.set_thumbnail(url=url)
             sent, missed = await announce_to_spawn_channels(self.bot, embed, scope=stone.announcement_scope)
-            log.info(
-                f"Poneglyph {stone.name} announced to {sent} channels, {missed} missed.", extra={"webhook": True}
-            )
+            log.info(f"Poneglyph {stone.name} announced to {sent} channels, {missed} missed.", extra={"webhook": True})
 
     @announce_stones.before_loop
     async def before_announce_stones(self):

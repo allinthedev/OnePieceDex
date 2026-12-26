@@ -35,11 +35,7 @@ class SelectBallPackView(Pages):
     """
 
     def __init__(
-        self,
-        pack: Item,
-        interaction: discord.Interaction["BallsDexBot"],
-        balls: list[Ball],
-        remaining: int = 1,
+        self, pack: Item, interaction: discord.Interaction["BallsDexBot"], balls: list[Ball], remaining: int = 1
     ):
         self.pack = pack
         self.bot = interaction.client
@@ -58,9 +54,7 @@ class SelectBallPackView(Pages):
         collectible = settings.collectible_name
         if self.remaining > 1:
             if self.all_the_same:
-                return (
-                    f"Pick one {collectible} and the remaining **{self.remaining}** packs all give it."
-                )
+                return f"Pick one {collectible} and the remaining **{self.remaining}** packs all give it."
             return f"Select the {collectible} you want — **{self.remaining}** packs left to open."
         return f"Select the {collectible} that you want to purchase."
 

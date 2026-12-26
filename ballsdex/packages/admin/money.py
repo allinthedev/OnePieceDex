@@ -1,5 +1,5 @@
 import logging
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import discord
 from asgiref.sync import sync_to_async
@@ -13,10 +13,15 @@ from ballsdex.core.bot import BallsDexBot
 from ballsdex.core.game_events import Event, EventContext, bus
 from ballsdex.core.utils import checks
 from ballsdex.core.utils.buttons import ConfirmChoiceView
-from ballsdex.core.utils.short_numbers import ShortAmountConverter
 from bd_models.models import Player
 from settings.models import settings
 from settings.utils import format_currency
+
+if TYPE_CHECKING:
+    # what the commands receive: discord.py has already converted "10k" by the time they run
+    ShortAmountConverter = int
+else:
+    from ballsdex.core.utils.short_numbers import ShortAmountConverter
 
 log = logging.getLogger(__name__)
 

@@ -49,13 +49,9 @@ class Migration(migrations.Migration):
         ),
         # "manual" joins the set: the source a line given by hand carries
         migrations.AlterField(
-            model_name="crewwarentry",
-            name="source",
-            field=models.CharField(choices=SOURCES, max_length=32),
+            model_name="crewwarentry", name="source", field=models.CharField(choices=SOURCES, max_length=32)
         ),
         migrations.AlterField(
-            model_name="crewwarrule",
-            name="source",
-            field=models.CharField(choices=SOURCES, max_length=32),
+            model_name="crewwarrule", name="source", field=models.CharField(choices=SOURCES, max_length=32)
         ),
     ]

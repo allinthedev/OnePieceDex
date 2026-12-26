@@ -274,17 +274,15 @@ def _capacity_field(buff: Buff | None, battle_settings: BattleSettings) -> str:
 async def _equipment_field(ball: Ball, battle_settings: BattleSettings) -> str:
     default = battle_settings.default_equip_percent
     # the rules of a season are told with the season, further down: here, what holds all year
-    rows = EquipAffinity.objects.filter(character_id=ball.pk, season__isnull=True).select_related(
-        "item", "item_group"
-    )
+    rows = EquipAffinity.objects.filter(character_id=ball.pk, season__isnull=True).select_related("item", "item_group")
     own: list[tuple[int, str]] = []
     mastered: list[tuple[int, str]] = []
     poor: list[tuple[int, str]] = []
     async for row in rows.order_by("-percent", "pk"):
         if row.item_id is not None:
-            if not row.item.enabled:
+            if not row.item.enabled:  # pyright: ignore[reportOptionalMemberAccess]
                 continue
-            name = f"**{row.item.country}**"
+            name = f"**{row.item.country}**"  # pyright: ignore[reportOptionalMemberAccess]
         else:
             name = f"any of **{row.item_group}**"
         entry = (row.percent, f"- {name}: **{row.percent}%**")
@@ -342,17 +340,17 @@ RESISTANCE_SIDES = (
 def resistance_sides(row: EquipResistance) -> tuple[str, str]:
     """What the defender has to hold, and who the rule is against, as two pieces of a sentence."""
     if row.equipped_item_id:
-        worn = f"holding **{row.equipped_item.country}**"
+        worn = f"holding **{row.equipped_item.country}**"  # pyright: ignore[reportOptionalMemberAccess]
     elif row.equipped_group_id:
         worn = f"holding any of **{row.equipped_group}**"
     else:
         worn = "whatever it holds"
     if row.against_item_id:
-        what = f"**{row.against_item.country}**"
+        what = f"**{row.against_item.country}**"  # pyright: ignore[reportOptionalMemberAccess]
     else:
         what = f"any of **{row.against_group}**" if row.against_group_id else ""
     if row.against_character_id:
-        attacker = f"**{row.against_character.country}**"
+        attacker = f"**{row.against_character.country}**"  # pyright: ignore[reportOptionalMemberAccess]
     elif row.against_character_group_id:
         attacker = f"the characters of **{row.against_character_group}**"
     else:
@@ -411,14 +409,14 @@ async def _special_lines(buff: Buff | None, battle_settings: BattleSettings) -> 
     if buff is None:
         # a Buff on a special only reaches the treasures that have no Buff of their own
         rows = Buff.objects.filter(special__isnull=False).select_related("special")
-        special_buffs = {row.special_id: row async for row in rows}
+        special_buffs = {row.special_id: row async for row in rows}  # pyright: ignore[reportAssignmentType]
 
     entries: list[tuple[int, str]] = []
     for special_id in bonuses.keys() | special_buffs.keys():
         bonus = bonuses.get(special_id)
         extra = special_buffs.get(special_id)
-        special = bonus.special if bonus else extra.special
-        if special.hidden:
+        special = bonus.special if bonus else extra.special  # pyright: ignore[reportOptionalMemberAccess]
+        if special.hidden:  # pyright: ignore[reportOptionalMemberAccess]
             continue
         attack = (bonus.bonus if bonus else 0) + (extra.attack if extra else 0)
         health = (bonus.bonus if bonus else 0) + (extra.health if extra else 0)
@@ -466,7 +464,7 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
     async for row in dodging.select_related("equipped_item").order_by("pk"):
         if row.equipped_item_id:
             lines.append(
-                f"- Holding **{row.equipped_item.country}**: dodges more, **+{row.chance}%** on top of the usual "
+                f"- Holding **{row.equipped_item.country}**: dodges more, **+{row.chance}%** on top of the usual "  # pyright: ignore[reportOptionalMemberAccess]
                 "chance."
             )
         else:
@@ -481,7 +479,7 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
         lines.append(f"- {synergy_text(row)}")
     seasonal = EquipAffinity.objects.filter(character_id=ball.pk, season=season).select_related("item", "item_group")
     async for row in seasonal.order_by("-percent", "pk"):
-        what = f"**{row.item.country}**" if row.item_id else f"any of **{row.item_group}**"
+        what = f"**{row.item.country}**" if row.item_id else f"any of **{row.item_group}**"  # pyright: ignore[reportOptionalMemberAccess]
         lines.append(f"- Holding {what}: **{row.percent}%** of the item's stats this season.")
     resisting = EquipResistance.objects.filter(character_id=ball.pk, season=season).select_related(*RESISTANCE_SIDES)
     async for row in resisting.order_by("multiplier", "pk"):
@@ -494,12 +492,12 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
         if row.multiplier == 1:
             continue
         worn, _ = resistance_sides(row)
-        target = f"**{row.character.country}**" if row.character_id else "anybody"
+        target = f"**{row.character.country}**" if row.character_id else "anybody"  # pyright: ignore[reportOptionalMemberAccess]
         worn = "" if worn == "whatever it holds" else f" {worn}"
         # what it takes on this character's side: being of a group, wielding something, or both
         needs = [f"as one of the **{row.against_character_group}**"] if row.against_character_group_id else []
         if row.against_item_id:
-            needs.append(f"holding **{row.against_item.country}**")
+            needs.append(f"holding **{row.against_item.country}**")  # pyright: ignore[reportOptionalMemberAccess]
         elif row.against_group_id:
             needs.append(f"holding any of **{row.against_group}**")
         opening = f"This season, {', '.join(needs)}" if needs else "This season"
@@ -613,7 +611,7 @@ async def season_extras(season: BattleSeason, battle_settings: BattleSettings) -
     dodges = BattleSeasonDodge.objects.filter(season=season).select_related("ball", "group", "equipped_item")
     lines = [
         f"- {side(row.ball, row.group, start=True)}"
-        + (f", holding **{row.equipped_item.country}**" if row.equipped_item_id else "")
+        + (f", holding **{row.equipped_item.country}**" if row.equipped_item_id else "")  # pyright: ignore[reportOptionalMemberAccess]
         + f": **+{row.chance}%** chance to dodge."
         async for row in dodges.order_by("-chance", "pk")
     ]

@@ -196,13 +196,7 @@ class CollectorClaimView(LayoutView):
     """
 
     def __init__(
-        self,
-        bot: "BallsDexBot",
-        player: Player,
-        pages: list[RecipePage],
-        *,
-        index: int = 0,
-        watched: str | None = None,
+        self, bot: "BallsDexBot", player: Player, pages: list[RecipePage], *, index: int = 0, watched: str | None = None
     ):
         super().__init__(timeout=300)
         self.bot = bot

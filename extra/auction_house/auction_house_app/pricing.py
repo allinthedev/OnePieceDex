@@ -68,10 +68,7 @@ def recommended_price(
 
 
 def direct_sale_price(
-    instance: "BallInstance",
-    settings: "AuctionSettings",
-    stat_modifiers: dict[int, int],
-    bonus_percent: int = 0,
+    instance: "BallInstance", settings: "AuctionSettings", stat_modifiers: dict[int, int], bonus_percent: int = 0
 ) -> int:
     """
     Price the Hotel pays for a direct buyout. The caller is responsible for excluding

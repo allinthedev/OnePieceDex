@@ -1328,7 +1328,7 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
             except discord.HTTPException:
                 return
         try:
-            message = await channel.fetch_message(auction.message_id)
+            message = await channel.fetch_message(auction.message_id)  # pyright: ignore[reportAttributeAccessIssue]
         except discord.HTTPException:
             return
         embed = await self._build_featured_embed(auction)
@@ -1347,7 +1347,7 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
             except discord.HTTPException:
                 return
         try:
-            message = await channel.fetch_message(auction.message_id)
+            message = await channel.fetch_message(auction.message_id)  # pyright: ignore[reportAttributeAccessIssue]
         except discord.HTTPException:
             return
         embed = await self._build_featured_embed(auction)
@@ -1369,9 +1369,9 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
         if auction.status == FeaturedAuction.Status.SOLD and auction.current_bidder_id is not None:
             winner = await Player.objects.aget(pk=auction.current_bidder_id)
             try:
-                await channel.send(
+                await channel.send(  # pyright: ignore[reportAttributeAccessIssue]
                     f"\N{PARTY POPPER} <@{winner.discord_id}> won **Auction #{auction.id} — {auction.title}** "
-                    f"for **{format_currency(auction.current_bid, False, self.bot)}**!",
+                    f"for **{format_currency(auction.current_bid, False, self.bot)}**!",  # pyright: ignore[reportArgumentType]
                     allowed_mentions=await can_mention([winner]),
                 )
             except discord.HTTPException:
@@ -1407,7 +1407,7 @@ class AuctionHouse(commands.GroupCog, name="Buggy's Auction House", group_name="
             # the winning bid was escrowed from the bidder at bid time — pay it out to the creator now
             adjust_money(
                 auction.creator_id,
-                auction.current_bid,
+                auction.current_bid,  # pyright: ignore[reportArgumentType]
                 reason=BerryTransaction.Reason.FEATURED_PAYOUT,
                 description=f"Featured auction #{auction.pk} sold ({auction.title})",
                 server_id=auction.server_id,

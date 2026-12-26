@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from asgiref.sync import sync_to_async
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -180,10 +182,12 @@ def default_tier_bounds() -> list[int]:
 
 class BattleSettings(models.Model):
     # Combat
+    character_group_id: int | None
+    fruit_group_id: int | None
+    weapon_group_id: int | None
+
     attack_variance_min = models.FloatField(default=0.6, help_text="Lowest multiplier applied to a hit's base damage.")
-    attack_variance_max = models.FloatField(
-        default=1.0, help_text="Highest multiplier applied to a hit's base damage."
-    )
+    attack_variance_max = models.FloatField(default=1.0, help_text="Highest multiplier applied to a hit's base damage.")
     crit_chance = models.FloatField(default=0.5, help_text="Chance (0-1) that a Crit Gamble action lands.")
     crit_multiplier = models.FloatField(default=2.0, help_text="Damage multiplier on a successful Crit Gamble.")
     crit_fail_multiplier = models.FloatField(default=0.5, help_text="Damage multiplier on a missed Crit Gamble.")
@@ -280,8 +284,7 @@ class BattleSettings(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         related_name="+",
-        help_text='The group of the treasures equipped as a devil fruit. Left empty, the group named '
-        '"Devil fruits".',
+        help_text='The group of the treasures equipped as a devil fruit. Left empty, the group named "Devil fruits".',
     )
     default_equip_percent = models.PositiveIntegerField(
         default=50,
@@ -342,9 +345,7 @@ class BattleSettings(models.Model):
             raise ValidationError({"max_presets": f"Between 1 and {MAX_PRESETS}."})
         if self.turn_timeout_seconds < MIN_TURN_SECONDS:
             # there is no battle without a clock: 0 does not switch it off, it plays every turn at once
-            raise ValidationError(
-                {"turn_timeout_seconds": f"A turn lasts at least {MIN_TURN_SECONDS} seconds."}
-            )
+            raise ValidationError({"turn_timeout_seconds": f"A turn lasts at least {MIN_TURN_SECONDS} seconds."})
 
     @classmethod
     def load(cls):
@@ -464,7 +465,7 @@ class GroupMatchup(models.Model):
             models.CheckConstraint(
                 condition=Q(damage_multiplier__gte=0.1) & Q(damage_multiplier__lte=5),
                 name="battlegroupmatchup_multiplier_bounds",
-            ),
+            )
         ]
 
     def __str__(self) -> str:
@@ -580,7 +581,7 @@ class BattleSeason(models.Model):
     def candidates(cls, at=None) -> "models.QuerySet[BattleSeason]":
         """The seasons that could be running at that moment, the one that actually is coming first."""
         at = at or timezone.now()
-        return cls.objects.filter(enabled=True, starts_at__lte=at, ends_at__gt=at).order_by("-starts_at", "-pk")
+        return cls.objects.filter(enabled=True, starts_at__lte=at, ends_at__gt=at).order_by("-starts_at", "-pk")  # pyright: ignore[reportReturnType]
 
     @classmethod
     def running(cls, at=None) -> "BattleSeason | None":
@@ -683,9 +684,7 @@ class BattleSeasonGroupBonus(models.Model):
         db_table = "battleseasongroupbonus"
         verbose_name = "season bonus for a group"
         verbose_name_plural = "season bonuses for groups"
-        constraints = [
-            models.UniqueConstraint(fields=["season", "group"], name="battleseasongroupbonus_season_group")
-        ]
+        constraints = [models.UniqueConstraint(fields=["season", "group"], name="battleseasongroupbonus_season_group")]
 
     def __str__(self) -> str:
         return f"{self.group}: +{self.bonus}"
@@ -839,7 +838,7 @@ class BattleSeasonSynergy(models.Model):
                 condition=Q(first__isnull=False, first_group__isnull=True)
                 | Q(first__isnull=True, first_group__isnull=False),
                 name="battleseasonsynergy_first_side",
-            ),
+            )
         ]
 
     def __str__(self) -> str:
@@ -1233,7 +1232,7 @@ class EquipResistance(models.Model):
         on_delete=models.CASCADE,
         related_name="+",
         help_text="Who the attacker is: this one character. With an item above, the rule only holds while "
-        "they wear it: \"Kuina wielding the Wado Ichimonji\".",
+        'they wear it: "Kuina wielding the Wado Ichimonji".',
     )
     against_character_id: int | None
     season = models.ForeignKey(
@@ -1317,8 +1316,7 @@ class EquipResistance(models.Model):
                 name="battleequipresistance_one_equipped",
             ),
             models.CheckConstraint(
-                condition=Q(multiplier__gte=0.05) & Q(multiplier__lte=5),
-                name="battleequipresistance_multiplier_bounds",
+                condition=Q(multiplier__gte=0.05) & Q(multiplier__lte=5), name="battleequipresistance_multiplier_bounds"
             ),
         ]
 
@@ -1330,11 +1328,13 @@ class BattleRecord(models.Model):
     counter, so admins can see exactly who fought who, for how much, and why a payout was capped.
     """
 
+    player1_id: int
+    player2_id: int
+    winner_id: int | None
+
     player1 = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="battles_as_player1")
     player2 = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="battles_as_player2")
-    winner = models.ForeignKey(
-        Player, on_delete=models.SET_NULL, null=True, blank=True, related_name="battles_won"
-    )
+    winner = models.ForeignKey(Player, on_delete=models.SET_NULL, null=True, blank=True, related_name="battles_won")
     wager_amount = models.PositiveBigIntegerField(default=0, help_text="Berries each side staked, if any.")
     winner_earnings = models.PositiveBigIntegerField(
         default=0, help_text="Anti-abuse win reward actually paid out (0 if capped that day)."
@@ -1401,6 +1401,9 @@ class BattleItem(models.Model):
 
 
 class PlayerBattleItem(models.Model):
+    item_id: int
+    player_id: int
+
     player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="battle_items")
     item = models.ForeignKey(BattleItem, on_delete=models.CASCADE)
     quantity = models.PositiveIntegerField(default=0)
@@ -1427,6 +1430,9 @@ class BattleSession(models.Model):
     was at stake — now that a battle can escrow a berry wager, a bot restart mid-battle must be
     able to find and refund it instead of silently losing track of the money.
     """
+
+    player1_id: int
+    player2_id: int
 
     channel_id = models.BigIntegerField()
     player1 = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="battle_sessions_as_player1")
@@ -1543,6 +1549,10 @@ class BattleTournament(models.Model):
     played at another, one thread per match, and paid when the last match is over.
     """
 
+    entries: models.QuerySet["BattleTournamentEntry"]
+    event_pass_id: int | None
+    rewards: models.QuerySet["BattleTournamentReward"]
+
     name = models.CharField(max_length=64)
     description = models.TextField(blank=True, help_text="Shown in the announcement, under the name.")
     enabled = models.BooleanField(
@@ -1599,12 +1609,14 @@ class BattleTournament(models.Model):
 class BattleTournamentReward(models.Model):
     """What one place of a tournament pays. Every kind of prize on a line is given, all at once."""
 
+    ball_id: int | None
+    get_place_display: Callable[[], str]
+    special_id: int | None
+
     tournament = models.ForeignKey(BattleTournament, on_delete=models.CASCADE, related_name="rewards")
     place = models.PositiveSmallIntegerField(choices=TournamentPlace.choices, default=TournamentPlace.WINNER)
     berries = models.PositiveBigIntegerField(default=0)
-    pass_currency = models.PositiveIntegerField(
-        default=0, help_text="Of the pass named on the tournament."
-    )
+    pass_currency = models.PositiveIntegerField(default=0, help_text="Of the pass named on the tournament.")
     war_points = models.PositiveIntegerField(
         default=0,
         verbose_name="crew war points",
@@ -1647,6 +1659,8 @@ class BattleTournamentReward(models.Model):
 class BattleTournamentEntry(models.Model):
     """A player who pressed Join. `place` is written when the tournament ends."""
 
+    player_id: int
+
     tournament = models.ForeignKey(BattleTournament, on_delete=models.CASCADE, related_name="entries")
     player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="+")
     joined_at = models.DateTimeField(auto_now_add=True)
@@ -1657,9 +1671,7 @@ class BattleTournamentEntry(models.Model):
         db_table = "battletournamententry"
         ordering = ["joined_at", "pk"]
         verbose_name_plural = "entries"
-        constraints = [
-            models.UniqueConstraint(fields=("tournament", "player"), name="battletournamententry_once"),
-        ]
+        constraints = [models.UniqueConstraint(fields=("tournament", "player"), name="battletournamententry_once")]
 
     def __str__(self) -> str:
         return f"{self.player} in {self.tournament}"
@@ -1667,6 +1679,10 @@ class BattleTournamentEntry(models.Model):
 
 class BattleTournamentMatch(models.Model):
     """One match of a bracket. No second player is a bye: its only player goes through."""
+
+    player1_id: int
+    player2_id: int | None
+    winner_id: int | None
 
     tournament = models.ForeignKey(BattleTournament, on_delete=models.CASCADE, related_name="matches")
     round = models.PositiveSmallIntegerField()
@@ -1689,7 +1705,7 @@ class BattleTournamentMatch(models.Model):
         ordering = ["round", "position"]
         verbose_name_plural = "matches"
         constraints = [
-            models.UniqueConstraint(fields=("tournament", "round", "position"), name="battletournamentmatch_slot"),
+            models.UniqueConstraint(fields=("tournament", "round", "position"), name="battletournamentmatch_slot")
         ]
 
     def __str__(self) -> str:
@@ -1707,9 +1723,7 @@ class BattleTournamentPayout(models.Model):
     class Meta:
         managed = True
         db_table = "battletournamentpayout"
-        constraints = [
-            models.UniqueConstraint(fields=("reward", "player"), name="battletournamentpayout_once"),
-        ]
+        constraints = [models.UniqueConstraint(fields=("reward", "player"), name="battletournamentpayout_once")]
 
     def __str__(self) -> str:
         return f"{self.reward} to {self.player}"

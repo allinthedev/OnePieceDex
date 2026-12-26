@@ -213,9 +213,7 @@ class PoneglyphAdmin(admin.ModelAdmin):
             PoneglyphRequirement.objects.bulk_create(
                 [PoneglyphRequirement(poneglyph=poneglyph, ball_id=ball_id) for ball_id in drawn]
             )
-            self.message_user(
-                request, f"{poneglyph.name}: drew {wanted} treasure(s).", level=messages.SUCCESS
-            )
+            self.message_user(request, f"{poneglyph.name}: drew {wanted} treasure(s).", level=messages.SUCCESS)
 
 
 @admin.register(PoneglyphClaim)

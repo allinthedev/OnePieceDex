@@ -182,7 +182,7 @@ def activity(now: datetime) -> dict[str, Any]:
     Player = apps.get_model("bd_models", "Player")
     GuildConfig = apps.get_model("bd_models", "GuildConfig")
     # deleted cards still count as catches: the catch happened
-    cards = BallInstance.all_objects if hasattr(BallInstance, "all_objects") else BallInstance.objects
+    cards = BallInstance.all_objects if hasattr(BallInstance, "all_objects") else BallInstance.objects  # pyright: ignore[reportAttributeAccessIssue]
     caught = cards.filter(spawned_time__isnull=False)
 
     today = now.date()
@@ -301,11 +301,11 @@ def economy(now: datetime) -> dict[str, Any]:
     for player in Player.objects.filter(money__gt=0).order_by("-money")[:5]:
         richest.append(
             {
-                "discord_id": player.discord_id,
+                "discord_id": player.discord_id,  # pyright: ignore[reportAttributeAccessIssue]
                 "url": admin_url("bd_models_player_change", player.pk),
-                "money": compact(player.money),
-                "money_exact": exact(player.money),
-                "share": round(player.money / total * 100, 1) if total else 0,
+                "money": compact(player.money),  # pyright: ignore[reportAttributeAccessIssue]
+                "money_exact": exact(player.money),  # pyright: ignore[reportAttributeAccessIssue]
+                "share": round(player.money / total * 100, 1) if total else 0,  # pyright: ignore[reportAttributeAccessIssue]
             }
         )
     top_share = round(sum(r["share"] for r in richest), 1)
@@ -609,7 +609,7 @@ def staff_log(now: datetime) -> list[dict[str, Any]]:
     for entry in entries.order_by("-action_time")[:8]:
         rows.append(
             {
-                "user": entry.user.get_username(),
+                "user": entry.user.get_username(),  # pyright: ignore[reportAttributeAccessIssue]
                 "verb": verbs.get(entry.action_flag, "changed"),
                 "deleted": entry.action_flag == 3,
                 "what": entry.content_type.name if entry.content_type else "object",

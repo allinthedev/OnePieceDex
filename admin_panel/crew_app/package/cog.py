@@ -291,8 +291,8 @@ class CrewCog(commands.GroupCog, group_name="crew"):
             await interaction.followup.send(embed=embed)
             return
 
-        points = await player_points(war, player.pk)
-        latest = await last_gain(war, player.pk)
+        points = await player_points(war, player.pk)  # pyright: ignore[reportOptionalMemberAccess]
+        latest = await last_gain(war, player.pk)  # pyright: ignore[reportOptionalMemberAccess]
         if latest is None:
             # nothing scored means no place to stand in: a made-up "last of 60" would read as a
             # ranking rather than as an absence
@@ -717,9 +717,7 @@ class CrewCog(commands.GroupCog, group_name="crew"):
             winner_id = table[0][0]
             members = [
                 member
-                async for member in CrewMembership.objects.filter(crew_id=winner_id).values_list(
-                    "player_id", flat=True
-                )
+                async for member in CrewMembership.objects.filter(crew_id=winner_id).values_list("player_id", flat=True)
             ]
             for member in members:
                 await bus.dispatch(member, Event.CREW_WAR_WIN, context=EventContext(points=table[0][1]))

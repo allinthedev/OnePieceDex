@@ -313,6 +313,8 @@ class TradeableManager[T: models.Model](BallInstanceManager[T]):
 
 
 class Special(models.Model):
+    id: int
+
     name = models.CharField(max_length=64)
     catch_phrase = models.CharField(
         max_length=128, blank=True, null=True, help_text="Sentence sent in bonus when someone catches a special card"
@@ -1133,6 +1135,7 @@ class Bounty(models.Model):
         "over the finished card, which is what makes it look like a wanted poster.",
     )
     special_id: int | None
+    claimed_by_id: int | None
     starts_at = models.DateTimeField(help_text="The bounty is dead before this.")
     ends_at = models.DateTimeField(help_text="And dead again after this, claimed or not.")
     announce_to = models.CharField(
@@ -1223,9 +1226,7 @@ class Bounty(models.Model):
             models.Index(fields=("ball", "claimed_by"), name="bounty_ball_claimed_idx"),
             models.Index(fields=("starts_at", "ends_at"), name="bounty_window_idx"),
         )
-        constraints = (
-            models.CheckConstraint(condition=Q(ends_at__gt=F("starts_at")), name="bounty_ends_after_start"),
-        )
+        constraints = (models.CheckConstraint(condition=Q(ends_at__gt=F("starts_at")), name="bounty_ends_after_start"),)
 
     def __str__(self) -> str:
         return f"{self.cached_ball.country} — {self.reward:,}"

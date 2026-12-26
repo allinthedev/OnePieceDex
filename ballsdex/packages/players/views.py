@@ -135,9 +135,7 @@ class DeleteDataModal(Modal, title="Confirm data deletion"):
     def __init__(self, code: str):
         super().__init__()
         self.code = code
-        self.confirmation.description = (
-            f"This cannot be undone. Type {code} below to confirm."
-        )
+        self.confirmation.description = f"This cannot be undone. Type {code} below to confirm."
 
     async def on_submit(self, interaction: Interaction):
         value = cast(TextInput, self.confirmation.component).value.strip().upper()
@@ -203,7 +201,6 @@ class DataActionRow(ActionRow):
         )
 
 
-
 # Discord allows 25 options in one select, and the crew picker spends some of them on itself:
 # one to leave a crew, one to turn the page. A dex running more crews than that pages through
 # them, which is the only way the ones past the limit are reachable at all.
@@ -211,9 +208,7 @@ SELECT_LIMIT = 25
 PAGE_TURN = "page"
 
 
-def crew_page(
-    crews: "list[Crew]", current: "Crew | None", page: int | None = None
-) -> "tuple[list[Crew], int, int]":
+def crew_page(crews: "list[Crew]", current: "Crew | None", page: int | None = None) -> "tuple[list[Crew], int, int]":
     """
     The crews one select can show, which page that is, and how many pages there are.
 
@@ -433,9 +428,7 @@ class SettingsContainer(Container):
                 standing = f"-# {seats.notice}: pick the one you fight this war for."
             if seats.limit:
                 standing += f"\n-# A crew holds up to **{seats.limit}** members."
-        self.crew_text.content = (
-            f"### Crew\n-# The crew you play for, in hunts and wars run between crews\n{standing}"
-        )
+        self.crew_text.content = f"### Crew\n-# The crew you play for, in hunts and wars run between crews\n{standing}"
 
         def about(crew: "Crew") -> str | None:
             """The line under a crew's name: how full it is when crews have a limit, then what it is."""

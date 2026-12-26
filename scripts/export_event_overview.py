@@ -366,11 +366,11 @@ def reward_columns(reward_id, currency: str = "", prefix: str = "reward_") -> di
     parts = [line_text(line, currency) for line in always]
     if treasures:
         texts = [line_text(line, currency) for line in treasures]
-        if reward.mode == "all":
+        if reward.mode == "all":  # pyright: ignore[reportOptionalMemberAccess]
             parts.extend(texts)
         else:
-            verb = "your pick" if reward.mode == "choice" else "at random"
-            parts.append(f"{reward.pick} of [{' | '.join(texts)}] ({verb})")
+            verb = "your pick" if reward.mode == "choice" else "at random"  # pyright: ignore[reportOptionalMemberAccess]
+            parts.append(f"{reward.pick} of [{' | '.join(texts)}] ({verb})")  # pyright: ignore[reportOptionalMemberAccess]
     copies = sum(line.quantity for line in treasures)
     if reward is not None and reward.mode != "all" and treasures:
         # only `pick` of them are handed over, whatever the number of lines offered
@@ -1165,7 +1165,7 @@ def shop_items_table() -> list:
         sold=Sum("count"),
         buyers=Count("player_id", distinct=True),
     )
-    rarities = dict(Ball._base_manager.values_list("pk", "rarity"))
+    rarities = dict(Ball._base_manager.values_list("pk", "rarity"))  # pyright: ignore[reportAttributeAccessIssue]
     out = []
     for item in rows_of(Item).order_by("event_pass_id", "kind", "price_currency", "prize", "pk"):
         row = flat(item)
@@ -1307,7 +1307,7 @@ def hunt_stones_table() -> list:
 def hunt_stone_requirements_table() -> list:
     stones = {stone.pk: stone for stone in rows_of(model("hunt_app.Poneglyph"))}
     Hunt, Ball = model("hunt_app.Hunt"), model("bd_models.Ball")
-    rarities = dict(Ball._base_manager.values_list("pk", "rarity"))
+    rarities = dict(Ball._base_manager.values_list("pk", "rarity"))  # pyright: ignore[reportAttributeAccessIssue]
     out = []
     for stone_id, requirements in stone_requirements().items():
         stone = stones.get(stone_id)
@@ -1463,7 +1463,7 @@ def stats_table() -> list:
             balance=Sum("balance"),
             received=Sum("received"),
         )
-        reasons = dict(Entry._meta.get_field("reason").flatchoices)
+        reasons = dict(Entry._meta.get_field("reason").flatchoices)  # pyright: ignore[reportAttributeAccessIssue]
         for pass_id, event_pass in sorted(passes().items()):
             if not event_pass.currency_name and pass_id not in held and pass_id not in pots:
                 continue
@@ -1541,7 +1541,7 @@ def stats_table() -> list:
                     "doors_opened_that_day",
                     found["n"],
                     subject_type="day",
-                    subject=plain(opened_on),
+                    subject=plain(opened_on),  # pyright: ignore[reportArgumentType]
                     day=opened_on,
                     note="Every door opened on that date (UTC), whichever door it was.",
                     **where,
@@ -1603,7 +1603,7 @@ def stats_table() -> list:
 
     def santa():
         Entry, Wish, Gift = (model(f"santa_app.{name}") for name in ("SantaEntry", "SantaWish", "SantaGift"))
-        kinds = dict(Gift._meta.get_field("kind").flatchoices)
+        kinds = dict(Gift._meta.get_field("kind").flatchoices)  # pyright: ignore[reportAttributeAccessIssue]
         for one in rows_of(model("santa_app.SecretSanta")).order_by("pk"):
             where = {"scope": one.name, "subject_type": "santa", "subject_id": one.pk, "subject": one.name}
             entries = Entry.objects.filter(santa_id=one.pk)
@@ -1624,7 +1624,7 @@ def stats_table() -> list:
 
     def war():
         Entry, Rule = model("crew_app.CrewWarEntry"), model("crew_app.CrewWarRule")
-        sources = dict(Rule._meta.get_field("source").flatchoices)
+        sources = dict(Rule._meta.get_field("source").flatchoices)  # pyright: ignore[reportAttributeAccessIssue]
         payouts = counts(model("crew_app.CrewWarPayout").objects, "reward_id", n=Count("pk"))
         rungs = defaultdict(list)
         for rung in rows_of(model("crew_app.CrewWarReward")).order_by("scope", "threshold"):
@@ -1828,7 +1828,7 @@ def uniform(name: str, rows: list) -> tuple:
 def show(setting: str) -> str:
     with connection.cursor() as cursor:
         cursor.execute(f"SHOW {setting}")
-        return str(cursor.fetchone()[0])
+        return str(cursor.fetchone()[0])  # pyright: ignore[reportOptionalSubscript]
 
 
 def export() -> dict:

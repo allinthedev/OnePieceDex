@@ -86,11 +86,7 @@ MODE_EVENTS = {
         "bounties_claimed": Event.ROYALE_WAR_BOUNTY,
     },
     # no chest and no bounty: a field a mode has no event for is not dispatched
-    HUNGRY_MODE: {
-        "played": Event.HUNGRY_PLAYED,
-        "win": Event.HUNGRY_WIN,
-        "kills": Event.HUNGRY_KILL,
-    },
+    HUNGRY_MODE: {"played": Event.HUNGRY_PLAYED, "win": Event.HUNGRY_WIN, "kills": Event.HUNGRY_KILL},
 }
 
 # the ledger lines a match can produce, read back after scoring to say what it actually gave
@@ -219,9 +215,7 @@ async def ingest(body: dict) -> tuple[RoyaleMatch, bool]:
             await _dispatch_player(player, line, guild_id, channel_id, events)
 
     points = await CrewWarEntry.objects.filter(
-        source__in=ROYALE_SOURCES,
-        player_id__in=known,
-        created_at__gte=since,
+        source__in=ROYALE_SOURCES, player_id__in=known, created_at__gte=since
     ).aaggregate(total=Sum("points"))
 
     row.players_known = len(known)

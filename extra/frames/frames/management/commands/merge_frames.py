@@ -115,7 +115,7 @@ def plan_for(capacity: dict[str, Any], prints: Fingerprints) -> tuple[dict[str, 
                 and signature(row[3], prints) == signature(run[0][3], prints)
             )
             if follows:
-                run.append(row)
+                run.append(row)  # pyright: ignore[reportArgumentType]
                 continue
             if run:
                 first_key, entry = run[0][2], dict(run[0][3])

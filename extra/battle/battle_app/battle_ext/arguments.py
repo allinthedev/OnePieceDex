@@ -108,7 +108,7 @@ class RoleTransformer(BallInstanceTransformer):
                 )
             ).filter(searchable__icontains=value.replace(".", ""))
         queryset = queryset.order_by("ball__rarity", "-attack_bonus", "pk")[:MAX_CHOICES]
-        return [
+        return [  # pyright: ignore[reportReturnType]
             app_commands.Choice(name=card.description(bot=interaction.client), value=f"{card.pk:X}")
             async for card in queryset
         ]

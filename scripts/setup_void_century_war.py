@@ -168,8 +168,7 @@ STONES = [
         30,
         90,
         "",
-        "The one that was never meant to be found. It asks for the sort of cards a crew has to "
-        "pool to even see.",
+        "The one that was never meant to be found. It asks for the sort of cards a crew has to pool to even see.",
     ),
     (
         "The Last Stone",
@@ -414,11 +413,7 @@ try:
                 cardless.append(f"{name} ({scope} {threshold}): 1x a treasure{f' as {medal}' if medal else ''}")
                 continue
             CrewWarRewardCard.objects.create(
-                reward=rung,
-                ball=ladder_ball,
-                special=medals.get(medal) if medal else None,
-                amount=1,
-                tradeable=True,
+                reward=rung, ball=ladder_ball, special=medals.get(medal) if medal else None, amount=1, tradeable=True
             )
             made["cards"] += 1
         say(f"  ladder: {made['rewards']} rung(s) created, {made['cards']} card(s) attached")

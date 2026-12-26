@@ -80,7 +80,7 @@ def _auction():
 
 def _margin() -> int:
     """The house margin added to a pack's contents, in percent."""
-    return cache.get_or_set(
+    return cache.get_or_set(  # pyright: ignore[reportReturnType]
         "pack_value_margin", lambda: CurrencySettings.load().pack_price_margin_percent, timeout=_CACHE_SECONDS
     )
 
@@ -92,12 +92,11 @@ def _active_specials() -> list[tuple[int, float]]:
         now = timezone.now()
         return list(
             Special.objects.filter(
-                Q(start_date__isnull=True) | Q(start_date__lte=now),
-                Q(end_date__isnull=True) | Q(end_date__gte=now),
+                Q(start_date__isnull=True) | Q(start_date__lte=now), Q(end_date__isnull=True) | Q(end_date__gte=now)
             ).values_list("pk", "rarity")
         )
 
-    return cache.get_or_set("pack_value_specials", load, timeout=_CACHE_SECONDS)
+    return cache.get_or_set("pack_value_specials", load, timeout=_CACHE_SECONDS)  # pyright: ignore[reportReturnType]
 
 
 @lru_cache(maxsize=4)
@@ -245,9 +244,7 @@ def value_of(pack: Item) -> PackValue | None:
         # a treasure the Hotel's curve does not reach is worth its floor and no more: it can
         # still come out of the pack, so leaving it out would understate what the pack holds
         base = treasure_value.base_price(rarity, min_price, max_price) or min_price
-        values[ball_id] = sum(
-            share * max(min_price, round(base * (1 + percent / 100))) for percent, share in stat_law
-        )
+        values[ball_id] = sum(share * max(min_price, round(base * (1 + percent / 100))) for percent, share in stat_law)
 
     treasures = _expected_treasures(pack, pool, values)
     multiplier, sellable = _special_multiplier(pack, special_modifiers)

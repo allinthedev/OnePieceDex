@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from django.conf import settings
 from django.db import models
 
@@ -13,6 +15,9 @@ class Case(models.Model):
     Written by `anticheat_app.detection.scan`, read by the Suspicions page. A player has at most one case per
     kind: a new scan rewrites its figures and its list of accounts, and leaves the decision staff took alone.
     """
+
+    get_kind_display: Callable[[], str]
+    player_id: int
 
     class Kind(models.TextChoices):
         ALT_FARM = "alt_farm", "Alt farming"

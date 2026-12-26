@@ -86,9 +86,7 @@ class RoyaleMatch(models.Model):
     """
 
     match_id = models.CharField(
-        max_length=128,
-        unique=True,
-        help_text="Royale's own id for the match, the same string on every retry.",
+        max_length=128, unique=True, help_text="Royale's own id for the match, the same string on every retry."
     )
     guild_id = models.BigIntegerField(null=True, blank=True)
     channel_id = models.BigIntegerField(null=True, blank=True)

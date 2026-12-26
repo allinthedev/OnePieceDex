@@ -19,10 +19,7 @@ from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
-    dependencies = [
-        ("merchant_app", "0010_random_pack"),
-        ("eventpass_app", "0021_wallet_reason_token"),
-    ]
+    dependencies = [("merchant_app", "0010_random_pack"), ("eventpass_app", "0021_wallet_reason_token")]
 
     operations = [
         migrations.AddField(

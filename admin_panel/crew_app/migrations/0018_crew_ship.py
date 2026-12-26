@@ -45,10 +45,7 @@ def fill_ships(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [
-        ("bd_models", "0027_capacity_logic_help_text"),
-        ("crew_app", "0017_hungry_games_sources"),
-    ]
+    dependencies = [("bd_models", "0027_capacity_logic_help_text"), ("crew_app", "0017_hungry_games_sources")]
 
     operations = [
         migrations.AddField(

@@ -42,11 +42,7 @@ class Migration(migrations.Migration):
                     ),
                 ),
             ],
-            options={
-                "db_table": "royalesettings",
-                "managed": True,
-                "verbose_name_plural": "Royale settings",
-            },
+            options={"db_table": "royalesettings", "managed": True, "verbose_name_plural": "Royale settings"},
         ),
         migrations.CreateModel(
             name="RoyaleMatch",
@@ -62,10 +58,7 @@ class Migration(migrations.Migration):
                 ),
                 ("guild_id", models.BigIntegerField(blank=True, null=True)),
                 ("channel_id", models.BigIntegerField(blank=True, null=True)),
-                (
-                    "mode",
-                    models.CharField(blank=True, default="", max_length=32, help_text='"normal", or a boss key.'),
-                ),
+                ("mode", models.CharField(blank=True, default="", max_length=32, help_text='"normal", or a boss key.')),
                 ("island", models.CharField(blank=True, default="", max_length=64)),
                 ("rounds", models.PositiveIntegerField(default=0)),
                 (
@@ -75,8 +68,7 @@ class Migration(migrations.Migration):
                 (
                     "players_known",
                     models.PositiveIntegerField(
-                        default=0,
-                        help_text="How many of them this bot already knew. The rest have never used it.",
+                        default=0, help_text="How many of them this bot already knew. The rest have never used it."
                     ),
                 ),
                 (
@@ -94,8 +86,7 @@ class Migration(migrations.Migration):
                 (
                     "report",
                     models.JSONField(
-                        default=dict,
-                        help_text="The report as it arrived, kept so a scoring argument can be settled.",
+                        default=dict, help_text="The report as it arrived, kept so a scoring argument can be settled."
                     ),
                 ),
                 ("received_at", models.DateTimeField(auto_now_add=True)),
@@ -108,7 +99,6 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.AddIndex(
-            model_name="royalematch",
-            index=models.Index(fields=["received_at"], name="royale_match_received_idx"),
+            model_name="royalematch", index=models.Index(fields=["received_at"], name="royale_match_received_idx")
         ),
     ]

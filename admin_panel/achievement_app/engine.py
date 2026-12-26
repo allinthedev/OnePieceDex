@@ -427,7 +427,7 @@ class AchievementEngine:
                 if first_catch is None:
                     return None
                 days = (timezone.now() - first_catch).days
-                return Absolute(days // DAYS_PER_UNIT[achievement.time_unit])
+                return Absolute(days // DAYS_PER_UNIT[achievement.time_unit])  # pyright: ignore[reportArgumentType]
         return None
 
     @staticmethod

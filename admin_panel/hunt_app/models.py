@@ -97,10 +97,7 @@ class Hunt(models.Model):
         "Set it to nowhere and the poneglyphs appear with no warning at all.",
     )
     poneglyph_emoji = models.CharField(
-        max_length=64,
-        blank=True,
-        default="🗿",
-        help_text="Shown inline when counting stones held, e.g. '🗿 x4'.",
+        max_length=64, blank=True, default="🗿", help_text="Shown inline when counting stones held, e.g. '🗿 x4'."
     )
 
     reward_money = models.PositiveBigIntegerField(default=0, help_text="Paid once, when the hunt is finished.")
@@ -191,10 +188,7 @@ class Poneglyph(models.Model):
     hunt_id: int
     name = models.CharField(max_length=64, help_text="e.g. 'Road Poneglyph of Zou'.")
     hint = models.CharField(
-        max_length=256,
-        blank=True,
-        default="",
-        help_text="A line of flavour shown above the treasures to gather.",
+        max_length=256, blank=True, default="", help_text="A line of flavour shown above the treasures to gather."
     )
     position = models.PositiveIntegerField(default=0, help_text="Poneglyphs are listed from lowest to highest.")
     opens_at = models.DateTimeField(
@@ -219,7 +213,7 @@ class Poneglyph(models.Model):
         max_length=8,
         blank=True,
         default="",
-        choices=[("", "Follow the hunt")] + AnnouncementScope.choices,
+        choices=[("", "Follow the hunt")] + AnnouncementScope.choices,  # pyright: ignore[reportOperatorIssue]
         help_text="Where this stone announces itself, when you want it to differ from the rest of the hunt. "
         "One stone set to nowhere surfaces in silence while the others are announced, which is how a hunt "
         "hides its last poneglyph.",
@@ -361,12 +355,11 @@ class HuntCompletion(models.Model):
 
     hunt = models.ForeignKey(Hunt, on_delete=models.CASCADE, related_name="completions")
     hunt_id: int
-    player = models.ForeignKey(
-        Player, on_delete=models.CASCADE, null=True, blank=True, related_name="hunt_completions"
-    )
+    player = models.ForeignKey(Player, on_delete=models.CASCADE, null=True, blank=True, related_name="hunt_completions")
     player_id: int | None
     crew = models.ForeignKey(Crew, on_delete=models.CASCADE, null=True, blank=True, related_name="hunt_completions")
     crew_id: int | None
+    reward_instance_id: int | None
     completed_at = models.DateTimeField(auto_now_add=True)
     reward_instance = models.ForeignKey(
         BallInstance,

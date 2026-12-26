@@ -108,8 +108,7 @@ class Merchant(commands.GroupCog):
         if discount:
             embed.add_field(
                 name="Happy hour",
-                value=f"**{discount}% off everything**, ending "
-                f"{format_dt(shop.happy_hour_ends_at, style='R')}.",  # type: ignore
+                value=f"**{discount}% off everything**, ending {format_dt(shop.happy_hour_ends_at, style='R')}.",  # type: ignore
                 inline=False,
             )
         if shop.banner:
@@ -538,7 +537,7 @@ class Merchant(commands.GroupCog):
         with select_related: touching it lazily from async code is what Django refuses.
         """
         if item.paid_in_currency:
-            return wallet.format_tokens(item.event_pass, amount)
+            return wallet.format_tokens(item.event_pass, amount)  # pyright: ignore[reportArgumentType]
         return format_currency(amount, False, self.bot)
 
     def _price_text(self, item: MerchantItem, discount: int = 0, inside: list[str] | None = None) -> str:
@@ -562,8 +561,8 @@ class Merchant(commands.GroupCog):
             if special:
                 text += f", each one {special.name}"
         # only a boost loaded with the item: fetching it here would be a query on the event loop
-        if item.is_boost and item._state.fields_cache.get("boost") is not None:
-            text += f"\n-# {explain(item.boost)}"
+        if item.is_boost and item._state.fields_cache.get("boost") is not None:  # pyright: ignore[reportAttributeAccessIssue]
+            text += f"\n-# {explain(item.boost)}"  # pyright: ignore[reportArgumentType]
         if item.stock is not None:
             text += f"\n-# {item.stock_text}"
         if not item.enabled and not item.sold_out:

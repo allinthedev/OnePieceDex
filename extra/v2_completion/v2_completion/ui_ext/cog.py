@@ -1,32 +1,34 @@
-from typing import TYPE_CHECKING
 import enum
+from typing import TYPE_CHECKING
+
 import discord
 from discord import app_commands
 from discord.ext import commands
-from asgiref.sync import sync_to_async
-from ballsdex.core.utils.sorting import FilteringChoices, SortingChoices, filter_balls, sort_balls
-from ballsdex.core.utils.transformers import (
-    BallGroupTransform,
-    SpecialEnabledTransform,
-)
-from ballsdex.packages.balls.cog import dex_emojis
+
+from ballsdex.core.bot import BallsDexBot
+from ballsdex.core.utils.sorting import FilteringChoices, filter_balls
+from ballsdex.core.utils.transformers import BallGroupTransform, SpecialEnabledTransform
 from ballsdex.core.utils.utils import inventory_privacy, is_staff
-from bd_models.models import BallInstance, Player,balls
+from ballsdex.packages.balls.cog import dex_emojis
+from bd_models.models import BallInstance, Player
 from settings.models import settings
 
 from .paginator import FieldPageSource, Pages
-from ballsdex.core.bot import BallsDexBot
+
 if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
-from django.db.models import Count, Exists, F, OuterRef, Q
+from django.db.models import Count
+
 
 class DuplicateType(enum.StrEnum):
     countryballs = settings.plural_collectible_name
     specials = "specials"
 
+
 class V2UI(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+
     async def completion(
         self,
         interaction: discord.Interaction["BallsDexBot"],
@@ -149,8 +151,7 @@ class V2UI(commands.Cog):
         if owned_countryballs:
             # Getting the list of emoji IDs from the IDs of the owned countryballs
             fill_fields(
-                f"Owned {settings.plural_collectible_name}",
-                set(bot_countryballs[x] for x in owned_countryballs),
+                f"Owned {settings.plural_collectible_name}", set(bot_countryballs[x] for x in owned_countryballs)
             )
         else:
             entries.append((f"__**Owned {settings.plural_collectible_name}**__", "Nothing yet."))
@@ -159,11 +160,7 @@ class V2UI(commands.Cog):
             fill_fields(f"Missing {settings.plural_collectible_name}", missing)
         else:
             entries.append(
-                (
-                    f"__**:tada: No missing {settings.plural_collectible_name}, "
-                    "congratulations! :tada:**__",
-                    "\u200b",
-                )
+                (f"__**:tada: No missing {settings.plural_collectible_name}, congratulations! :tada:**__", "\u200b")
             )  # force empty field value
 
         source = FieldPageSource(entries, per_page=5, inline=False, clear_description=False)
@@ -192,10 +189,12 @@ class V2UI(commands.Cog):
 
         if group and isinstance(group, app_commands.Group):
             group.remove_command("completion")
-            group.add_command(app_commands.Command(
-                name="completion",
-                callback=self.completion,
-                description=f"Show your current completion of the {settings.bot_name}"
-            ))
+            group.add_command(
+                app_commands.Command(
+                    name="completion",
+                    callback=self.completion,
+                    description=f"Show your current completion of the {settings.bot_name}",
+                )
+            )
 
         await self.bot.tree.sync()

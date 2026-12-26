@@ -47,6 +47,9 @@ class AdventCalendar(models.Model):
         "is what players see.",
     )
     event_pass_id: int
+    doors: models.QuerySet["AdventDoor"]
+    streaks: models.QuerySet["AdventStreak"]
+    surprises: models.QuerySet["AdventSurprise"]
     name = models.CharField(max_length=64, help_text="Shown at the top of the calendar.")
     emoji = models.CharField(
         max_length=64,

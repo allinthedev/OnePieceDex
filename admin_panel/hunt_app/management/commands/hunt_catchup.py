@@ -121,7 +121,7 @@ class Command(BaseCommand):
             if money[completion.player_id] <= 0:
                 del money[completion.player_id]
         if completion.reward_instance_id:
-            cards.discard(completion.player_id)
+            cards.discard(completion.player_id)  # pyright: ignore[reportArgumentType]
 
         # and a crew caught up once is not caught up twice
         already = set(
@@ -159,10 +159,7 @@ class Command(BaseCommand):
         with transaction.atomic():
             for paid, amount in sorted(money.items()):
                 adjust_money(
-                    paid,
-                    amount,
-                    reason=BerryTransaction.Reason.ACHIEVEMENT,
-                    description=description_for(hunt),
+                    paid, amount, reason=BerryTransaction.Reason.ACHIEVEMENT, description=description_for(hunt)
                 )
             if ball is not None:
                 # one at a time rather than in bulk: a treasure carries signals, and a reward

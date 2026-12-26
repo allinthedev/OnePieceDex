@@ -32,10 +32,7 @@ if TYPE_CHECKING:
 class AuctionSettingsAdmin(admin.ModelAdmin):
     fieldsets = [
         ("Pricing", {"fields": ["base_price", "min_price", "max_price", "excluded_rarity", "excluded_balls"]}),
-        (
-            "Direct sales & listings",
-            {"fields": ["direct_sale_daily_limit", "max_active_listings"]},
-        ),
+        ("Direct sales & listings", {"fields": ["direct_sale_daily_limit", "max_active_listings"]}),
         ("Resale shop", {"fields": ["resale_markup_percent", "max_shop_rarity", "shop_listing_hours"]}),
         ("Listing duration", {"fields": ["min_listing_minutes", "max_listing_minutes"]}),
         (
@@ -46,10 +43,7 @@ class AuctionSettingsAdmin(admin.ModelAdmin):
                 "fields": ["featured_extension_window_minutes", "featured_extension_minutes"],
             },
         ),
-        (
-            "Giveaway",
-            {"fields": ["giveaway_interval_hours", "giveaway_activity_window_hours", "giveaway_server_id"]},
-        ),
+        ("Giveaway", {"fields": ["giveaway_interval_hours", "giveaway_activity_window_hours", "giveaway_server_id"]}),
     ]
     filter_horizontal = ("excluded_balls",)
 

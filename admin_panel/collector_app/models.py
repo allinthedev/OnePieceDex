@@ -273,9 +273,9 @@ class CollectorRequirement(models.Model):
         if not self.ball_id:
             raise ValidationError({"frame_key": "Name the treasure as well: a frame belongs to one treasure."})
         # read the treasure of the form rather than the cache, the frame may have been added a minute ago
-        entry = frame_entry(self.ball, self.frame_key)
+        entry = frame_entry(self.ball, self.frame_key)  # pyright: ignore[reportArgumentType]
         if entry is None:
-            raise ValidationError({"frame_key": f'{self.ball.country} has no frame called "{self.frame_key}".'})
+            raise ValidationError({"frame_key": f'{self.ball.country} has no frame called "{self.frame_key}".'})  # pyright: ignore[reportOptionalMemberAccess]
         if not entry.get("name"):
             raise ValidationError(
                 {

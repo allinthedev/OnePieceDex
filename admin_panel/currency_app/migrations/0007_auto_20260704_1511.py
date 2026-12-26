@@ -20,17 +20,17 @@ def default_migrate_coins_forward(apps: "Apps", schema_editor: "BaseDatabaseSche
     currency_settings = CurrencySettings.objects.first()
     if settings is not None and currency_settings is not None:
         update_fields = ["currency_name", "currency_plural_name"]
-        settings.currency_name = currency_settings.name
-        settings.currency_plural_name = currency_settings.plural_name
-        if currency_settings.emoji_id is not None and hasattr(settings, "currency_emoji_id"):
-            settings.currency_emoji_id = currency_settings.emoji_id
+        settings.currency_name = currency_settings.name  # pyright: ignore[reportAttributeAccessIssue]
+        settings.currency_plural_name = currency_settings.plural_name  # pyright: ignore[reportAttributeAccessIssue]
+        if currency_settings.emoji_id is not None and hasattr(settings, "currency_emoji_id"):  # pyright: ignore[reportAttributeAccessIssue]
+            settings.currency_emoji_id = currency_settings.emoji_id  # pyright: ignore[reportAttributeAccessIssue]
             update_fields.append("currency_emoji_id")
         settings.save(update_fields=update_fields)
 
     amounts = dict(MoneyInstance.objects.values_list("player_id", "amount"))
     players = list(Player.objects.filter(pk__in=amounts.keys()))
     for player in players:
-        player.money = amounts[player.pk]
+        player.money = amounts[player.pk]  # pyright: ignore[reportAttributeAccessIssue]
     Player.objects.bulk_update(players, ["money"])
 
 

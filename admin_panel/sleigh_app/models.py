@@ -44,6 +44,7 @@ class Sleigh(models.Model):
         "being given away, which is what makes a sleigh card worth having.",
     )
     special_id: int
+    cards: models.QuerySet["SleighCard"]
 
     opens_at = models.DateTimeField(help_text="Nothing can be given before this. Times are UTC.")
     closes_at = models.DateTimeField(help_text="And nothing after it. The sleigh empties itself afterwards.")
@@ -190,6 +191,7 @@ class SleighCard(models.Model):
         help_text="Who ended up with it, when staff handed it to someone.",
     )
     claimed_by_id: int | None
+    claimed_instance_id: int | None
     claimed_at = models.DateTimeField(null=True, blank=True)
     claimed_instance = models.ForeignKey(
         BallInstance, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"

@@ -222,6 +222,7 @@ def boosted_berries(amount: int, guild_id: int | None) -> int:
         return amount
     return max(int(amount * current(guild_id).berry_factor), amount)
 
+
 class BallSpawnView(LayoutView):
     """
     BallSpawnView is a Discord UI view that represents the spawning and interaction logic for a
@@ -547,17 +548,10 @@ class BallSpawnView(LayoutView):
         bus.dispatch_soon(
             player,
             Event.BOUNTY_CLAIM,
-            context=EventContext(
-                instances=[ball], amount=bounty.reward, price=bounty.reward, server_id=ball.server_id
-            ),
+            context=EventContext(instances=[ball], amount=bounty.reward, price=bounty.reward, server_id=ball.server_id),
         )
         log.info(
-            "%s (%s) claimed the bounty on %s for %s",
-            user,
-            user.id,
-            self.name,
-            bounty.reward,
-            extra={"webhook": True},
+            "%s (%s) claimed the bounty on %s for %s", user, user.id, self.name, bounty.reward, extra={"webhook": True}
         )
         return bounty
 

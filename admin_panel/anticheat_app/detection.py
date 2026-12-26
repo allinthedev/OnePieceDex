@@ -307,7 +307,7 @@ def scan() -> Result:
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [ADVISORY_LOCK])
-            if not cursor.fetchone()[0]:
+            if not cursor.fetchone()[0]:  # pyright: ignore[reportOptionalSubscript]
                 result.skipped = True
                 return result
         state = ScanState.load()

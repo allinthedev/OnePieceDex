@@ -203,7 +203,7 @@ def upload_problem(file: Any, *, needs_transparency: bool = False) -> str | None
         file.seek(0)
         with Image.open(file) as image:
             count = getattr(image, "n_frames", 1)
-            see_through = image.convert("RGBA").getchannel("A").getextrema()[0] < 255
+            see_through = image.convert("RGBA").getchannel("A").getextrema()[0] < 255  # pyright: ignore[reportOperatorIssue]
     except Exception:
         return "This file could not be read as an image."
     finally:

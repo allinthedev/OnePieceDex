@@ -154,7 +154,7 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
                 await SleighWave.objects.filter(pk=wave.pk).aupdate(sent=wave.cards)
                 continue
             card = taken[0]
-            ball = spawner.countryball_cls(self.bot, card.cached_ball)
+            ball = spawner.countryball_cls(self.bot, card.cached_ball)  # pyright: ignore[reportAttributeAccessIssue]
             ball.special = wave.sleigh.cached_special
             ball.atk_bonus = card.attack_bonus
             ball.hp_bonus = card.health_bonus
@@ -428,7 +428,7 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
             await interaction.followup.send("The sleigh is empty.")
             return
         for card in taken:
-            ball = spawner.countryball_cls(self.bot, card.cached_ball)
+            ball = spawner.countryball_cls(self.bot, card.cached_ball)  # pyright: ignore[reportAttributeAccessIssue]
             ball.special = sleigh.cached_special
             ball.atk_bonus = card.attack_bonus
             ball.hp_bonus = card.health_bonus

@@ -219,8 +219,7 @@ class MerchantItem(models.Model):
         blank=True,
         on_delete=models.PROTECT,
         related_name="merchant_items",
-        help_text="Which wallet the price below is taken from. Only read when there is a price in a "
-        "currency.",
+        help_text="Which wallet the price below is taken from. Only read when there is a price in a currency.",
     )
     event_pass_id: int | None
     price_currency = models.PositiveBigIntegerField(
@@ -243,8 +242,7 @@ class MerchantItem(models.Model):
         verbose_name="limit per player",
         help_text="How many of this item one player may ever buy. Counted per player and kept for good, so a "
         "limit of 1 makes the item a one-off. It works on its own or alongside the shop stock above: with "
-        "both, the item runs out when either is reached. Leave empty for no limit."
-        ,
+        "both, the item runs out when either is reached. Leave empty for no limit.",
     )
     created_at = models.DateTimeField(editable=False, auto_now_add=True)
 
@@ -422,7 +420,7 @@ class MerchantItem(models.Model):
         if self.price_currency and self.event_pass_id is None:
             errors["event_pass"] = "A price in a currency needs the pass whose wallet it comes out of."
         if errors:
-            raise ValidationError(errors)
+            raise ValidationError(errors)  # pyright: ignore[reportArgumentType]
 
     def __str__(self) -> str:
         return self.name
@@ -491,8 +489,7 @@ class GlobalShop(models.Model):
         choices=Weekday.choices,
         null=True,
         blank=True,
-        help_text="Announce this shop by itself every week on this day. Leave empty to only ever announce it "
-        "by hand.",
+        help_text="Announce this shop by itself every week on this day. Leave empty to only ever announce it by hand.",
     )
     auto_announce_hour = models.PositiveSmallIntegerField(
         default=20,

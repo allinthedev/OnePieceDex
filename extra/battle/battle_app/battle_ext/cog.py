@@ -321,9 +321,7 @@ async def get_matchup_multiplier(attacker_ball_id: int, defender_ball_id: int) -
     shared = set(attacker_groups) & set(defender_groups)
     if not shared:
         return 1.0
-    bonds = [
-        (bond.group_id, bond.damage_multiplier) async for bond in GroupMatchup.objects.filter(group_id__in=shared)
-    ]
+    bonds = [(bond.group_id, bond.damage_multiplier) async for bond in GroupMatchup.objects.filter(group_id__in=shared)]
     return relation_multiplier(None, bonds, attacker_groups, defender_groups, group_sizes())
 
 
@@ -620,9 +618,7 @@ class Battle(commands.GroupCog):
             return
         largest = max(MAX_DECK_SIZE, battle_settings.max_deck_size)
         if deck_size > largest:
-            await interaction.response.send_message(
-                f"A deck holds {largest} characters at most.", ephemeral=True
-            )
+            await interaction.response.send_message(f"A deck holds {largest} characters at most.", ephemeral=True)
             return
 
         player1, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
@@ -777,10 +773,7 @@ class Battle(commands.GroupCog):
             if proposed and session.updated_at < stale_before:
                 closing.append((session, "This battle plan sat untouched for too long and was closed."))
             elif (
-                proposed
-                and session.player2_id == author.pk
-                and not state.get("p2_balls")
-                and not state.get("p2_ready")
+                proposed and session.player2_id == author.pk and not state.get("p2_balls") and not state.get("p2_ready")
             ):
                 closing.append((session, "The invitation was turned down: this battle plan is closed."))
             else:
@@ -823,10 +816,10 @@ class Battle(commands.GroupCog):
             color=settings.embed_colour,
         )
         if session.wager_amount:
-            embed.description += f"\n**Wager:** {session.wager_amount} {settings.currency_display_plural(self.bot)}"
+            embed.description += f"\n**Wager:** {session.wager_amount} {settings.currency_display_plural(self.bot)}"  # pyright: ignore[reportOperatorIssue]
         # shown for as long as the plan stands: pressing Ready is agreeing to them
         for rule in battle_rules.summary(battle_rules.of(state)):
-            embed.description += f"\n**Rules:** {rule}"
+            embed.description += f"\n**Rules:** {rule}"  # pyright: ignore[reportOperatorIssue]
         embed.add_field(name=f"{author_ready}{author_name}'s deck", value=deck_lines(state["p1_balls"]), inline=True)
         embed.add_field(
             name=f"{opponent_ready}{opponent_name}'s deck", value=deck_lines(state["p2_balls"]), inline=True
@@ -836,10 +829,14 @@ class Battle(commands.GroupCog):
     async def get_active_session(self, interaction: discord.Interaction["BallsDexBot"]) -> BattleSession | None:
         """The battle `interaction.user` is currently a part of, if any — not scoped to a channel,
         since multiple battles can now run at once as long as they don't share a player."""
-        return await BattleSession.objects.select_related("player1", "player2").filter(
-            Q(player1__discord_id=interaction.user.id) | Q(player2__discord_id=interaction.user.id),
-            status__in=sessions.OPEN,
-        ).afirst()
+        return (
+            await BattleSession.objects.select_related("player1", "player2")
+            .filter(
+                Q(player1__discord_id=interaction.user.id) | Q(player2__discord_id=interaction.user.id),
+                status__in=sessions.OPEN,
+            )
+            .afirst()
+        )
 
     @asynccontextmanager
     async def _building(
@@ -905,7 +902,7 @@ class Battle(commands.GroupCog):
         role = role_of(countryball.ball_id, battle_settings)
         if role != ROLE_CHARACTER:
             return False, self._not_a_fighter(role)
-        if reason := battle_rules.refusal(battle_rules.of(state), countryball.countryball):
+        if reason := battle_rules.refusal(battle_rules.of(state), countryball.countryball):  # pyright: ignore[reportArgumentType]
             return False, reason
         ball = countryball.countryball
         if reason := seasons.refusal(await seasons.running_snapshot(), ball.pk, ball.country):
@@ -934,7 +931,7 @@ class Battle(commands.GroupCog):
         if slot not in SLOTS:
             return False, "Only a weapon or a devil fruit can be equipped."
         # the rules of a battle are about everything in a deck, what a character holds included
-        if reason := battle_rules.refusal(battle_rules.of(state), item.countryball):
+        if reason := battle_rules.refusal(battle_rules.of(state), item.countryball):  # pyright: ignore[reportArgumentType]
             return False, reason
         balls = side_balls(state, side)
         bearer = next((b for b in balls if b["instance_id"] == character_id), None)
@@ -959,9 +956,7 @@ class Battle(commands.GroupCog):
         # one weapon and one fruit each: a second one of a kind takes the place of the first
         fighter.equipment = [old for old in fighter.equipment if old.get("slot") != slot] + [entry]
         apply_equipment(fighter, battle_settings.full_set_bonus_percent)
-        state[f"{side}_balls"] = [
-            fighter.to_dict() if b["instance_id"] == fighter.instance_id else b for b in balls
-        ]
+        state[f"{side}_balls"] = [fighter.to_dict() if b["instance_id"] == fighter.instance_id else b for b in balls]
 
         gained = (
             f"+{contribution(entry['attack'], percent)} ATK, +{contribution(entry['health'], percent)} HP "
@@ -1095,17 +1090,12 @@ class Battle(commands.GroupCog):
                 return
 
             await self._save(session)
-            await interaction.response.send_message(
-                f"Removed `{countryball.description(short=True)}`!", ephemeral=True
-            )
+            await interaction.response.send_message(f"Removed `{countryball.description(short=True)}`!", ephemeral=True)
             await self._refresh_proposal_message(interaction, session)
 
     @app_commands.command()
     async def equip(
-        self,
-        interaction: discord.Interaction["BallsDexBot"],
-        item: ItemTransform,
-        character: DeckCharacterTransform,
+        self, interaction: discord.Interaction["BallsDexBot"], item: ItemTransform, character: DeckCharacterTransform
     ):
         """
         Give a weapon or a devil fruit to a character of your battle deck.
@@ -1146,8 +1136,7 @@ class Battle(commands.GroupCog):
             state = session.state
             balls = side_balls(state, side)
             bearer = next(
-                (b for b in balls if any(entry["instance_id"] == item.pk for entry in b.get("equipment") or [])),
-                None,
+                (b for b in balls if any(entry["instance_id"] == item.pk for entry in b.get("equipment") or [])), None
             )
             if bearer is None:
                 await interaction.response.send_message("Nobody in your deck is holding that.", ephemeral=True)
@@ -1349,10 +1338,7 @@ class Battle(commands.GroupCog):
         # an item tied to a season is only on the shelves while that season runs
         on_sale = Q(season__isnull=True) | Q(season=season) if season else Q(season__isnull=True)
         items = [x async for x in BattleItem.objects.filter(on_sale, enabled=True).order_by("price")]
-        owned = {
-            x.item_id: x.quantity
-            async for x in PlayerBattleItem.objects.filter(player=player, quantity__gt=0)
-        }
+        owned = {x.item_id: x.quantity async for x in PlayerBattleItem.objects.filter(player=player, quantity__gt=0)}
 
         if not items:
             await interaction.response.send_message("The battle shop is empty right now.", ephemeral=True)
@@ -1387,8 +1373,7 @@ class Battle(commands.GroupCog):
         wanted = {ball["instance_id"] for ball in balls}
         wanted |= {entry["instance_id"] for ball in balls for entry in ball.get("equipment") or []}
         owned = {
-            pk
-            async for pk in BallInstance.objects.filter(pk__in=wanted, player=player).values_list("pk", flat=True)
+            pk async for pk in BallInstance.objects.filter(pk__in=wanted, player=player).values_list("pk", flat=True)
         }
         if owned >= wanted:
             return []
@@ -1456,7 +1441,7 @@ class Battle(commands.GroupCog):
 
         def outside(ball_id: int) -> bool:
             treasure = dex_balls.get(ball_id)
-            return treasure is not None and battle_rules.refusal(rules, treasure) is not None
+            return treasure is not None and battle_rules.refusal(rules, treasure) is not None  # pyright: ignore[reportArgumentType]
 
         gone: list[str] = []
         kept: list[dict] = []
@@ -1562,12 +1547,7 @@ class Battle(commands.GroupCog):
             await self._settle_equip_percents(state, battle_settings, season_now)
             # the fight begins here, and so this is where the battle takes its season: the one running now,
             # copied into the state so that nothing done to it in the panel reaches this fight
-            seasons.enter(
-                state,
-                season_now,
-                battle_settings.health_multiplier,
-                battle_settings.full_set_bonus_percent,
-            )
+            seasons.enter(state, season_now, battle_settings.health_multiplier, battle_settings.full_set_bonus_percent)
             # the wager leaves both wallets and the plan becomes a battle in one transaction: a second
             # click landing here finds a battle already started, and charges nobody
             outcome = await sessions.astart(session.pk, state)
@@ -1617,8 +1597,7 @@ class Battle(commands.GroupCog):
             session = await self._fetch(session_id)
             if session is not None and session.state.get("tournament_match") and not by_tournament:
                 return (
-                    "This is a tournament match: it cannot be cancelled. A player who is not ready in time "
-                    "forfeits it."
+                    "This is a tournament match: it cannot be cancelled. A player who is not ready in time forfeits it."
                 )
             if session is None or await sessions.acancel(session_id, only=(BattleSessionStatus.PROPOSED,)) is None:
                 return "This battle is no longer available."
@@ -1627,7 +1606,7 @@ class Battle(commands.GroupCog):
                 title="Battle Plan", description="The battle has been cancelled.", color=settings.embed_colour
             )
             if interaction is None:
-                await self._strike_plan(session, embed.description)
+                await self._strike_plan(session, embed.description)  # pyright: ignore[reportArgumentType]
                 return None
             try:
                 await interaction.response.edit_message(embed=embed, view=None)
@@ -1683,7 +1662,7 @@ class Battle(commands.GroupCog):
         """
         live = self._turns.get(session.pk)
         if live is not None:
-            return live.message
+            return live.message  # pyright: ignore[reportReturnType]
         board_id = session.state.get("board_id")
         channel = self.bot.get_channel(session.channel_id)
         if not board_id or channel is None:
@@ -1793,12 +1772,7 @@ class Battle(commands.GroupCog):
         # acknowledged before anything else: the click may have to wait its turn behind another one
         await interaction.response.defer()
         refused = await self._play(
-            view.session_id,
-            view.turn,
-            interaction.user.id,
-            action,
-            board=interaction.message,
-            interaction=interaction,
+            view.session_id, view.turn, interaction.user.id, action, board=interaction.message, interaction=interaction
         )
         if refused is None:
             # these buttons have done their job. The cog stops the ones it posted itself; the ones
@@ -1814,10 +1788,7 @@ class Battle(commands.GroupCog):
             await interaction.response.send_message("It's not your turn.", ephemeral=True)
             return
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
-        owned = [
-            x
-            async for x in PlayerBattleItem.objects.filter(player=player, quantity__gt=0).select_related("item")
-        ]
+        owned = [x async for x in PlayerBattleItem.objects.filter(player=player, quantity__gt=0).select_related("item")]
         if not owned:
             await interaction.response.send_message("You don't have any battle items.", ephemeral=True)
             return
@@ -1855,7 +1826,7 @@ class Battle(commands.GroupCog):
             except discord.HTTPException:
                 pass
 
-        select.callback = use_item
+        select.callback = use_item  # pyright: ignore[reportAttributeAccessIssue]
         item_view = View(timeout=60)
         item_view.add_item(select)
         await interaction.response.send_message(view=item_view, ephemeral=True)
@@ -1983,9 +1954,7 @@ class Battle(commands.GroupCog):
             )
             if result.damage and gear != 1.0:
                 hint = "🛡️ Resisted" if gear < 1.0 else "💢 Weak point"
-                result = result._replace(
-                    text=f"{result.text}\n-# {hint}: what they wear changed this hit (x{gear:g})."
-                )
+                result = result._replace(text=f"{result.text}\n-# {hint}: what they wear changed this hit (x{gear:g}).")
             if result.damage and seasonal != 1.0 and season:
                 result = result._replace(
                     text=f"{result.text}\n-# 🏆 {season['name']}: this matchup counts x{seasonal:g} this season."
@@ -2128,8 +2097,7 @@ class Battle(commands.GroupCog):
         # entered the deck is not found, and is simply not in the list
         wanted = [ball["instance_id"] for side in (winner_side, loser_side) for ball in side_balls(state, side)]
         cards = {
-            card.pk: card
-            async for card in BallInstance.objects.filter(pk__in=wanted).select_related("ball", "special")
+            card.pk: card async for card in BallInstance.objects.filter(pk__in=wanted).select_related("ball", "special")
         }
         season = state.get("season")
 
@@ -2166,9 +2134,11 @@ class Battle(commands.GroupCog):
         battle_settings = await self.get_settings()
         since = timezone.now() - timedelta(hours=24)
         wins_today = await BattleRecord.objects.filter(winner=winner, created_at__gte=since).acount()
-        same_opponent_wins = await BattleRecord.objects.filter(
-            winner=winner, created_at__gte=since
-        ).filter(Q(player1=loser) | Q(player2=loser)).acount()
+        same_opponent_wins = (
+            await BattleRecord.objects.filter(winner=winner, created_at__gte=since)
+            .filter(Q(player1=loser) | Q(player2=loser))
+            .acount()
+        )
 
         if same_opponent_wins >= battle_settings.max_rewarded_wins_per_opponent_per_day:
             return 0

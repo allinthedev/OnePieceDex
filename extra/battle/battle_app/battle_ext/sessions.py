@@ -194,7 +194,7 @@ def buy(player_id: int, item_id: int) -> tuple[BattleItem, int, int]:
             balance = adjust_money(player_id, -item.price, reason=Reason.BATTLE_ITEM_BUY, description=item.name)
         owned, _ = PlayerBattleItem.objects.get_or_create(player_id=player_id, item=item)
         PlayerBattleItem.objects.filter(pk=owned.pk).update(quantity=F("quantity") + 1)
-        owned.refresh_from_db(fields=("quantity",))
+        owned.refresh_from_db(fields=("quantity",))  # pyright: ignore[reportArgumentType]
     return item, owned.quantity, balance
 
 

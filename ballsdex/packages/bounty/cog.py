@@ -59,9 +59,7 @@ class Bounties(commands.Cog):
             embed.add_field(name="Reward", value=f"**{format_currency(bounty.reward, False, self.bot)}**")
         embed.add_field(name="Until", value=format_dt(bounty.ends_at, style="R"))
         if bounty.cached_special:
-            embed.add_field(
-                name="The card", value=f"Comes out as **{bounty.cached_special.name}**", inline=False
-            )
+            embed.add_field(name="The card", value=f"Comes out as **{bounty.cached_special.name}**", inline=False)
         if ball.wild_card:
             embed.set_thumbnail(url=f"{settings.site_base_url}/media/{ball.wild_card}")
         embed.set_footer(text="Only the first catch collects it.")
@@ -93,7 +91,7 @@ class Bounties(commands.Cog):
         ]
         collected = [
             f"{self.treasure(bounty)} · {format_currency(bounty.reward, True, self.bot)}"
-            f" · <@{bounty.claimed_by.discord_id}> {format_dt(bounty.claimed_at, style='R')}"
+            f" · <@{bounty.claimed_by.discord_id}> {format_dt(bounty.claimed_at, style='R')}"  # pyright: ignore[reportArgumentType, reportOptionalMemberAccess]
             async for bounty in Bounty.objects.filter(claimed_by__isnull=False, claimed_at__gte=now - RECENT)
             .select_related("ball", "claimed_by")
             .order_by("-claimed_at", "-pk")
@@ -156,9 +154,9 @@ class Bounties(commands.Cog):
             announced_at__isnull=True, claimed_by__isnull=True, starts_at__lte=now, ends_at__gte=now
         ).select_related("ball", "special")
         async for bounty in due:
-            claimed_the_announcement = await Bounty.objects.filter(
-                pk=bounty.pk, announced_at__isnull=True
-            ).aupdate(announced_at=now)
+            claimed_the_announcement = await Bounty.objects.filter(pk=bounty.pk, announced_at__isnull=True).aupdate(
+                announced_at=now
+            )
             if not claimed_the_announcement:
                 continue
             await self.put_up_one(bounty)

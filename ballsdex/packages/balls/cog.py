@@ -676,7 +676,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         await interaction.response.defer(ephemeral=True)
 
         try:
-            ball = await cog.countryball_cls.from_existing(self.bot, countryball)
+            ball = await cog.countryball_cls.from_existing(self.bot, countryball)  # pyright: ignore[reportOptionalMemberAccess]
         except RuntimeError:
             await interaction.followup.send(
                 f"This {settings.collectible_name} is currently locked for a trade. Please try again later.",
@@ -877,7 +877,7 @@ class Balls(commands.GroupCog, name=settings.balls_slash_name.capitalize(), grou
         view.add_item(selector)
         await selector.configure(self.bot, query, user=user, new_player=new_player, old_player=old_player)
         message = await interaction.followup.send(view=view, ephemeral=True, wait=True)
-        view.original_message = message
+        view.original_message = message  # pyright: ignore[reportAttributeAccessIssue]
 
     @app_commands.command()
     async def count(

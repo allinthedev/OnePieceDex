@@ -31,7 +31,7 @@ def rendered_widgets(field: forms.Field) -> list[forms.Widget]:
     """
     widget = field.widget
     inner = getattr(widget, "widget", None)
-    return [widget, inner] if isinstance(inner, forms.Widget) else [widget]
+    return [widget, inner] if isinstance(inner, forms.Widget) else [widget]  # pyright: ignore[reportReturnType]
 
 
 def configure_parameter_widgets(form: forms.BaseForm):
@@ -258,7 +258,7 @@ class AchievementAdmin(admin.ModelAdmin):
         form_class = achievement_series_form(self.admin_site)
         form = form_class(request.POST or None)
         if request.method == "POST" and form.is_valid():
-            created = form.save_series(request)
+            created = form.save_series(request)  # pyright: ignore[reportAttributeAccessIssue]
             self.message_user(request, f"{len(created)} achievement(s) created.", messages.SUCCESS)
             return redirect(reverse("admin:achievement_app_achievement_changelist"))
         context = {
@@ -273,7 +273,7 @@ class AchievementAdmin(admin.ModelAdmin):
 
 def achievement_series_form(admin_site: admin.AdminSite) -> type[forms.ModelForm]:
     def autocomplete(field_name: str):
-        return AutocompleteSelect(Achievement._meta.get_field(field_name), admin_site)
+        return AutocompleteSelect(Achievement._meta.get_field(field_name), admin_site)  # pyright: ignore[reportArgumentType]
 
     class AchievementSeriesForm(forms.ModelForm):
         levels = forms.CharField(
@@ -341,8 +341,8 @@ def achievement_series_form(admin_site: admin.AdminSite) -> type[forms.ModelForm
                         position=base_position + index,
                         proposed_by=request.user if request.user.is_authenticated else None,
                     )
-                    for field in self._meta.fields:
-                        setattr(achievement, field, self.cleaned_data.get(field))
+                    for field in self._meta.fields:  # pyright: ignore[reportOptionalIterable]
+                        setattr(achievement, field, self.cleaned_data.get(field))  # pyright: ignore[reportArgumentType]
                     achievement.save()
                     created.append(achievement)
             return created

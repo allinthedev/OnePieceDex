@@ -92,12 +92,10 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.AddIndex(
-            model_name="bounty",
-            index=models.Index(fields=["ball", "claimed_by"], name="bounty_ball_claimed_idx"),
+            model_name="bounty", index=models.Index(fields=["ball", "claimed_by"], name="bounty_ball_claimed_idx")
         ),
         migrations.AddIndex(
-            model_name="bounty",
-            index=models.Index(fields=["starts_at", "ends_at"], name="bounty_window_idx"),
+            model_name="bounty", index=models.Index(fields=["starts_at", "ends_at"], name="bounty_window_idx")
         ),
         migrations.AddConstraint(
             model_name="bounty",

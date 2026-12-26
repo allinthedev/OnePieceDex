@@ -105,9 +105,7 @@ class Collectible(commands.GroupCog):
         await bus.dispatch(
             player,
             Event.COLLECTIBLE_BUY,
-            context=EventContext(
-                amount=-collectible.price, price=collectible.price, server_id=interaction.guild_id
-            ),
+            context=EventContext(amount=-collectible.price, price=collectible.price, server_id=interaction.guild_id),  # pyright: ignore[reportArgumentType, reportOptionalOperand]
             channel_id=interaction.channel_id,
         )
         return

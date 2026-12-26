@@ -104,7 +104,7 @@ class Command(BaseCommand):
             if grant.player.discord_id in left_out:
                 skipped += 1
                 continue
-            name = names.get((grant.source, grant.source_id), "end of the pass")
+            name = names.get((grant.source, grant.source_id), "end of the pass")  # pyright: ignore[reportArgumentType, reportCallIssue]
             owed[f"{grant.event_pass.name} / {name}"].append(grant)
 
         for name, claims in sorted(owed.items()):
@@ -137,7 +137,7 @@ class Command(BaseCommand):
         )
         result = GrantResult()
         for line in missing_lines(grant):
-            _give_line(result, line, grant.player_id, grant.event_pass, grant.reward, None, None)
+            _give_line(result, line, grant.player_id, grant.event_pass, grant.reward, None, None)  # pyright: ignore[reportArgumentType]
         if not result.lines:
             return []
         for instance in result.instances:

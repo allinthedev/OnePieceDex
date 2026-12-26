@@ -11,6 +11,7 @@ Nothing here knows how a quest progresses: that is `engine.py`, fed by `ballsdex
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from achievement_app.models import AchievementCategory, TimeUnit
@@ -248,6 +249,7 @@ class Reward(models.Model):
         "range...). 0 offers them all, up to the 25 Discord allows.",
     )
     lines: models.QuerySet[RewardLine]
+    quests: models.QuerySet["Quest"]
 
     def clean(self):
         super().clean()
@@ -332,7 +334,7 @@ class RewardLine(models.Model):
         default="",
         help_text='Frame given to the treasure: its name ("Haki Aura") or the key it is stored under '
         '("09-20-2026", or "09-20-2026:3" for a frame of one special). A name is easier to read and does not '
-        'change when the event moves. Leave empty to give whatever frame runs on the day the reward is claimed, '
+        "change when the event moves. Leave empty to give whatever frame runs on the day the reward is claimed, "
         'like a catch, and write "none" for a card that always stays plain.',
     )
     bonus_mode = models.CharField(
@@ -493,8 +495,7 @@ class EventPass(models.Model):
         max_length=64,
         blank=True,
         default="",
-        help_text="Shown next to an amount. A unicode character like ❄️, or a Discord emoji copied whole as "
-        "<:name:id>.",
+        help_text="Shown next to an amount. A unicode character like ❄️, or a Discord emoji copied whole as <:name:id>.",
     )
     daily_currency = models.PositiveIntegerField(
         default=0,
@@ -523,6 +524,9 @@ class EventPass(models.Model):
     tiers: models.QuerySet[PassTier]
     quests: models.QuerySet[Quest]
     access: models.QuerySet[PassRequirement]
+    get_status_display: Callable[[], str]
+    grants: models.QuerySet["RewardGrant"]
+    players: models.QuerySet["PlayerPass"]
 
     def clean(self):
         super().clean()
@@ -542,7 +546,7 @@ class EventPass(models.Model):
                 return int(self.colour.lstrip("#"), 16)
             except ValueError:
                 pass
-        return settings.embed_colour
+        return settings.embed_colour  # pyright: ignore[reportReturnType]
 
     @property
     def banner_url(self) -> str | None:
@@ -748,6 +752,7 @@ class TierRequirement(models.Model):
         help_text="The special the owned treasures must have, for that kind of requirement.",
     )
     special_id: int | None
+    get_kind_display: Callable[[], str]
     date = models.DateTimeField(null=True, blank=True, help_text="The tier opens at this date.")
 
     @property
@@ -986,6 +991,7 @@ class Quest(models.Model):
         help_text="Only count achievements of this category. Leave empty for any.",
     )
     achievement_category_id: int | None
+    progress: models.QuerySet["PlayerQuest"]
     time_unit = models.CharField(
         max_length=8,
         choices=TimeUnit.choices,
@@ -1128,7 +1134,7 @@ class Quest(models.Model):
         self.command_name = normalize_command(self.command_name)
         if self.target < 1:
             raise ValidationError({"target": "The goal must be at least 1."})
-        if self.tier_id and self.tier.event_pass_id != self.event_pass_id:
+        if self.tier_id and self.tier.event_pass_id != self.event_pass_id:  # pyright: ignore[reportOptionalMemberAccess]
             raise ValidationError({"tier": "This tier belongs to another pass."})
         if self.min_rarity is not None and self.max_rarity is not None and self.min_rarity > self.max_rarity:
             raise ValidationError({"max_rarity": "The maximum rarity must be above the minimum."})
@@ -1563,9 +1569,7 @@ class PassWalletEntry(models.Model):
 
     DESCRIPTION_MAX_LENGTH = 128
 
-    wallet = models.ForeignKey(
-        PassWallet, on_delete=models.CASCADE, null=True, blank=True, related_name="entries"
-    )
+    wallet = models.ForeignKey(PassWallet, on_delete=models.CASCADE, null=True, blank=True, related_name="entries")
     crew_wallet = models.ForeignKey(
         CrewPassWallet, on_delete=models.CASCADE, null=True, blank=True, related_name="entries"
     )

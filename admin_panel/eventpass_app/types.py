@@ -290,9 +290,7 @@ def _battle_conditions(quest: Quest) -> str:
     phrases.append(_at_most(quest.max_heals, "without healing", "healing at most {} {}"))
     phrases.append(
         _at_most(
-            quest.max_items,
-            "without using an item of the battle shop",
-            "using items of the battle shop at most {} {}",
+            quest.max_items, "without using an item of the battle shop", "using items of the battle shop at most {} {}"
         )
     )
     if quest.min_currency:
@@ -607,7 +605,7 @@ def _describe_bounty_claim(quest: Quest) -> str:
 
 def _describe_achievement_unlock(quest: Quest) -> str:
     count = quest.target
-    category = quest.achievement_category.name if quest.achievement_category_id else ""
+    category = quest.achievement_category.name if quest.achievement_category_id else ""  # pyright: ignore[reportOptionalMemberAccess]
     where = f" in the {category} category" if category else ""
     return f"Unlock {count} {_plural(count, 'achievement')}{where}."
 
@@ -950,8 +948,7 @@ TYPES: dict[str, TypeDefinition] = {
             frozenset({Event.FAVORITE}),
             TREASURE_FILTERS,
             "Number of treasures favorited",
-            "Counts the treasures the player marks as a favorite. Unmarking one is not counted, in either "
-            "direction.",
+            "Counts the treasures the player marks as a favorite. Unmarking one is not counted, in either direction.",
             _describe_favorite,
         ),
         TypeDefinition(
