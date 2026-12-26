@@ -16,6 +16,9 @@ Each JSON file here describes a whole event pass (its tiers, quests and rewards)
   `scripts/setup_christmas_2026.py`: the shop, the calendar, the war, the posters and the hunt. The
   Christmas 2026 special needs a rarity above 0 for the event, or no "catch a Christmas treasure"
   quest can be finished.
+- `new_year_2027.json`: three steps and 25 quests from December 30, 19:00 UTC, to January 2, 9:00 UTC, claims
+  open until January 9. The countdown quest only runs during the hour before midnight in Paris. The New Year 2027
+  special has to exist before the file is loaded, with a rarity above 0.
 - `awakened_fruit_craft.json` + its two `.sql` scripts: not a pass, the Awakened Fruit recipes of the
   collectors, see the last section.
 

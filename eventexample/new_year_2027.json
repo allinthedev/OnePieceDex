@@ -1,0 +1,388 @@
+{
+  "name": "New Year 2027",
+  "emoji": "🎆",
+  "description": "Three nights, one countdown and a sky full of fireworks. See the old year off, be there at midnight, and catch the first treasures of 2027.",
+  "colour": "#2E2580",
+  "starts_at": "2026-12-30T19:00:00Z",
+  "ends_at": "2027-01-02T09:00:00Z",
+  "claim_until": "2027-01-09T23:59:00Z",
+  "position": 0,
+  "card_special": "New Year 2027",
+  "final_reward": {
+    "mode": "choice",
+    "pick": 1,
+    "cards": [
+      "Sabo",
+      "Portgas D. Ace",
+      "Buggy the Clown"
+    ],
+    "berries": 10000
+  },
+  "final_message": "The last rocket has gone up and the sea is quiet again. One of the three who love fire the most is yours to choose, on /pass view. Happy New Year from the whole crew! 🎆",
+  "notes": "New Year 2027, 30 December 20:00 to 2 January 10:00 Paris time, claims open until 9 January. Three steps, 25 quests. Every card given wears the New Year 2027 special, which has to exist before the file is loaded and needs a rarity above 0 for the quests that ask for one: they are all optional. A quest only counts once its step is open, so the goals are small: half the players catch 4 treasures or fewer in a weekend. Only what a player can always do alone is mandatory. The countdown quest runs from 22:00 to 23:00 UTC on the 31st, the hour before midnight in Paris, and the first quests of the year last all day so that no time zone is left out. The pass has no currency of its own, so /shop balance stays on the Christmas snowflakes.",
+  "tiers": [
+    {
+      "name": "The Last Sunset",
+      "emoji": "🌅",
+      "description": "The old year is going down behind the horizon. Tidy the deck, thank your friends and bring out the music.",
+      "reward": {
+        "cards": [
+          "Uta"
+        ],
+        "berries": 3000
+      },
+      "announce": "public",
+      "completion_message": "The deck is clean and somebody is singing. The countdown can start. 🎤",
+      "quests": [
+        {
+          "name": "One Last Haul",
+          "emoji": "🎣",
+          "description": "Catch 3 treasures.",
+          "type": "catch",
+          "goal": 3,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 1000
+          }
+        },
+        {
+          "name": "Pocket Money for the Party",
+          "emoji": "💰",
+          "description": "Claim your berries with /berry daily.",
+          "type": "command",
+          "command": "berry daily",
+          "mandatory": true,
+          "only_if_it_worked": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 500
+          }
+        },
+        {
+          "name": "Best of the Year",
+          "emoji": "⭐",
+          "description": "Put one treasure in your favourites: the one you will remember 2026 by.",
+          "type": "favorite",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 500
+          }
+        },
+        {
+          "name": "A Year in the Hold",
+          "emoji": "📦",
+          "description": "Look at how far you came with /treasures completion.",
+          "type": "command",
+          "command": "treasures completion",
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 300
+          }
+        },
+        {
+          "name": "A Present for the Road",
+          "emoji": "🎁",
+          "description": "Give a treasure to another player.",
+          "type": "give_treasures",
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 1000
+          }
+        },
+        {
+          "name": "Old Debts, New Friends",
+          "emoji": "🤝",
+          "description": "Finish a trade.",
+          "type": "trade",
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 1000
+          }
+        },
+        {
+          "name": "Settle It Before Midnight",
+          "emoji": "⚔️",
+          "description": "Play a battle, won or lost.",
+          "type": "battle_played",
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 1000
+          }
+        },
+        {
+          "name": "Clear the Cupboards",
+          "emoji": "🔨",
+          "description": "Craft something.",
+          "type": "craft",
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 1500
+          }
+        }
+      ]
+    },
+    {
+      "name": "The Countdown",
+      "emoji": "⏳",
+      "description": "Rockets on the deck, eyes on the clock. The last day of the year starts here.",
+      "locked_message": "The Countdown opens on December 31 at 11:00 UTC, once The Last Sunset is finished.",
+      "requirements": [
+        "finish_previous",
+        {
+          "date": "2026-12-31T11:00:00Z"
+        }
+      ],
+      "reward": {
+        "cards": [
+          "Kozuki Toki"
+        ],
+        "berries": 5000
+      },
+      "announce": "public",
+      "completion_message": "Three, two, one... Toki knows a thing or two about jumping into the future. ⏳",
+      "quests": [
+        {
+          "name": "Load the Rockets",
+          "emoji": "🧨",
+          "description": "Catch 4 treasures.",
+          "type": "catch",
+          "goal": 4,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 1500
+          }
+        },
+        {
+          "name": "Open the Bar",
+          "emoji": "🍾",
+          "description": "Open your free pack with /pack daily.",
+          "type": "command",
+          "command": "pack daily",
+          "mandatory": true,
+          "only_if_it_worked": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 500
+          }
+        },
+        {
+          "name": "Ten, Nine, Eight...",
+          "emoji": "🔟",
+          "description": "Catch a treasure in the last hour of the year: December 31, from 22:00 to 23:00 UTC.",
+          "type": "catch",
+          "starts_at": "2026-12-31T22:00:00Z",
+          "ends_at": "2026-12-31T23:00:00Z",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Kurozumi Tama"
+            ],
+            "berries": 2027
+          }
+        },
+        {
+          "name": "Something Is Sparkling",
+          "emoji": "✨",
+          "description": "Catch a New Year 2027 treasure.",
+          "type": "catch",
+          "special": "New Year 2027",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Kozuki Hiyori"
+            ],
+            "berries": 1000
+          }
+        },
+        {
+          "name": "Your Lucky Star",
+          "emoji": "🌠",
+          "description": "Catch the treasure the stars picked for you.",
+          "type": "catch",
+          "group": "Characters",
+          "min_rarity": 140,
+          "draw_treasure": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 2500
+          }
+        },
+        {
+          "name": "Everybody's Invited",
+          "emoji": "🥳",
+          "description": "Trade with 2 different players.",
+          "type": "trade_partners",
+          "goal": 2,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 2000
+          }
+        },
+        {
+          "name": "Fire in the Sky",
+          "emoji": "💥",
+          "description": "Win a battle.",
+          "type": "battle_win",
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 2000
+          }
+        },
+        {
+          "name": "The Whole Crew on Deck",
+          "emoji": "🏴‍☠️",
+          "description": "Catch 40 treasures with your crew, all together.",
+          "type": "catch",
+          "goal": 40,
+          "shared_with_crew": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 3000
+          }
+        },
+        {
+          "name": "Quick Fuse",
+          "emoji": "⚡",
+          "description": "Catch 3 treasures within 7 seconds of their arrival.",
+          "type": "catch",
+          "goal": 3,
+          "max_catch_seconds": 7,
+          "hidden": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 2500
+          }
+        }
+      ]
+    },
+    {
+      "name": "First Dawn",
+      "emoji": "🌄",
+      "description": "2027 is here. New sea, new log pose, and the first treasures of the year are already washing up.",
+      "locked_message": "First Dawn opens at midnight in Paris (December 31, 23:00 UTC), once you have finished 5 quests.",
+      "requirements": [
+        {
+          "date": "2026-12-31T23:00:00Z"
+        },
+        {
+          "quests_count": 5
+        }
+      ],
+      "reward": {
+        "mode": "choice",
+        "pick": 1,
+        "cards": [
+          "Brook",
+          "Franky",
+          "Enel"
+        ],
+        "berries": 7000
+      },
+      "announce": "public",
+      "completion_message": "The sun is up on a new year. Music, a cannon or lightning: pick who lights up your party on /pass view. 🌄",
+      "quests": [
+        {
+          "name": "First Catch of 2027",
+          "emoji": "🥇",
+          "description": "Catch your first treasure of the year.",
+          "type": "catch",
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 2027
+          }
+        },
+        {
+          "name": "New Year's Resolution",
+          "emoji": "📜",
+          "description": "Catch 5 treasures.",
+          "type": "catch",
+          "goal": 5,
+          "mandatory": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 2000
+          }
+        },
+        {
+          "name": "First Berries of the Year",
+          "emoji": "💴",
+          "description": "Claim your berries with /berry daily.",
+          "type": "command",
+          "command": "berry daily",
+          "mandatory": true,
+          "only_if_it_worked": true,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 1000
+          }
+        },
+        {
+          "name": "Fireworks Collector",
+          "emoji": "🎇",
+          "description": "Own 3 New Year 2027 treasures.",
+          "type": "own_treasures",
+          "goal": 3,
+          "special": "New Year 2027",
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Going Luffy"
+            ]
+          }
+        },
+        {
+          "name": "Start on the Right Foot",
+          "emoji": "👣",
+          "description": "Win 2 battles.",
+          "type": "battle_win",
+          "goal": 2,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 3000
+          }
+        },
+        {
+          "name": "Good Wishes",
+          "emoji": "💌",
+          "description": "Give a treasure to 2 different players.",
+          "type": "give_partners",
+          "goal": 2,
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 2500
+          }
+        },
+        {
+          "name": "New Tools for a New Year",
+          "emoji": "🛠️",
+          "description": "Craft something.",
+          "type": "craft",
+          "announce": "ephemeral",
+          "reward": {
+            "berries": 2000
+          }
+        },
+        {
+          "name": "The Grand Finale",
+          "emoji": "🎆",
+          "description": "Own 7 New Year 2027 treasures.",
+          "type": "own_treasures",
+          "goal": 7,
+          "special": "New Year 2027",
+          "hidden": true,
+          "announce": "ephemeral",
+          "reward": {
+            "cards": [
+              "Jewelry Bonney"
+            ],
+            "berries": 5000
+          }
+        }
+      ]
+    }
+  ]
+}
