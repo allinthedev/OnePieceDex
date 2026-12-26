@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.db import transaction
 from django.utils import timezone
@@ -27,6 +27,9 @@ log = logging.getLogger("eventshop.boosts")
 # the rarity weighting is never flattened past this: an exponent of 0 would draw every treasure equally, which
 # hands out the rarest cards in the dex like commons
 MIN_EXPONENT = 0.05
+
+# a burst lets one treasure out per tick of the shop cog
+BURST_SECONDS_PER_SPAWN = 30
 
 
 @dataclass(frozen=True)
@@ -131,33 +134,50 @@ def flatten(weights: list[float], exponent: float) -> list[float]:
     return [weight**exponent if weight > 0 else weight for weight in weights]
 
 
+def burst_window(boost: Boost) -> timedelta:
+    """
+    How long a burst has to go out in. It is not an effect anyone feels: it only has to be long enough for every
+    spawn, with some room for a restart halfway through.
+    """
+    needed = BURST_SECONDS_PER_SPAWN * boost.spawns // 60 + 15
+    return timedelta(minutes=max(boost.duration_minutes, needed))
+
+
+def new_run(boost: Boost, starts_at: datetime, player_id: int | None = None, *, label: str = "") -> ActiveBoost:
+    """The row that puts this boost in force from `starts_at`, not saved yet."""
+    burst = boost.kind == BoostKind.SPAWN_PARTY
+    return ActiveBoost(
+        boost=boost,
+        kind=boost.kind,
+        magnitude=boost.magnitude,
+        special_id=None if burst else boost.special_id,
+        label=label or boost.name,
+        started_at=starts_at,
+        ends_at=starts_at + (burst_window(boost) if burst else boost.duration),
+        spawns_left=boost.spawns if burst else 0,
+        channel_id=boost.channel_id,
+        bought_by_id=player_id,
+    )
+
+
 def buy_or_extend(boost: Boost, player_id: int | None = None, *, label: str = "") -> ActiveBoost:
     """
     Put a boost in force, or add its time to the one of its kind already running.
 
     Extending keeps the longer end and the stronger magnitude, so buying a small hour on top of a big one never
     makes the big one worse. A burst of spawns is not a duration: it always makes its own row, which the cog
-    then works through.
+    then works through. A boost scheduled for later is left alone: what somebody pays for starts now.
     """
     now = timezone.now()
     if boost.kind == BoostKind.SPAWN_PARTY:
-        return ActiveBoost.objects.create(
-            boost=boost,
-            kind=boost.kind,
-            magnitude=boost.magnitude,
-            label=label or boost.name,
-            started_at=now,
-            # the window the burst has to go out in, not an effect anyone feels
-            ends_at=now + timedelta(minutes=max(boost.duration_minutes, 15)),
-            spawns_left=boost.spawns,
-            channel_id=boost.channel_id,
-            bought_by_id=player_id,
-        )
+        run = new_run(boost, now, player_id, label=label)
+        run.save()
+        return run
 
     with transaction.atomic():
         running = (
             ActiveBoost.objects.select_for_update()
-            .filter(kind=boost.kind, special_id=boost.special_id, ends_at__gt=now)
+            .filter(kind=boost.kind, special_id=boost.special_id, started_at__lte=now, ends_at__gt=now)
             .order_by("-ends_at")
             .first()
         )
@@ -166,17 +186,9 @@ def buy_or_extend(boost: Boost, player_id: int | None = None, *, label: str = ""
             running.magnitude = max(running.magnitude, boost.magnitude)
             running.save(update_fields=("ends_at", "magnitude"))
             return running
-        return ActiveBoost.objects.create(
-            boost=boost,
-            kind=boost.kind,
-            magnitude=boost.magnitude,
-            special_id=boost.special_id,
-            label=label or boost.name,
-            started_at=now,
-            ends_at=now + boost.duration,
-            channel_id=boost.channel_id,
-            bought_by_id=player_id,
-        )
+        run = new_run(boost, now, player_id, label=label)
+        run.save()
+        return run
 
 
 def describe(kind: str, magnitude: float, spawns: int, special: str = "") -> str:
