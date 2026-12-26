@@ -83,7 +83,7 @@ async def _send_dm(bot: "BallsDexBot", discord_id: int, instance: BallInstance) 
         reward_name = f"{special.name} {ball.country}" if special else ball.country
 
         await refresh_cache()
-        buffer = instance.draw_card()
+        buffer = await asyncio.to_thread(instance.draw_card)
 
         await user.send(
             content=f"🎉 Thanks for voting! Here's your reward: **{reward_name}**",

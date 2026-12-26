@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import textwrap
@@ -8,11 +9,15 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from settings.models import settings
 
+from . import animation
+
 if TYPE_CHECKING:
     from django.db.models.fields.files import ImageFieldFile
 
     from bd_models.models import BallInstance
 
+
+log = logging.getLogger("ballsdex.core.image_generator")
 
 SOURCES_PATH = Path(os.path.dirname(os.path.abspath(__file__)), "./src")
 
@@ -113,7 +118,8 @@ def draw_card_default(
     Parameters
     ----------
     artwork: str | None
-        Path of an image drawn in the artwork square instead of the countryball's card art.
+        Path of an image drawn in the artwork square instead of the countryball's card art. An animated one makes
+        the whole card an animation, and so does an animated `full_art`.
     full_art: str | None
         Path of an image covering the whole card, drawn instead of the background and the artwork square. The name,
         ability, stats and credits are written over it.
@@ -132,6 +138,8 @@ def draw_card_default(
         image = open_image(regime.background)
         cache_key = regime.name
 
+    moving_art = open_moving_art(image, artwork, full_art)
+
     if full_art:
         with Image.open(full_art) as art:
             image = ImageOps.fit(art.convert("RGBA"), image.size)
@@ -144,6 +152,9 @@ def draw_card_default(
             image.paste(ImageOps.fit(art.convert("RGBA"), artwork_size), COLLECTION_CARD_CORNERS[0])  # pyright: ignore[reportArgumentType]
 
     overlay = lay_overlay(ball_instance, image)
+    if moving_art and overlay:
+        with open_image(ball_instance.special_overlay) as layer:  # type: ignore[arg-type]
+            moving_art.over = ImageOps.fit(layer, image.size)
     if overlay and cache_key is not None:
         # an overlay hides part of the background, the credits strip included, so the two layers together are
         # the look the credits color is cached for
@@ -158,7 +169,39 @@ def draw_card_default(
         credit_special=not full_art or overlay,
         # the regime's colour is for the cards that actually show its background
         regime_colour=not full_art and not background,
+        moving_art=moving_art,
     )
+
+
+def open_moving_art(under: Image.Image, artwork: str | None, full_art: str | None) -> animation.MovingArt | None:
+    """
+    The art given to the card when it is an animation, None when it is a still picture or cannot be read. `under` is
+    the card before any art is on it.
+    """
+    corner, size = ((0, 0), under.size) if full_art else (COLLECTION_CARD_CORNERS[0], tuple(artwork_size))
+    left, top, width, height = animation.scaled_box(corner, size, under.size)  # type: ignore[arg-type]
+    try:
+        clip = animation.open_clip(full_art or artwork, (width, height))
+    except Exception:
+        log.exception("Could not read the animation %s, drawing a still card", full_art or artwork)
+        return None
+    return animation.MovingArt(clip, under.copy(), (left, top)) if clip else None
+
+
+def lay_animation(ball_instance: "BallInstance", image: Image.Image) -> animation.Clip | None:
+    """
+    Read the animation of the special and lay its first picture over the card, which is what a still card shows
+    and what the color of the credits is read from. None when there is nothing to animate.
+    """
+    if not (file := ball_instance.special_animation):
+        return None
+    try:
+        with Image.open(file.path) as first:
+            image.alpha_composite(ImageOps.fit(first.convert("RGBA"), image.size))
+        return animation.open_clip(file.path, animation.ANIMATED_CARD_SIZE)
+    except Exception:
+        log.exception("Could not read the animation of the special %s, leaving it out", ball_instance.specialcard)
+        return None
 
 
 def lay_overlay(ball_instance: "BallInstance", image: Image.Image) -> bool:
@@ -182,6 +225,7 @@ def put_card_info(
     artwork_credits: str | None = None,
     credit_special: bool = True,
     regime_colour: bool = False,
+    moving_art: animation.MovingArt | None = None,
 ) -> tuple[Image.Image, dict[str, Any]]:
     """
     Write the name, ability, stats, credits and icons of a card over its finished art.
@@ -196,6 +240,8 @@ def put_card_info(
         Whether the art of the special is visible, and its author credited.
     regime_colour: bool
         Whether the credits may use the colour set on the regime.
+    moving_art: MovingArt | None
+        The art of the card when it is animated. `image` then holds its first picture.
     """
     ball = ball_instance.countryball
     special = ball_instance.specialcard
@@ -210,6 +256,15 @@ def put_card_info(
         special_credits += f" • Variant Author: {variant.credits}"
 
     economy_icon = open_image(ball.cached_economy.icon) if ball.cached_economy else None
+
+    # what moves goes under the text, so on a moving card the text is written on a layer of its own
+    card = image.copy() if ball_instance.special_animation else image
+    clip = lay_animation(ball_instance, image)
+    if ball_instance.special_animation and cache_key is not None:
+        cache_key += " + animation"
+    finished_art = image
+    if clip or moving_art:
+        image = Image.new("RGBA", image.size)
 
     draw = ImageDraw.Draw(image)
     draw.text((50, 20), ball.short_name or ball.country, font=title_font, stroke_width=2, stroke_fill=(0, 0, 0, 255))
@@ -270,7 +325,7 @@ def put_card_info(
     elif cache_key is not None and cache_key in credits_color_cache:
         credits_color = credits_color_cache[cache_key]
     else:
-        credits_color = get_credit_color(image, (0, int(image.height * 0.8), image.width, image.height))
+        credits_color = get_credit_color(finished_art, (0, int(image.height * 0.8), image.width, image.height))
         if cache_key is not None:
             credits_color_cache[cache_key] = credits_color
     draw.text(
@@ -302,4 +357,6 @@ def put_card_info(
         image.paste(economy_icon, (1200, 30), mask=economy_icon)
         economy_icon.close()
 
+    if clip or moving_art:
+        return animation.compose(card, image, moving_art, clip)
     return image, {"format": "WEBP"}
