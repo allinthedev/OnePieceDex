@@ -20,6 +20,41 @@
   <p class="opx-callout opx-callout-alert">Could not load: {{ dash.failed|join:", " }}. The reason is in the panel's log; the rest of the page is unaffected.</p>
   {% endif %}
 
+  {% with b=dash.birthdays %}{% if b.any %}
+  <section class="opx-bday" aria-labelledby="sec-birthdays">
+    <h2 id="sec-birthdays">Birthdays</h2>
+    <div class="opx-bday-days">
+      {% for day in b.days %}
+      <div class="opx-bday-day{% if day.today %} is-today{% endif %}">
+        <h3>{{ day.label }} <span>{{ day.date|date:"j F" }}</span></h3>
+        {% if day.people %}
+        <ul class="opx-bday-people">
+          {% for person in day.people %}
+          <li>
+            <span class="opx-bday-name">{{ person.name }}</span>
+            {% if person.rows|length > 3 %}
+            <details>
+              <summary>{{ person.rows|length }} treasures</summary>
+              {% include "admin/opx_birthday_rows.html" with rows=person.rows %}
+            </details>
+            {% else %}
+            {% include "admin/opx_birthday_rows.html" with rows=person.rows %}
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="opx-empty">Nobody.</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <p class="opx-footnote">
+      Days are UTC. Bounty and Frame open a new one with the treasure and the day filled in{% if b.special %}, giving the {{ b.special }} special; on a frame that special's art is left off the card{% else %}. No special is called “{{ b.special_wanted }}”, so none is filled in{% endif %}. Nothing is saved until you save it.
+    </p>
+  </section>
+  {% endif %}{% endwith %}
+
   {% if attention %}
   <section class="opx-attention" aria-label="Needs attention">
     <h2>Needs attention</h2>

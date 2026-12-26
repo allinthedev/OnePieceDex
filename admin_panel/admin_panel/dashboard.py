@@ -15,6 +15,7 @@ import logging
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from typing import Any
+from urllib.parse import urlencode
 
 from django.apps import apps
 from django.contrib.admin.models import LogEntry
@@ -24,9 +25,11 @@ from django.db.models.functions import TruncDate
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
+from .birthdays import BIRTHDAY_SPECIAL_NAME, names_on, treasures_of
+
 log = logging.getLogger(__name__)
 
-CACHE_KEY = "opdex:dashboard:v1"
+CACHE_KEY = "opdex:dashboard:v2"
 CACHE_SECONDS = 300
 CHART_DAYS = 14
 SOON = timedelta(hours=48)  # an event ending or starting within this is worth a heads-up
@@ -98,6 +101,80 @@ def model(label: str) -> Any | None:
 
 
 # ---------------------------------------------------------------- blocks
+
+
+def birthdays(now: datetime) -> dict[str, Any]:
+    """
+    Whose birthday it was yesterday, is today and will be tomorrow (UTC days), with what it takes to mark it:
+    for each treasure of the character, a link that opens a new bounty and one that opens a new frame, both
+    already filled in with the treasure, the day and the Birthday special.
+    """
+    Ball = model("bd_models.Ball")
+    if Ball is None:
+        return {}
+    Special = model("bd_models.Special")
+    Bounty = model("bd_models.Bounty")
+    special = Special.objects.filter(name__iexact=BIRTHDAY_SPECIAL_NAME).order_by("pk").first() if Special else None
+    bounty_add = admin_url("bd_models_bounty_add") if Bounty is not None else ""
+    frame_add = admin_url("frames_frameball_add")
+    treasures = list(Ball.objects.values_list("pk", "country", "short_name"))
+    today = timezone.localtime(now).date()
+
+    days = []
+    for label, offset in (("Yesterday", -1), ("Today", 0), ("Tomorrow", 1)):
+        day = today + timedelta(days=offset)
+        opens = datetime.combine(day, time.min, tzinfo=timezone.get_current_timezone())
+        closes = opens + timedelta(days=1)
+        people = [(name, treasures_of(name, treasures)) for name in names_on(day)]
+        ids = [pk for _, found in people for pk, _ in found]
+
+        # what is already in place for that day, so two members of staff do not both set it up
+        bounty_set: dict[int, int] = {}
+        if Bounty is not None and ids:
+            running = Bounty.objects.filter(ball_id__in=ids, starts_at__lt=closes, ends_at__gt=opens)
+            bounty_set = dict(running.order_by("-pk").values_list("ball_id", "pk"))
+        framed = set()
+        if frame_add and ids:
+            for pk, capacity in Ball.objects.filter(pk__in=ids).values_list("pk", "capacity_logic"):
+                # a dated frame is stored under its first day, written MM-DD-YYYY
+                if isinstance(capacity, dict) and any(
+                    key.startswith(f"{day:%m-%d-%Y}") and isinstance(entry, dict) for key, entry in capacity.items()
+                ):
+                    framed.add(pk)
+
+        def row(pk: int | None, name: str) -> dict[str, Any]:
+            bounty = {"starts_at": opens.isoformat(), "ends_at": closes.isoformat()}
+            frame = {"date_from": day.isoformat()}
+            if pk is not None:
+                bounty["ball"] = frame["ball"] = str(pk)
+            if special is not None:
+                bounty["special"] = frame["gives_special"] = str(special.pk)
+            return {
+                "name": name,
+                "missing": pk is None,
+                "bounty_url": f"{bounty_add}?{urlencode(bounty)}" if bounty_add else "",
+                "bounty_set_url": admin_url("bd_models_bounty_change", bounty_set[pk]) if pk in bounty_set else "",
+                "frame_url": f"{frame_add}?{urlencode(frame)}" if frame_add else "",
+                "frame_set_url": admin_url("frames_frameball_change", pk) if pk in framed else "",
+            }
+
+        days.append(
+            {
+                "label": label,
+                "date": day,
+                "today": offset == 0,
+                "people": [
+                    {"name": name, "rows": [row(pk, country) for pk, country in found] or [row(None, "")]}
+                    for name, found in people
+                ],
+            }
+        )
+    return {
+        "days": days,
+        "any": any(day["people"] for day in days),
+        "special": special.name if special is not None else "",
+        "special_wanted": BIRTHDAY_SPECIAL_NAME,
+    }
 
 
 def activity(now: datetime) -> dict[str, Any]:
@@ -612,6 +689,7 @@ def attention(data: dict[str, Any], suspicion_count: int) -> list[dict[str, Any]
 
 
 BLOCKS: dict[str, Callable[[datetime], Any]] = {
+    "birthdays": birthdays,
     "activity": activity,
     "economy": economy,
     "events": events,

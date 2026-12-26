@@ -1,0 +1,13 @@
+<ul class="opx-bday-rows">
+  {% for row in rows %}
+  <li>
+    <span class="opx-bday-card{% if row.missing %} is-missing{% endif %}">{% if row.missing %}No treasure by that name{% else %}{{ row.name }}{% endif %}</span>
+    <span class="opx-bday-actions">
+      {% if row.bounty_set_url %}<a class="is-set" href="{{ row.bounty_set_url }}" title="A bounty on this treasure already runs that day">Bounty set</a>
+      {% elif row.bounty_url %}<a href="{{ row.bounty_url }}">Bounty</a>{% endif %}
+      {% if row.frame_set_url %}<a class="is-set" href="{{ row.frame_set_url }}" title="This treasure already has a frame starting that day">Frame set</a>
+      {% elif row.frame_url %}<a href="{{ row.frame_url }}">Frame</a>{% endif %}
+    </span>
+  </li>
+  {% endfor %}
+</ul>

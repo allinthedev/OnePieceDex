@@ -1039,6 +1039,70 @@ body.login .password-reset-link { text-align: left; font-size: 0.875rem; }
 .opx-attn-text { font-weight: 600; }
 .opx-attn a { white-space: nowrap; }
 
+/* birthdays: first on the page, three days side by side, today lit */
+.opx-bday { margin: 0 0 2rem; }
+#content .opx-bday h2 { margin: 0 0 0.5rem; padding: 0; font-size: 0.875rem; font-weight: 600; color: var(--opx-mist); }
+.opx-bday ul { margin: 0; padding: 0; }
+.opx-bday li { list-style: none; }
+.opx-bday-days {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr);
+    border: 1px solid var(--opx-rope-strong);
+    border-radius: var(--opx-radius);
+    background: var(--opx-hull);
+}
+.opx-bday-day { padding: 0.875rem 1rem 1rem; min-width: 0; border-top: 3px solid transparent; }
+.opx-bday-day + .opx-bday-day { border-left: 1px solid var(--opx-rope); }
+.opx-bday-day.is-today { border-top-color: var(--opx-straw); background: var(--opx-deck); }
+#content .opx-bday-day h3 { margin: 0 0 0.625rem; padding: 0; font-size: 0.8125rem; font-weight: 600; color: var(--opx-mist); }
+#content .opx-bday-day.is-today h3 { color: var(--opx-straw); }
+.opx-bday-day h3 span { margin-left: 0.375rem; font-weight: 400; color: var(--opx-fog); }
+.opx-bday-people > li { padding: 0.5rem 0; border-top: 1px solid var(--opx-rope); }
+.opx-bday-people > li:first-child { border-top: 0; padding-top: 0; }
+.opx-bday-people > li:last-child { padding-bottom: 0; }
+.opx-bday-name { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.opx-bday-day.is-today .opx-bday-name { font-family: var(--opx-display); font-size: 1.125rem; }
+.opx-bday-rows > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.125rem 1rem;
+    padding-top: 0.25rem;
+    font-size: 0.875rem;
+}
+.opx-bday-card { color: var(--opx-mist); overflow-wrap: anywhere; }
+.opx-bday-card.is-missing { color: var(--opx-fog); }
+.opx-bday-actions { display: inline-flex; gap: 0.375rem; }
+.opx-bday-actions a:link, .opx-bday-actions a:visited {
+    display: inline-flex;
+    align-items: center;
+    min-height: 26px;
+    padding: 0 0.625rem;
+    border: 1px solid var(--opx-rope-strong);
+    border-radius: var(--opx-radius);
+    color: var(--opx-sail);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+.opx-bday-actions a:hover { border-color: var(--opx-straw); color: var(--opx-straw); }
+.opx-bday-day.is-today .opx-bday-actions a:link, .opx-bday-day.is-today .opx-bday-actions a:visited {
+    border-color: var(--opx-straw);
+    background: var(--opx-straw);
+    color: var(--opx-straw-ink);
+}
+.opx-bday-day.is-today .opx-bday-actions a:hover { background: #ffc955; }
+.opx-bday-actions a.is-set:link, .opx-bday-actions a.is-set:visited {
+    border-color: transparent;
+    background: none;
+    padding: 0;
+    color: var(--opx-foam);
+}
+.opx-bday details { margin-top: 0.25rem; font-size: 0.875rem; }
+.opx-bday summary { color: var(--opx-water); cursor: pointer; }
+.opx-bday .opx-footnote { margin: 0.5rem 0 0; }
+
 /* tiles: a ruled row of figures, not boxes */
 .opx-tiles { display: grid; grid-template-columns: 1fr; }
 .opx-tile { padding: 0.875rem 0; border-top: 1px solid var(--opx-rope); }
@@ -1280,6 +1344,10 @@ body.login .password-reset-link { text-align: left; font-size: 0.875rem; }
     .opx-activity .opx-tile:nth-child(2) { border-top: 0; padding-top: 0; }
     .opx-economy { grid-template-columns: 1fr; gap: 2rem; }
     .opx-split, .opx-split-3 { grid-template-columns: 1fr; }
+    .opx-bday-days { grid-template-columns: 1fr; }
+    .opx-bday-day + .opx-bday-day { border-left: 0; border-top: 1px solid var(--opx-rope); }
+    .opx-bday-day.is-today { order: -1; border-top: 3px solid var(--opx-straw); }
+    .opx-bday-actions a:link, .opx-bday-actions a:visited { min-height: 32px; }
 }
 @media (max-width: 767px) {
     #content .opx-dash-head h1 { font-size: 1.875rem; }

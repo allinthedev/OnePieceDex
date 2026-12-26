@@ -278,6 +278,19 @@ class FrameAddForm(FrameForm):
     field_order = ["ball"]
 
 
+# what the address of the "Add Frame" page may fill in: who and when, never the art
+PREFILLED = ("ball", "name", "date_from", "date_to", "special", "gives_special")
+
+
+def _initial_from(query: Any) -> dict[str, Any]:
+    """
+    What a new frame opens with when its page is reached from a link that says who it is for, like the
+    birthdays of the home page: ?ball=12&date_from=2026-05-05&gives_special=79. Everything else keeps its
+    default, so the art of the special it gives stays off the framed card unless the box is unticked.
+    """
+    return {name: query[name] for name in PREFILLED if query.get(name)}
+
+
 def _initial_of(key: str, entry: dict[str, Any]) -> dict[str, Any]:
     """What the form of an existing frame opens with."""
     period = frame_period(key, entry)
@@ -504,7 +517,7 @@ class FrameAdmin(admin.ModelAdmin):
             if form.is_valid() and self._store(request, form.cleaned_data["ball"], form, "Added") is not None:
                 return redirect(reverse("admin:frames_frameball_changelist"))
         else:
-            form = FrameAddForm()
+            form = FrameAddForm(initial=_initial_from(request.GET))
 
         context = self._context(
             request,
