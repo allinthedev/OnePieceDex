@@ -34,7 +34,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("sleigh")
 
-TICK_SECONDS = 60
+# also the pace of a wave: one card goes out per tick
+TICK_SECONDS = 10
 BAR_WIDTH = 20
 
 
@@ -150,7 +151,7 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
                 continue
             taken = await release(wave.sleigh_id, 1)
             if not taken:
-                # nothing left inside: close the wave rather than retry it every minute forever
+                # nothing left inside: close the wave rather than retry it every tick forever
                 await SleighWave.objects.filter(pk=wave.pk).aupdate(sent=wave.cards)
                 continue
             card = taken[0]

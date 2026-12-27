@@ -143,7 +143,7 @@ par un joueur sont identiques. Le dire transformerait l'absence de punition en p
 
 Pages de lecture : **Sleigh cards** — chaque cadeau, avec ses points et où il en est. La carte du
 donneur a été consommée, donc c'est la seule trace qu'il en reste. Et **Sleigh waves**, écrites par
-le bot : une carte part par minute, et les actions permettent de réannoncer une vague ou de
+le bot : une carte part toutes les dix secondes, et les actions permettent de réannoncer une vague ou de
 l'arrêter (ses cartes restent alors dans le traîneau).
 
 ---

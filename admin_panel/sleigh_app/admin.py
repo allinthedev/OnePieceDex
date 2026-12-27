@@ -115,7 +115,8 @@ class SleighCardAdmin(admin.ModelAdmin):
 @admin.register(SleighWave)
 class SleighWaveAdmin(admin.ModelAdmin):
     """
-    The waves, written by the bot once the emptying time has passed. One card of a due wave goes out a minute.
+    The waves, written by the bot once the emptying time has passed. One card of a due wave goes out every ten
+    seconds.
     """
 
     list_display = ("sleigh", "position", "due_at", "cards", "sent", "state", "announced_at")
