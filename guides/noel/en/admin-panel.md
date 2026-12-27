@@ -142,7 +142,7 @@ turn the absence of a penalty into one.
 
 Pages to read: **Sleigh cards** — every gift, with its points and where it is. The giver's own card
 was consumed, so this is the only record of it. And **Sleigh waves**, written by the bot: one card
-goes out a minute, and the actions let you announce a wave again or stop it (its cards then stay in
+goes out every ten seconds, and the actions let you announce a wave again or stop it (its cards then stay in
 the sleigh).
 
 ---
