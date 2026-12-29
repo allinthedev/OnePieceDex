@@ -4,6 +4,7 @@ The door Franky knocks on.
 `GET  /api/franky`           its lists, its lines and its triggers; 304 when nothing changed
 `GET  /api/franky/art/<id>`  the picture of a treasure whose emoji cannot be copied
 `POST /api/franky/lines`     the lines it had before the panel held them, taken once
+`POST /api/franky/quizzes`   its quizzes, the same way
 
 It has a port of its own rather than a path of the Royale bridge, so that neither can be broken or switched off
 by the other. Like that one, the port is published on the host's loopback only (`127.0.0.1:15263`), and every
@@ -14,7 +15,7 @@ import hashlib
 import json
 import logging
 import secrets
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 import discord
 from aiohttp import web
@@ -29,6 +30,8 @@ log = logging.getLogger("ballsdex.franky_bridge")
 
 PORT = 15263
 
+type Copy = Callable[[Any], Awaitable[tuple[int, int]]]
+
 
 class FrankyDoor:
     def __init__(self, bot: "BallsDexBot"):
@@ -42,6 +45,7 @@ class FrankyDoor:
         app.router.add_get("/api/franky", self.read)
         app.router.add_get(r"/api/franky/art/{ball_id:\d{1,18}}", self.picture)
         app.router.add_post("/api/franky/lines", self.take_lines)
+        app.router.add_post("/api/franky/quizzes", self.take_quizzes)
         return app
 
     async def open(self, port: int = PORT) -> None:
@@ -117,14 +121,21 @@ class FrankyDoor:
         return web.Response(body=data, content_type="image/png")
 
     async def take_lines(self, request: web.Request) -> web.Response:
+        return await self._take(request, feed.aimport_lines, "lines", "triggers")
+
+    async def take_quizzes(self, request: web.Request) -> web.Response:
+        return await self._take(request, feed.aimport_quizzes, "quizzes", "questions")
+
+    async def _take(self, request: web.Request, copy: Copy, first: str, second: str) -> web.Response:
+        """What Franky had, copied once by `copy`, which counts the two things it is made of."""
         try:
             body = await request.json()
         except ValueError:
             return web.json_response({"error": "the body is not valid JSON"}, status=400)
         try:
-            lines, triggers = await feed.aimport_lines(body)
+            counts = await copy(body)
         except feed.ImportRefused as error:
-            log.warning("franky bridge: lines refused, %s", error)
+            log.warning("franky bridge: %s refused, %s", first, error)
             return web.json_response({"error": str(error)}, status=409)
-        log.info("franky bridge: %s lines and %s triggers copied from Franky", lines, triggers)
-        return web.json_response({"lines": lines, "triggers": triggers})
+        log.info("franky bridge: %s %s and %s %s copied from Franky", counts[0], first, counts[1], second)
+        return web.json_response({first: counts[0], second: counts[1]})

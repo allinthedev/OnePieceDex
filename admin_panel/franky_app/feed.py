@@ -1,5 +1,5 @@
 """
-What is sent to Franky, and the one thing it sends back: the lines it had before this panel held them.
+What is sent to Franky, and what it sends back once: the lines and quizzes it had before this panel held them.
 
 No Discord and no HTTP here; `package.webhook` is the door.
 """
@@ -10,12 +10,23 @@ from typing import Any, Callable
 
 from asgiref.sync import sync_to_async
 from django.db import transaction
+from django.db.models import Prefetch
 from django.utils import timezone
 from PIL import Image, ImageOps
 
 from bd_models.models import Ball, BallGroup
 
-from .models import CATEGORIES, MESSAGE_LIMIT, FrankyLine, FrankyResponse, FrankySettings, FrankyTrigger
+from .models import (
+    CATEGORIES,
+    MESSAGE_LIMIT,
+    QUIZ_NAME_LIMIT,
+    FrankyLine,
+    FrankyQuestion,
+    FrankyQuiz,
+    FrankyResponse,
+    FrankySettings,
+    FrankyTrigger,
+)
 
 VERSION = 1
 EMOJI_SIZE = 128
@@ -24,7 +35,7 @@ MAX_IMPORT = 5000
 
 
 class ImportRefused(Exception):
-    """The lines were not taken. The message goes back to Franky."""
+    """What Franky sent was not taken. The message goes back to Franky."""
 
 
 # emoji id -> whether it is animated, or None when this bot cannot see that emoji
@@ -87,7 +98,7 @@ def emoji_ids(config: FrankySettings) -> set[int]:
 
 
 def payload(config: FrankySettings, animated: EmojiLookup) -> dict[str, Any]:
-    """Everything Franky needs. `lines` and `triggers` are null until its own were copied here."""
+    """Everything Franky needs. `lines`, `triggers` and `quizzes` are null until its own were copied here."""
     lines = triggers = None
     if config.lines_imported_at is not None:
         lines = list(FrankyLine.objects.filter(enabled=True).values_list("text", flat=True))
@@ -97,7 +108,27 @@ def payload(config: FrankySettings, animated: EmojiLookup) -> dict[str, Any]:
             # nothing to pick from is nothing to answer
             if (responses := [response.text for response in trigger.responses.all()])
         ]
-    return {"version": VERSION, "treasures": treasures(config, animated), "lines": lines, "triggers": triggers}
+    quizzes = None
+    if config.quizzes_imported_at is not None:
+        asked = Prefetch("questions", FrankyQuestion.objects.filter(enabled=True))
+        quizzes = [
+            {
+                "name": quiz.name,
+                "questions": [
+                    {"question": row.question, "answers": answers}
+                    for row in quiz.questions.all()
+                    if (answers := row.answer_list)
+                ],
+            }
+            for quiz in FrankyQuiz.objects.filter(enabled=True).prefetch_related(asked)
+        ]
+    return {
+        "version": VERSION,
+        "treasures": treasures(config, animated),
+        "lines": lines,
+        "triggers": triggers,
+        "quizzes": quizzes,
+    }
 
 
 def _texts(value: Any, what: str) -> list[str]:
@@ -142,6 +173,48 @@ def import_lines(body: Any) -> tuple[int, int]:
     return len(lines), len(triggers)
 
 
+def import_quizzes(body: Any) -> tuple[int, int]:
+    """Copy the quizzes Franky had. Once, for the same reason as the lines."""
+    if not isinstance(body, dict) or not isinstance(body.get("quizzes"), list):
+        raise ImportRefused("quizzes are expected")
+    quizzes: dict[str, list[tuple[str, str]]] = {}
+    for quiz in body["quizzes"]:
+        if not isinstance(quiz, dict) or not isinstance(quiz.get("questions"), list):
+            raise ImportRefused("a quiz must have a name and questions")
+        name = quiz["name"].strip() if isinstance(quiz.get("name"), str) else ""
+        if not name or len(name) > QUIZ_NAME_LIMIT or name in quizzes:
+            raise ImportRefused(f"a quiz needs a name of its own, of {QUIZ_NAME_LIMIT} characters at most")
+        quizzes[name] = []
+        for row in quiz["questions"]:
+            if not isinstance(row, dict):
+                raise ImportRefused("a question must be an object")
+            question = _texts([row.get("question")], "question")
+            # one per line in the panel, so an answer cannot hold a line break
+            answers = "\n".join(" ".join(answer.split()) for answer in _texts(row.get("answers"), "answers"))
+            _texts([answers], "answers")
+            if question and answers:
+                quizzes[name].append((question[0].strip(), answers))
+    if not quizzes:
+        raise ImportRefused("there is nothing to copy")
+    total = sum(map(len, quizzes.values()))
+    if total > MAX_IMPORT:
+        raise ImportRefused(f"more than {MAX_IMPORT} questions")
+
+    with transaction.atomic():
+        config = FrankySettings.objects.select_for_update().get(pk=FrankySettings.load().pk)
+        if config.quizzes_imported_at is not None:
+            raise ImportRefused("the quizzes were already copied, the panel holds them now")
+        for name, rows in quizzes.items():
+            # one may have been made in the panel before Franky connected
+            quiz, _ = FrankyQuiz.objects.get_or_create(name=name)
+            FrankyQuestion.objects.bulk_create(
+                FrankyQuestion(quiz=quiz, question=question, answers=answers) for question, answers in rows
+            )
+        config.quizzes_imported_at = timezone.now()
+        config.save(update_fields=("quizzes_imported_at",))
+    return len(quizzes), total
+
+
 def art(ball_id: int) -> bytes | None:
     """The spawn art of an enabled treasure at the size of an emoji, or None."""
     ball = Ball.objects.filter(pk=ball_id, enabled=True).first()
@@ -161,4 +234,5 @@ def art(ball_id: int) -> bytes | None:
 apayload = sync_to_async(payload)
 aemoji_ids = sync_to_async(emoji_ids)
 aimport_lines = sync_to_async(import_lines)
+aimport_quizzes = sync_to_async(import_quizzes)
 aart = sync_to_async(art)

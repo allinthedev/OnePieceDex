@@ -18,7 +18,14 @@ from django.core.exceptions import ValidationError  # noqa: E402
 from django.forms.models import model_to_dict  # noqa: E402
 from django.test import Client  # noqa: E402
 from django.urls import reverse  # noqa: E402
-from franky_app.models import FrankyLine, FrankyResponse, FrankySettings, FrankyTrigger  # noqa: E402
+from franky_app.models import (  # noqa: E402
+    FrankyLine,
+    FrankyQuestion,
+    FrankyQuiz,
+    FrankyResponse,
+    FrankySettings,
+    FrankyTrigger,
+)
 from franky_app.package.webhook import FrankyDoor  # noqa: E402
 from PIL import Image  # noqa: E402
 
@@ -205,6 +212,41 @@ async def lines(session):
     r.ok("nor a trigger with nothing to answer", all(".collab" not in t["words"] for t in data["triggers"]), "")
 
 
+async def quizzes(session):
+    await sync(configure)(quizzes_imported_at=None)
+    r.check("before the copy", (await (await ask(session)).json())["quizzes"], None)
+    path, name = "/api/franky/quizzes", PREFIX + "quiz"
+
+    def body(questions, name=name):
+        return {"quizzes": [{"name": name, "questions": questions}]}
+
+    good = {"question": "Luffy's first bounty?", "answers": ["30 million", "30\n000 000", " "]}
+    for title, bad in (
+        ("nothing in it", {"quizzes": []}),
+        ("no name", body([good], " ")),
+        ("a name too long for a command", body([good], "a" * 101)),
+        ("twice the same name", {"quizzes": body([good])["quizzes"] * 2}),
+        ("a question that is not one", body(["what"])),
+        ("answers that are not a list", body([{"question": "a", "answers": "b"}])),
+        ("answers too long together", body([{"question": "a", "answers": ["b" * 1500, "c" * 1500]}])),
+    ):
+        answer = await ask(session, path, "POST", json=bad)
+        exists = await FrankyQuiz.objects.filter(name__startswith=PREFIX).aexists()
+        r.check(f"quizzes refused: {title}", (answer.status, exists), (409, False))
+    sent = body([good, {"question": "Off?", "answers": ["x"]}, {"question": "No answer?", "answers": []}])
+    sent["quizzes"].append({"name": PREFIX + "without questions", "questions": []})
+    answer = await ask(session, path, "POST", json=sent)
+    r.check("the quizzes are copied", (answer.status, await answer.json()), (200, {"quizzes": 2, "questions": 2}))
+    r.check("once", (await ask(session, path, "POST", json=sent)).status, 409)
+    await FrankyQuestion.objects.filter(question="Off?").aupdate(enabled=False)
+    got = {quiz["name"]: quiz["questions"] for quiz in (await (await ask(session)).json())["quizzes"]}
+    wanted = [{"question": good["question"], "answers": ["30 million", "30 000 000"]}]
+    r.check("they come back, without the question switched off", got[name], wanted)
+    await FrankyQuiz.objects.filter(name=name).aupdate(enabled=False)
+    left = [quiz["name"] for quiz in (await (await ask(session)).json())["quizzes"]]
+    r.ok("nor a quiz switched off", name not in left and PREFIX + "without questions" in left, left)
+
+
 def panel(made):
     for title, words in (("no word", " \n "), ("one letter", "a"), ("taken", ".x\n.COLLAB")):
         try:
@@ -222,7 +264,7 @@ def panel(made):
         r.check(
             "a second row cannot be added", client.get(reverse("admin:franky_app_frankysettings_add")).status_code, 403
         )
-        for name in ("frankyline", "frankytrigger"):
+        for name in ("frankyline", "frankytrigger", "frankyquiz", "frankyquestion"):
             for view in ("changelist", "add"):
                 status = client.get(reverse(f"admin:franky_app_{name}_{view}")).status_code
                 r.check(f"{name}: the {view} opens", status, 200)
@@ -231,6 +273,12 @@ def panel(made):
         client.post(reverse("admin:franky_app_frankytrigger_add"), form)
         saved = FrankyTrigger.objects.filter(words__startswith=".new").first()
         r.check("a trigger saved in the panel", saved and saved.word_list, [".new", ".newer"])
+        quiz = FrankyQuiz.objects.get(name=PREFIX + "quiz")
+        for answers, wanted in (("Zoro\nRoronoa Zoro", True), (" \n ", False)):
+            row = {"quiz": quiz.pk, "question": f"Who? {wanted}", "answers": answers, "enabled": "on"}
+            client.post(reverse("admin:franky_app_frankyquestion_add"), row)
+            there = FrankyQuestion.objects.filter(question=row["question"]).exists()
+            r.check(f"a question saved in the panel, with an answer: {wanted}", there, wanted)
         client.post(reverse("admin:franky_app_frankytrigger_add"), form | {"words": ".empty", "responses-0-text": ""})
         r.check("one with no response is not", FrankyTrigger.objects.filter(words=".empty").exists(), False)
     finally:
@@ -238,9 +286,12 @@ def panel(made):
 
 
 async def main(w: h.World):
-    kept = await sync(lambda: model_to_dict(FrankySettings.load()) | {"at": FrankySettings.load().lines_imported_at})()
+    row = await FrankySettings.aload()
+    kept = model_to_dict(row)
+    dates = {"lines_imported_at": row.lines_imported_at, "quizzes_imported_at": row.quizzes_imported_at}
     had = {
-        model: [pk async for pk in model.objects.values_list("pk", flat=True)] for model in (FrankyLine, FrankyTrigger)
+        model: [pk async for pk in model.objects.values_list("pk", flat=True)]
+        for model in (FrankyLine, FrankyTrigger, FrankyQuiz)
     }
     await sync(clean_up)()
     made = await sync(build)()
@@ -252,6 +303,7 @@ async def main(w: h.World):
             await r.scenario("who is let in", let_in, session, made)
             await r.scenario("the treasures", lists, session, made, bot, door)
             await r.scenario("the lines", lines, session)
+            await r.scenario("the quizzes", quizzes, session)
         await sync(panel)(made)
         second = FrankyDoor(bot)  # pyright: ignore[reportArgumentType]
         await second.open(PORT)
@@ -261,7 +313,7 @@ async def main(w: h.World):
         await sync(clean_up)()
         for model, pks in had.items():
             await model.objects.exclude(pk__in=pks).adelete()
-        values = {key: kept[key] for key in ("enabled", "shared_secret")} | {"lines_imported_at": kept["at"]}
+        values = {key: kept[key] for key in ("enabled", "shared_secret")} | dates
         values |= {f"{name}_group_id": kept[f"{name}_group"] for name in ("fruit", "character", "ship", "weapon")}
         await sync(configure)(**values)
 
