@@ -631,6 +631,85 @@ a, d = card(), foe()
 check("the old items are as they were", use(a, d, ATTACK, item_effect=("attack_boost", 2.0)).damage, 200)
 check("each item says what it does", [e for e in abilities.ITEM_STATUSES if not abilities.describe_item(e, 10, 2)], [])
 
+print("=== what an item does by itself ===")
+Rule = engine.loadout.PassiveRule
+PHOENIX, YAMI, MARCO, SWORD = 901, 902, 7, 903
+passives = [
+    Rule("recover", PHOENIX, 10, pk=1),
+    Rule("recover", PHOENIX, 20, character_id=MARCO, pk=2),
+    Rule("suppress", YAMI, 25, pk=3),
+]
+
+
+def passive(effect, character, *items, rules=passives):
+    found = engine.loadout.passive_of(rules, effect, character, list(items))
+    return found.percent if found else None
+
+
+def holding(*items, **more):
+    """A fighter wearing these, each a (slot, treasure id, name)."""
+    fighter = card(**more)
+    fighter.base_attack, fighter.base_health = fighter.attack, fighter.max_health
+    fighter.equipment = [
+        {"slot": slot, "ball_id": pk, "instance_id": pk, "name": name, "attack": 50, "health": 200, "percent": 100}
+        for slot, pk, name in items
+    ]
+    engine.loadout.apply_equipment(fighter, 0)
+    return fighter
+
+
+check("anybody holding the Phoenix recovers 10%", passive("recover", 1, PHOENIX), 10)
+check("Marco twice that, his own line standing in for the other", passive("recover", MARCO, PHOENIX), 20)
+check("a fruit has its own passive and no other", passive("recover", 1, YAMI), None)
+check("nothing worn, nothing done", passive("recover", MARCO), None)
+taken = [*passives, Rule("recover", PHOENIX, 0, character_id=8, pk=4)]
+check("a character's line at 0 takes the passive from them alone", passive("recover", 8, PHOENIX, rules=taken), None)
+two = [*passives, Rule("recover", SWORD, 15, pk=5)]
+check("two items that recover: the stronger one alone", passive("recover", 1, PHOENIX, SWORD, rules=two), 15)
+
+d = holding(("fruit", PHOENIX, "Phoenix"), health=10000)
+d.health = 5000
+note = engine.passive_recover(d, 2400, passives[0])
+check("2400 taken, 240 given back", d.health, 5240)
+check("and it is said", "**240** HP" in note, True)
+engine.passive_recover(d, 1870, passives[0])
+check("1870 taken, 187 given back", d.health, 5427)
+engine.passive_recover(d, 2400, passives[1])
+check("Marco gets 480 out of 2400", d.health, 5907)
+d.health = d.max_health - 100
+engine.passive_recover(d, 2400, passives[0])
+check("never past its max health", d.health, d.max_health)
+d.health = 5000
+engine.add_status(d, "heal_block", 2)
+check("a Heal block stops it", (engine.passive_recover(d, 2400, passives[0]), d.health), (None, 5000))
+d.effects, d.health, d.dead = {}, 0, True
+check("a fighter that fell stays down", (engine.passive_recover(d, 2400, passives[0]), d.health), (None, 0))
+
+real_roll = engine.random.random
+a = holding(("fruit", YAMI, "Yami Yami"))
+d = holding(("fruit", PHOENIX, "Phoenix"), ("weapon", SWORD, "Sword"))
+engine.random.random = lambda: 0.25
+check("a roll of 25 misses a 25% chance", (engine.passive_suppress(a, d, passives[2]), d.effects), (None, {}))
+engine.random.random = lambda: 0.24
+note = engine.passive_suppress(a, d, passives[2])
+check("a roll of 24 shuts the fruit off, and only the fruit", [e["name"] for e in engine.shut_off(d)], ["Phoenix"])
+check("for 2 turns, its stats gone with it", (turns(d, "suppressed"), d.attack, d.max_health), (2, 150, 1200))
+check("and it is said", "Yami Yami" in note and "Phoenix" in note, True)
+engine.end_of_turn(d)
+check("not rolled again while it holds", engine.passive_suppress(a, d, passives[2]), None)
+check("so the turns do not start over", turns(d, "suppressed"), 1)
+engine.end_of_turn(d)
+check("then the fruit is back, to the point", (d.effects, d.attack, d.max_health, d.health), ({}, 200, 1400, 1400))
+d = holding(("weapon", SWORD, "Sword"))
+check("nothing to shut off without a fruit", engine.passive_suppress(a, d, passives[2]), None)
+engine.random.random = random.Random(73).random
+shut = 0
+for _ in range(20000):
+    d = holding(("fruit", PHOENIX, "Phoenix"))
+    shut += engine.passive_suppress(a, d, passives[2]) is not None
+check(f"one hit in four over 20000 ({shut})", 4700 < shut < 5300, True)
+engine.random.random = real_roll
+
 print("=== what the board shows ===")
 d = foe()
 engine.add_status(d, "burn", 3, 5)

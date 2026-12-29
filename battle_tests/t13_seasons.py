@@ -1482,6 +1482,7 @@ def panel():
     page = registry[bm.BattleSeason]
     inlines = [inline.model.__name__ for inline in page.get_inline_instances(admin_request())]
     wanted = [
+        "BattleSeasonReward",
         "BattleSeasonPage",
         "BattleSeasonSpecialBonus",
         "BattleSeasonGroupBonus",

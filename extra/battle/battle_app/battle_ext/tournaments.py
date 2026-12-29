@@ -22,7 +22,7 @@ from discord.ext import commands, tasks
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from bd_models.models import BallInstance, Player
+from bd_models.models import Player
 from settings.models import settings
 
 from ..models import (
@@ -38,6 +38,7 @@ from ..models import (
     TournamentPlace,
     TournamentStatus,
 )
+from .prizes import hand_over, reward_text
 
 if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
@@ -109,37 +110,11 @@ async def record_result(match_id: int, winner_id: int) -> bool:
 # -- rewards ------------------------------------------------------------------------------------------------
 
 
-def reward_text(reward: BattleTournamentReward, event_pass, currency: str) -> str:
-    """What a reward line gives, on one line."""
-    parts = []
-    if reward.berries:
-        parts.append(f"{reward.berries:,} {currency}")
-    if reward.pass_currency:
-        if event_pass is not None:
-            from eventpass_app import wallet
-
-            parts.append(wallet.format_tokens(event_pass, reward.pass_currency))
-        else:
-            parts.append(f"{reward.pass_currency:,} pass currency")
-    if reward.war_points:
-        parts.append(f"{reward.war_points:,} crew war points")
-    if reward.ball_id:
-        special = f"{reward.special.name} " if reward.special_id else ""  # pyright: ignore[reportOptionalMemberAccess]
-        copies = f"{reward.amount}× " if reward.amount > 1 else ""
-        parts.append(f"{copies}{special}{reward.ball.country}")  # pyright: ignore[reportOptionalMemberAccess]
-    return ", ".join(parts)
-
-
 def pay(tournament_id: int) -> list[tuple[int, int]]:
     """
     Hand every reward line to the players of its place, once. Returns the crew war points still to be
     written, as (player id, points): those go through the war's own ledger, which is asynchronous.
     """
-    from currency_app.ledger import adjust_money
-    from currency_app.models import BerryTransaction
-    from eventpass_app import wallet
-    from eventpass_app.models import PassWalletEntry
-
     tournament = BattleTournament.objects.select_related("event_pass").get(pk=tournament_id)
     entries = list(BattleTournamentEntry.objects.filter(tournament=tournament))
     points: list[tuple[int, int]] = []
@@ -154,33 +129,7 @@ def pay(tournament_id: int) -> list[tuple[int, int]]:
                         row = BattleTournamentPayout.objects.create(reward=reward, player_id=entry.player_id)
                 except IntegrityError:
                     continue
-                if reward.berries:
-                    adjust_money(
-                        entry.player_id,
-                        reward.berries,
-                        reason=BerryTransaction.Reason.BATTLE_PAYOUT,
-                        description=label[: BerryTransaction.DESCRIPTION_MAX_LENGTH],
-                    )
-                if reward.pass_currency:
-                    if tournament.event_pass_id is None:
-                        log.warning("%s pays a pass currency and names no pass: that part is not paid", label)
-                    else:
-                        wallet.adjust(
-                            entry.player_id,
-                            tournament.event_pass_id,
-                            reward.pass_currency,
-                            reason=PassWalletEntry.Reason.ADMIN,
-                            description=label[: PassWalletEntry.DESCRIPTION_MAX_LENGTH],
-                        )
-                if reward.ball_id:
-                    for _ in range(max(reward.amount, 1)):
-                        BallInstance(
-                            player_id=entry.player_id,
-                            ball_id=reward.ball_id,
-                            special_id=reward.special_id,
-                            attack_bonus=random.randint(-settings.max_attack_bonus, settings.max_attack_bonus),
-                            health_bonus=random.randint(-settings.max_health_bonus, settings.max_health_bonus),
-                        ).save()
+                hand_over(reward, entry.player_id, tournament.event_pass_id, label)
                 if reward.war_points:
                     points.append((entry.player_id, reward.war_points))
                 row.summary = reward_text(reward, tournament.event_pass, "berries")[:256]

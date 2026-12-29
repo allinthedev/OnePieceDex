@@ -34,6 +34,8 @@ from ..models import (
     BattleSpecialBonus,
     Buff,
     EquipAffinity,
+    EquipPassive,
+    EquipPassiveEffect,
     EquipResistance,
     GroupMatchup,
     Matchup,
@@ -42,7 +44,7 @@ from ..models import (
     group_sizes,
     role_of,
 )
-from . import battle_rules, presets, seasons, sessions, tournaments
+from . import battle_rules, presets, seasons, sessions, standings, tournaments
 from . import info as battle_info
 from .arguments import (
     CharacterTransform,
@@ -59,6 +61,8 @@ from .engine import (
     BattleBall,
     end_of_turn,
     hp_bar,
+    passive_recover,
+    passive_suppress,
     release,
     resolve_action,
     shut_off,
@@ -71,12 +75,14 @@ from .loadout import (
     ROLE_CHARACTER,
     SLOTS,
     AffinityRule,
+    PassiveRule,
     ResistanceRule,
     affinity_percent,
     apply_equipment,
     contribution,
     equipment_line,
     has_full_set,
+    passive_of,
     relation_multiplier,
     resistance_multiplier,
 )
@@ -277,6 +283,46 @@ async def get_equipment_multiplier(
         defender_equipped_group_ids=worn_groups,
         attacker_id=attacker.ball_id,
     )
+
+
+async def get_passives(*fighters: BattleBall) -> list[PassiveRule]:
+    """What the items of these fighters do by themselves, suppressed ones included: `item_passives` leaves those out."""
+    item_ids = {entry["ball_id"] for fighter in fighters for entry in fighter.equipment}
+    if not item_ids:
+        return []
+    return [
+        PassiveRule(
+            effect=row.effect,
+            item_id=row.item_id,
+            percent=row.percent,
+            character_id=row.character_id,
+            turns=row.turns,
+            slots=row.slots,
+            pk=row.pk,
+        )
+        async for row in EquipPassive.objects.filter(item_id__in=item_ids)
+    ]
+
+
+def item_passives(
+    attacker: BattleBall, defender: BattleBall, damage: int, rules: list[PassiveRule], full_set_percent: int
+) -> list[str]:
+    """
+    What the items of both fighters do by themselves once a hit has landed. Returns what to say about it.
+
+    The attacker's goes first, and only what is worn right now counts: a Phoenix the Yami Yami has just shut
+    off closes no wound.
+    """
+
+    def passive(fighter: BattleBall, effect: str) -> PassiveRule | None:
+        return passive_of(rules, effect, fighter.ball_id, [entry["ball_id"] for entry in worn(fighter)])
+
+    notes: list[str | None] = []
+    if rule := passive(attacker, EquipPassiveEffect.SUPPRESS):
+        notes.append(passive_suppress(attacker, defender, rule, full_set_percent))
+    if rule := passive(defender, EquipPassiveEffect.RECOVER):
+        notes.append(passive_recover(defender, damage, rule))
+    return [note for note in notes if note]
 
 
 def side_balls(state: dict, side: str) -> list[dict]:
@@ -1960,6 +2006,11 @@ class Battle(commands.GroupCog):
                     text=f"{result.text}\n-# 🏆 {season['name']}: this matchup counts x{seasonal:g} this season."
                 )
 
+            if result.damage:
+                rules = await get_passives(attacker, defender)
+                notes = item_passives(attacker, defender, result.damage, rules, battle_settings.full_set_bonus_percent)
+                result = result._replace(text="\n".join([result.text, *notes]))
+
             # its turn is over: it burns, it regenerates, and what is on it loses a turn
             aftermath = end_of_turn(attacker)
 
@@ -2184,23 +2235,9 @@ class Battle(commands.GroupCog):
                 return
         await interaction.response.defer(thinking=True)
 
-        records = BattleRecord.objects.all()
-        if season is not None:
-            # the battles finished between the season's two dates: a record is written when a battle
-            # ends, and carries no season of its own
-            records = records.filter(created_at__gte=season.starts_at, created_at__lt=season.ends_at)
-        wins_by_player: dict[int, int] = {}
-        losses_by_player: dict[int, int] = {}
-        async for record in records.only("player1_id", "player2_id", "winner_id"):
-            # a battle whose winner has since left the dex has nobody to credit, and so nobody to charge
-            # with the loss either: the record of the player still around is left as it was
-            if not record.winner_id:
-                continue
-            loser_id = record.player2_id if record.winner_id == record.player1_id else record.player1_id
-            wins_by_player[record.winner_id] = wins_by_player.get(record.winner_id, 0) + 1
-            losses_by_player[loser_id] = losses_by_player.get(loser_id, 0) + 1
-
-        if not wins_by_player:
+        # the same table the rewards of a season are given from
+        top = (await standings.aranking(season))[:10]
+        if not top:
             if season is not None:
                 await interaction.followup.send(
                     f"No battles have been recorded in **{season.name}** yet. "
@@ -2211,17 +2248,14 @@ class Battle(commands.GroupCog):
             await interaction.followup.send("No battles have been recorded yet.", ephemeral=True)
             return
 
-        # most wins first, and between two players on the same number of wins, the one who lost less
-        top = sorted(wins_by_player.items(), key=lambda x: (-x[1], losses_by_player.get(x[0], 0)))[:10]
-        players = {p.pk: p async for p in Player.objects.filter(id__in=[pk for pk, _ in top])}
+        players = {p.pk: p async for p in Player.objects.filter(id__in=[row.player_id for row in top])}
 
         medals = {1: "🥇", 2: "🥈", 3: "🥉"}
         entries = []
-        for rank, (player_id, wins) in enumerate(top, start=1):
+        for rank, (player_id, wins, losses) in enumerate(top, start=1):
             player = players.get(player_id)
             if not player:
                 continue
-            losses = losses_by_player.get(player_id, 0)
             win_rate = round(wins / (wins + losses) * 100, 1)
             try:
                 user = await self.bot.fetch_user(player.discord_id)

@@ -297,6 +297,39 @@ def suppress(ball: BattleBall, slots: tuple[str, ...], turns: int, full_set_perc
     return shut_off(ball)
 
 
+def passive_suppress(
+    attacker: BattleBall, defender: BattleBall, rule: "loadout.PassiveRule", full_set_percent: int = 0
+) -> str | None:
+    """
+    An item of the attacker may shut off what the defender wears, once a hit of its holder has landed.
+    Returns what to say about it, None when nothing happened.
+
+    No dice are thrown against a fighter that wears nothing of the kind or that is suppressed already: the
+    turns would otherwise start over at each hit, and an unlucky player never have its item back.
+    """
+    slots = abilities.slots_of(rule.slots)
+    if defender.dead or has(defender, "suppressed") or not any(e.get("slot") in slots for e in defender.equipment):
+        return None
+    if not _takes_hold(rule.percent):
+        return None
+    quiet = suppress(defender, slots, rule.turns, full_set_percent)
+    source = next((entry["name"] for entry in attacker.equipment if entry["ball_id"] == rule.item_id), "Equipment")
+    verb = "is" if len(quiet) == 1 else "are"
+    return f"-# ⛓️ {source}: {defender.name}'s {_listed(quiet)} {verb} shut off for {abilities.span(rule.turns)}."
+
+
+def passive_recover(defender: BattleBall, damage: int, rule: "loadout.PassiveRule") -> str | None:
+    """
+    An item of the defender gives back a share of the damage it just took. Whoever struck loses nothing,
+    a fighter that fell stays down, and a Heal block stops this like any other healing.
+    """
+    healed = _heal(defender, round(damage * rule.percent / 100))
+    if not healed:
+        return None
+    source = next((entry["name"] for entry in defender.equipment if entry["ball_id"] == rule.item_id), "Equipment")
+    return f"-# 💙 {source}: {defender.name} recovers **{healed}** HP."
+
+
 def skips_turn(ball: BattleBall) -> bool:
     return has(ball, "stun") and not ball.dead
 

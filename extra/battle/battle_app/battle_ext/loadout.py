@@ -56,6 +56,42 @@ class ResistanceRule:
     against_character_id: int | None = None
 
 
+@dataclass(frozen=True)
+class PassiveRule:
+    """What an item does by itself in a fight. `character_id` left at None means "whoever holds it"."""
+
+    effect: str
+    item_id: int
+    percent: float
+    character_id: int | None = None
+    turns: int = 2
+    slots: str = "fruit"
+    pk: int = 0
+
+
+def passive_of(rules: list[PassiveRule], effect: str, character_id: int, worn_ids: list[int]) -> PassiveRule | None:
+    """
+    The passive of this kind a fighter has from what it wears, None when it has none.
+
+    For one item the line naming the character wins over the line about anybody, even when it gives less:
+    that is how a passive is taken away from somebody. Between two items that both have one, the stronger
+    counts alone: they are never added up.
+    """
+    best: PassiveRule | None = None
+    for item_id in worn_ids:
+        fitting = [
+            rule
+            for rule in rules
+            if rule.effect == effect and rule.item_id == item_id and rule.character_id in (None, character_id)
+        ]
+        if not fitting:
+            continue
+        chosen = min(fitting, key=lambda rule: (rule.character_id is None, rule.pk))
+        if chosen.percent > 0 and (best is None or chosen.percent > best.percent):
+            best = chosen
+    return best
+
+
 def _narrowest(group_id: int | None, group_sizes: dict[int, int]) -> int:
     """Sort key putting the smallest group first: "katanas" says more about a blade than "weapons" does."""
     return group_sizes.get(group_id, 1_000_000) if group_id is not None else 0
