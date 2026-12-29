@@ -165,6 +165,45 @@ async def blacklisted(w: h.World):
     r.check("same wins, same losses: the first to get there", order, [2, 3, 6, 4, 5])
 
 
+async def past_seasons(w: h.World):
+    of = await season("Old War")
+    later = await season("Later War", END, END + timedelta(days=5))
+    off = await season("Switched Off", enabled=False)
+    secret = await season("Secret", h.timezone.now() + timedelta(days=5), h.timezone.now() + timedelta(days=9))
+    await table(w)
+    await won(w, 5, 9, 1, END + timedelta(days=1))
+
+    listed = [(c.name, c.value) for c in await w.cog.leaderboard_scope(None, "zztest t73")]
+    wanted = [(later.name, str(later.pk)), (of.name, str(of.pk))]
+    r.check("the seasons that started are listed, the latest first", listed, wanted)
+    narrowed = [c.value for c in await w.cog.leaderboard_scope(None, "OLD w")]
+    r.check("typing a part of the name narrows the list", narrowed, [str(of.pk)])
+
+    text = "\n".join((await w.cmd(1, "leaderboard", scope=str(of.pk))).texts())
+    first = "### 🥇\n> Tester1\n> **5W - 0L**" in text
+    r.ok("the ranking of a season that is over", of.name in text and first, text[:200])
+    r.ok("said to have ended", "· ended <t:" in text, text[:200])
+    text = "\n".join((await w.cmd(1, "leaderboard", scope=str(later.pk))).texts())
+    r.ok("another season has its own", "> Tester5\n> **1W - 0L**" in text and "Tester1\n" not in text, text[:200])
+    text = "\n".join((await w.cmd(1, "leaderboard", scope=of.name.lower())).texts())
+    r.ok("a name typed by hand is understood", first and of.name in text, text[:200])
+
+    for title, asked in (
+        ("switched off", str(off.pk)),
+        ("not started, by id", str(secret.pk)),
+        ("not started, by name", secret.name),
+        ("unknown", "zz nothing"),
+        ("too long a number", "9" * 40),
+    ):
+        i = await w.cmd(1, "leaderboard", scope=asked)
+        refused = i.first.startswith("There is no such battle season.") and i.sent[0].ephemeral
+        r.ok(f"refused: {title}", refused, i.first)
+
+    for n in range(30):
+        await season(f"many {n}", START - timedelta(days=60), START - timedelta(days=50))
+    r.check("never more than the 25 Discord takes", len(await w.cog.leaderboard_scope(None, "")), 25)
+
+
 # -- the rewards --------------------------------------------------------------------------------------------
 
 
@@ -390,6 +429,7 @@ async def main(w: h.World):
         ("the Phoenix", phoenix),
         ("the Yami Yami", yami),
         ("blacklisted players and ties", blacklisted),
+        ("the ranking of past seasons", past_seasons),
         ("the rewards of a season", rewards),
         ("stopped halfway, and four at once", halfway),
         ("seasons that give nothing", nothing_due),

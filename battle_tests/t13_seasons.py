@@ -974,8 +974,9 @@ async def mid_battle(w: h.World):
 
 async def leaderboard(w: h.World):
     scope = w.parameter("leaderboard", "scope")
-    choices = [(choice.name, choice.value) for choice in scope.choices]
-    r.check("the two scopes", (choices, scope.required), ([("Current season", "season"), ("All time", "all")], False))
+    choices = [(c.name, c.value) for c in await w.cog.leaderboard_scope(None, "")]
+    r.check("the two scopes come first", choices[:2], [("Current season", "season"), ("All time", "all")])
+    r.check("the scope is optional, with suggestions", (scope.required, bool(scope.autocomplete)), (False, True))
     foreign = (await h.aforeign_rows())["records"]
     mine_only = foreign == 0 and await bm.BattleRecord.objects.acount() == 0
     if not mine_only:

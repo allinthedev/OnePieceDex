@@ -2208,12 +2208,6 @@ class Battle(commands.GroupCog):
     # -- Leaderboard ------------------------------------------------------------------------
 
     @app_commands.command()
-    @app_commands.choices(
-        scope=[
-            app_commands.Choice(name="Current season", value=LEADERBOARD_SEASON),
-            app_commands.Choice(name="All time", value=LEADERBOARD_ALL_TIME),
-        ]
-    )
     async def leaderboard(self, interaction: discord.Interaction["BallsDexBot"], scope: Optional[str] = None):
         """
         Show the top 10 players by battle wins, with their win-loss record.
@@ -2221,10 +2215,17 @@ class Battle(commands.GroupCog):
         Parameters
         ----------
         scope: str
-            Optional. The season running now, or all time. Left out: the season when one is running.
+            Optional. A season, past ones included, or all time. Left out: the season when one is running.
         """
         season = None
-        if scope != LEADERBOARD_ALL_TIME:
+        if scope is not None and scope not in (LEADERBOARD_SEASON, LEADERBOARD_ALL_TIME):
+            season = await standings.find_season(scope)
+            if season is None:
+                await interaction.response.send_message(
+                    "There is no such battle season. Pick one from the list that `scope` offers.", ephemeral=True
+                )
+                return
+        elif scope != LEADERBOARD_ALL_TIME:
             season = await BattleSeason.arunning()
             if season is None and scope == LEADERBOARD_SEASON:
                 await interaction.response.send_message(
@@ -2277,7 +2278,8 @@ class Battle(commands.GroupCog):
         if season is not None:
             # in the heading itself, not in a block of its own: the position below counts the blocks
             heading += (
-                f"\n-# Season: **{season.name}** · ends {discord.utils.format_dt(season.ends_at, 'R')} · "
+                f"\n-# Season: **{season.name}** · {'ended' if season.ends_at <= timezone.now() else 'ends'} "
+                f"{discord.utils.format_dt(season.ends_at, 'R')} · "
                 "`scope:All time` for the ranking since the beginning"
             )
         elif scope == LEADERBOARD_ALL_TIME:
@@ -2289,6 +2291,21 @@ class Battle(commands.GroupCog):
         menu = Menu(interaction.client, view, ChunkedListSource(entries, 3), ItemFormatter(container, 1))
         await menu.init()
         await interaction.followup.send(view=view, allowed_mentions=discord.AllowedMentions(users=False))
+
+    @leaderboard.autocomplete("scope")
+    async def leaderboard_scope(
+        self, interaction: discord.Interaction["BallsDexBot"], current: str
+    ) -> list[app_commands.Choice[str]]:
+        """The two rankings that always exist, then the seasons, the latest first."""
+        choices = [
+            app_commands.Choice(name="Current season", value=LEADERBOARD_SEASON),
+            app_commands.Choice(name="All time", value=LEADERBOARD_ALL_TIME),
+        ]
+        choices += [
+            app_commands.Choice(name=season.name, value=str(season.pk)) async for season in standings.started_seasons()
+        ]
+        # Discord takes 25 at most
+        return [choice for choice in choices if current.lower() in choice.name.lower()][:25]
 
     # -- Info -------------------------------------------------------------------------------
 
