@@ -6,6 +6,8 @@ given from. One function for both, so that nobody is shown a place and given ano
 from typing import NamedTuple
 
 from asgiref.sync import sync_to_async
+from django.db import models
+from django.utils import timezone
 
 from bd_models.models import BlacklistedID, Player
 
@@ -50,3 +52,20 @@ def ranking(season: BattleSeason | None = None) -> list[Standing]:
 
 
 aranking = sync_to_async(ranking)
+
+
+def started_seasons() -> "models.QuerySet[BattleSeason]":
+    """
+    The seasons a player may ask the ranking of, the latest first. One that has not started stays out: its
+    name is not to be read in a list before it is announced. So does one that is switched off.
+    """
+    return BattleSeason.objects.filter(enabled=True, starts_at__lte=timezone.now()).order_by("-starts_at", "-pk")  # pyright: ignore[reportReturnType]
+
+
+async def find_season(asked: str) -> BattleSeason | None:
+    """The season picked in the list, by its id, or typed by hand, by its name."""
+    # the name first: a season may well be called "2026"
+    season = await started_seasons().filter(name__iexact=asked.strip()).afirst()
+    if season is None and asked.isdecimal() and len(asked) < 19:
+        season = await started_seasons().filter(pk=int(asked)).afirst()
+    return season

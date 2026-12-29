@@ -213,9 +213,11 @@ season under the decks.
 ```
 /battle leaderboard
 /battle leaderboard scope:All time
+/battle leaderboard scope:<a season>
 ```
 
 The top 10, with everybody's wins and losses. While a season runs you get the **season's** ranking: the
 battles finished between its two dates. When a season has rewards, they are given on their own a few minutes
-after it ends, to the top of that ranking. Blacklisted players are not ranked. `scope:All time` shows the ranking since the beginning, and is what
-you get anyway when no season is running.
+after it ends, to the top of that ranking. Blacklisted players are not ranked. `scope:All time` shows the
+ranking since the beginning, and is what you get anyway when no season is running. The seasons that are over
+stay in the list of `scope`, so their final ranking can be read again.
