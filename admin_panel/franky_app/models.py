@@ -14,6 +14,8 @@ from bd_models.models import BallGroup
 
 # what a message holds
 MESSAGE_LIMIT = 2000
+# what the option of a slash command holds
+QUIZ_NAME_LIMIT = 100
 
 # the lists of Franky, and the group each is read from when the settings name none
 CATEGORIES = {"fruit": "Devil fruits", "character": "Characters", "ship": "Ships", "weapon": "Weapons"}
@@ -52,6 +54,7 @@ class FrankySettings(models.Model):
     weapon_group = _group("weapons")
     weapon_group_id: int | None
     lines_imported_at = models.DateTimeField(null=True, blank=True, editable=False)
+    quizzes_imported_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         managed = True
@@ -139,3 +142,54 @@ class FrankyResponse(models.Model):
 
     def __str__(self) -> str:
         return self.text if len(self.text) <= 80 else f"{self.text[:77]}..."
+
+
+class FrankyQuiz(models.Model):
+    """A topic players pick in /start_quiz. Each round asks one of its questions at random."""
+
+    name = models.CharField(
+        max_length=QUIZ_NAME_LIMIT, unique=True, help_text="Shown to players in the list of /start_quiz."
+    )
+    enabled = models.BooleanField(default=True, help_text="Off: kept here, and players cannot start it.")
+
+    questions: "models.QuerySet[FrankyQuestion]"
+
+    class Meta:
+        managed = True
+        db_table = "frankyquiz"
+        verbose_name = "quiz"
+        verbose_name_plural = "quizzes"
+        ordering = ("name",)
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class FrankyQuestion(models.Model):
+    quiz = models.ForeignKey(FrankyQuiz, on_delete=models.CASCADE, related_name="questions")
+    quiz_id: int
+    question = models.TextField(max_length=MESSAGE_LIMIT, help_text="2000 characters at most.")
+    answers = models.TextField(
+        max_length=MESSAGE_LIMIT,
+        help_text="One accepted answer per line. The first one is shown when the round ends. Capitals do not "
+        "matter, but the rest must be typed exactly: add the other spellings players may use.",
+    )
+    enabled = models.BooleanField(default=True, help_text="Off: kept here, and never asked.")
+
+    class Meta:
+        managed = True
+        db_table = "frankyquestion"
+        verbose_name = "quiz question"
+        ordering = ("pk",)
+
+    @property
+    def answer_list(self) -> list[str]:
+        return [answer.strip() for answer in self.answers.splitlines() if answer.strip()]
+
+    def clean(self):
+        super().clean()
+        if not self.answer_list:
+            raise ValidationError({"answers": "Give at least one answer."})
+
+    def __str__(self) -> str:
+        return self.question if len(self.question) <= 80 else f"{self.question[:77]}..."

@@ -1,12 +1,13 @@
 from django.contrib import admin
+from django.db.models import Count
 
-from .models import CATEGORIES, FrankyLine, FrankyResponse, FrankySettings, FrankyTrigger
+from .models import CATEGORIES, FrankyLine, FrankyQuestion, FrankyQuiz, FrankyResponse, FrankySettings, FrankyTrigger
 
 
 @admin.register(FrankySettings)
 class FrankySettingsAdmin(admin.ModelAdmin):
     autocomplete_fields = ("fruit_group", "character_group", "ship_group", "weapon_group")
-    readonly_fields = ("lines_imported",)
+    readonly_fields = ("lines_imported", "quizzes_imported")
     fieldsets = (
         (
             None,
@@ -26,20 +27,25 @@ class FrankySettingsAdmin(admin.ModelAdmin):
             },
         ),
         (
-            "Its lines",
+            "Its lines and quizzes",
             {
-                "fields": ("lines_imported",),
-                "description": "The lines and triggers Franky already had are copied here by itself, once, the "
-                "first time it connects. After that the pages <b>Lines</b> and <b>Triggers</b> are the only copy.",
+                "fields": ("lines_imported", "quizzes_imported"),
+                "description": "The lines, triggers and quizzes Franky already had are copied here by itself, "
+                "once, the first time it connects. After that the pages <b>Lines</b>, <b>Triggers</b>, "
+                "<b>Quizzes</b> and <b>Quiz questions</b> are the only copy.",
             },
         ),
     )
 
-    @admin.display(description="Copied from Franky")
+    @admin.display(description="Lines copied from Franky")
     def lines_imported(self, obj: FrankySettings | None) -> str:
-        if obj is None or obj.lines_imported_at is None:
-            return "Not yet."
-        return f"{obj.lines_imported_at:%Y-%m-%d %H:%M} UTC"
+        at = obj.lines_imported_at if obj is not None else None
+        return f"{at:%Y-%m-%d %H:%M} UTC" if at is not None else "Not yet."
+
+    @admin.display(description="Quizzes copied from Franky")
+    def quizzes_imported(self, obj: FrankySettings | None) -> str:
+        at = obj.quizzes_imported_at if obj is not None else None
+        return f"{at:%Y-%m-%d %H:%M} UTC" if at is not None else "Not yet."
 
     def has_add_permission(self, request):
         # one row, like the other settings pages
@@ -71,3 +77,32 @@ class FrankyTriggerAdmin(admin.ModelAdmin):
     list_filter = ("enabled",)
     search_fields = ("words", "responses__text")
     inlines = (FrankyResponseInline,)
+
+
+@admin.register(FrankyQuiz)
+class FrankyQuizAdmin(admin.ModelAdmin):
+    list_display = ("name", "question_count", "enabled")
+    list_editable = ("enabled",)
+    search_fields = ("name",)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(asked=Count("questions"))
+
+    @admin.display(description="Questions", ordering="asked")
+    def question_count(self, obj) -> int:
+        return obj.asked
+
+
+@admin.register(FrankyQuestion)
+class FrankyQuestionAdmin(admin.ModelAdmin):
+    # a page of their own rather than rows of the quiz: a quiz holds hundreds of them
+    list_display = ("__str__", "shown_answers", "quiz", "enabled")
+    list_editable = ("enabled",)
+    list_filter = ("quiz", "enabled")
+    list_select_related = ("quiz",)
+    search_fields = ("question", "answers")
+    autocomplete_fields = ("quiz",)
+
+    @admin.display(description="Answers")
+    def shown_answers(self, obj: FrankyQuestion) -> str:
+        return " | ".join(obj.answer_list)
