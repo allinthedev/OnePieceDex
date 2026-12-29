@@ -219,11 +219,11 @@ async def score(player_id: int, source: str, *, context: EventContext | None = N
     log.debug("crew war: %s scored %s for %s", player_id, rule.points, source)
     # said back to the bus so other systems can pay for bringing a crew points, not only for the deed itself.
     # CREW_POINTS is not in EVENT_SOURCES, so this cannot come back round and score again.
-    await _announce(player_id, rule.points, rule.label)
+    await announce(player_id, rule.points, rule.label)
     return rule.points
 
 
-async def _announce(player_id: int, points: int, deed: str):
+async def announce(player_id: int, points: int, deed: str):
     """Tell the bus a crew was given points. A failure here never undoes the points themselves."""
     if not points:
         return
@@ -273,7 +273,7 @@ async def award(
         war=war, crew_id=crew_id, player_id=player_id, source=source, points=points, note=note[:128]
     )
     log.info("crew war: %s given %s points by hand (%s)", player_id, points, note or "no reason")
-    await _announce(player_id, points, note or "given by hand")
+    await announce(player_id, points, note or "given by hand")
     return entry
 
 

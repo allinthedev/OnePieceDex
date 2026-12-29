@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING
 
 from . import sessions
 from .cog import Battle
+from .season_desk import SeasonDesk
 from .tournaments import Tournaments
 
 if TYPE_CHECKING:
@@ -49,3 +50,4 @@ async def setup(bot: "BallsDexBot"):
         await _refund_orphaned_sessions()
     await bot.add_cog(cog)
     await bot.add_cog(Tournaments(bot))
+    await bot.add_cog(SeasonDesk(bot))

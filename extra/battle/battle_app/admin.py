@@ -19,6 +19,8 @@ from .models import (
     BattleSeasonGroupBonus,
     BattleSeasonMatchup,
     BattleSeasonPage,
+    BattleSeasonPayout,
+    BattleSeasonReward,
     BattleSeasonSpecialBonus,
     BattleSeasonSynergy,
     BattleSession,
@@ -30,6 +32,7 @@ from .models import (
     BattleTournamentReward,
     Buff,
     EquipAffinity,
+    EquipPassive,
     EquipResistance,
     GroupMatchup,
     Matchup,
@@ -323,6 +326,19 @@ class BattleSeasonAbilityInline(admin.StackedInline):
     )
 
 
+class BattleSeasonRewardInline(admin.TabularInline):
+    model = BattleSeasonReward
+    extra = 0
+    autocomplete_fields = ("ball", "special")
+    fields = ("first_place", "last_place", "berries", "pass_currency", "war_points", "ball", "special", "amount")
+    verbose_name = "reward"
+    verbose_name_plural = (
+        "Rewards: what the top of the season's leaderboard is given when it ends, one line per range of "
+        "places. Everything filled on a line goes to each player of its places, and a place covered by two "
+        "lines gets both. No line, no rewards. E.g. 1 to 1: 5000 berries; 2 to 3: 2500; 4 to 10: 1000."
+    )
+
+
 @admin.register(BattleSeason)
 class BattleSeasonAdmin(admin.ModelAdmin):
     """
@@ -337,9 +353,10 @@ class BattleSeasonAdmin(admin.ModelAdmin):
     list_filter = ("enabled", "starts_at", "ends_at")
     search_fields = ("name", "description")
     ordering = ["-starts_at"]
-    readonly_fields = ("state", "banner_preview")
-    autocomplete_fields = ("allowed_group",)
+    readonly_fields = ("state", "banner_preview", "rewards_given")
+    autocomplete_fields = ("allowed_group", "event_pass")
     inlines = [
+        BattleSeasonRewardInline,
         BattleSeasonPageInline,
         BattleSeasonSpecialBonusInline,
         BattleSeasonGroupBonusInline,
@@ -378,7 +395,26 @@ class BattleSeasonAdmin(admin.ModelAdmin):
                 "fields": ["allowed_group"],
             },
         ),
+        (
+            "Rewards",
+            {
+                "description": "Given by the bot by itself, a couple of minutes after the season ends, to the "
+                "top of <b>/battle leaderboard</b> as it stands then. Blacklisted players hold no place in it. "
+                "They are given <b>once</b>: set every line before the end. A season that is already over and "
+                "has given nothing yet pays as soon as a line is saved on it, so save all the lines together. "
+                "A season switched off gives nothing. Crew war points go to players who are in a crew while a "
+                "crew war is running, and are skipped otherwise.",
+                "fields": ["event_pass", "rewards_channel_id", "rewards_given"],
+            },
+        ),
     ]
+
+    @admin.display(description="Rewards given")
+    def rewards_given(self, obj: BattleSeason | None) -> str:
+        if obj is None or obj.rewards_given_at is None:
+            return "Not yet."
+        count = BattleSeasonPayout.objects.filter(reward__season=obj).count()
+        return f"On {timezone.localtime(obj.rewards_given_at):%Y-%m-%d %H:%M}, {count} in all."
 
     @admin.display(description="Right now")
     def state(self, obj: BattleSeason | None) -> str:
@@ -433,6 +469,39 @@ class EquipAffinityAdmin(admin.ModelAdmin):
         if obj.character_id:
             return "3 · a kind they master"
         return "1 · default of a kind"
+
+
+@admin.register(EquipPassive)
+class EquipPassiveAdmin(admin.ModelAdmin):
+    """
+    What an item does by itself in a fight, on top of its stats. A change counts from the next hit, battles
+    being played included.
+    """
+
+    autocomplete_fields = ("item", "character")
+    fieldsets = [
+        (
+            None,
+            {
+                "description": "<b>Recover</b> gives back a share of the damage each hit deals to whoever holds "
+                "the item; the opponent loses nothing. <b>Suppress</b> gives each hit of whoever holds it a "
+                "chance to shut off what the opponent wears for some turns; it is not rolled again while the "
+                "opponent is suppressed. A line with a character is used for them in place of the line about "
+                "anybody. What the item makes its holder resist, or take more of, is in <b>Equip "
+                "resistances</b>: the Phoenix's half damage from weapons is a line there.",
+                "fields": ["item", "character", "effect", "percent", "turns", "slots", "note"],
+            },
+        )
+    ]
+    list_display = ("item", "who", "effect", "percent", "turns", "slots", "note")
+    list_editable = ("percent", "turns", "slots")
+    list_filter = ("effect",)
+    list_select_related = ("item", "character")
+    search_fields = ("item__country", "character__country", "note")
+
+    @admin.display(description="Held by", ordering="character__country")
+    def who(self, obj: EquipPassive) -> str:
+        return obj.character.country if obj.character_id else "Anybody"  # pyright: ignore[reportOptionalMemberAccess]
 
 
 @admin.register(EquipResistance)

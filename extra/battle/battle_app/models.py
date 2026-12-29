@@ -556,8 +556,25 @@ class BattleSeason(models.Model):
         "cast alone. Weapons and devil fruits are not concerned.",
     )
     allowed_group_id: int | None
+    event_pass = models.ForeignKey(
+        "eventpass_app.EventPass",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Only needed when a reward pays pass currency: the pass whose currency it is.",
+    )
+    event_pass_id: int | None
+    rewards_channel_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="results channel id",
+        help_text="The channel the final ranking and its rewards are posted in. Empty: they are given without a word.",
+    )
+    rewards_given_at = models.DateTimeField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True, editable=False)
 
+    rewards: "models.QuerySet[BattleSeasonReward]"
     pages: "models.QuerySet[BattleSeasonPage]"
     special_bonuses: "models.QuerySet[BattleSeasonSpecialBonus]"
     group_bonuses: "models.QuerySet[BattleSeasonGroupBonus]"
@@ -582,6 +599,12 @@ class BattleSeason(models.Model):
         """The seasons that could be running at that moment, the one that actually is coming first."""
         at = at or timezone.now()
         return cls.objects.filter(enabled=True, starts_at__lte=at, ends_at__gt=at).order_by("-starts_at", "-pk")  # pyright: ignore[reportReturnType]
+
+    @classmethod
+    def upcoming(cls, at=None) -> "models.QuerySet[BattleSeason]":
+        """The seasons switched on that have not started yet, the next one first."""
+        at = at or timezone.now()
+        return cls.objects.filter(enabled=True, starts_at__gt=at).order_by("starts_at", "pk")  # pyright: ignore[reportReturnType]
 
     @classmethod
     def running(cls, at=None) -> "BattleSeason | None":
@@ -1003,6 +1026,125 @@ class BattleSeasonMatchup(models.Model):
         ]
 
 
+class BattleSeasonReward(models.Model):
+    """
+    What some places of a season's final ranking are given when it ends. Everything filled on a line is
+    given, to each player of its places. A season with no line gives nothing.
+    """
+
+    season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="rewards")
+    season_id: int
+    first_place = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)], verbose_name="from place", help_text="1 is the top player."
+    )
+    last_place = models.PositiveIntegerField(
+        default=1,
+        validators=[MinValueValidator(1)],
+        verbose_name="to place",
+        help_text="The same number for one place alone. 4 to 10 pays seven players.",
+    )
+    berries = models.PositiveBigIntegerField(default=0)
+    pass_currency = models.PositiveIntegerField(default=0, help_text="Of the pass named on the season.")
+    war_points = models.PositiveIntegerField(
+        default=0,
+        verbose_name="crew war points",
+        help_text="Given if a crew war is running and the player is in a crew when the season ends.",
+    )
+    ball = models.ForeignKey(
+        Ball,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        verbose_name="card",
+        help_text="A card of this treasure, created for the player.",
+    )
+    ball_id: int | None
+    special = models.ForeignKey(
+        Special,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The special that card wears. Empty for a plain one.",
+    )
+    special_id: int | None
+    amount = models.PositiveSmallIntegerField(
+        default=1, validators=[MinValueValidator(1)], verbose_name="copies", help_text="How many of that card."
+    )
+
+    class Meta:
+        managed = True
+        db_table = "battleseasonreward"
+        verbose_name = "season reward"
+        ordering = ["first_place", "last_place", "pk"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(first_place__gte=1) & Q(first_place__lte=F("last_place")), name="battleseasonreward_places"
+            )
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.first_place and self.last_place and self.first_place > self.last_place:
+            raise ValidationError({"last_place": "The last place comes after the first one: 4 to 10, not 10 to 4."})
+        if self.special_id and not self.ball_id:
+            raise ValidationError({"special": "A special needs the card that wears it."})
+
+    @property
+    def places(self) -> str:
+        if self.first_place == self.last_place:
+            return f"Place {self.first_place}"
+        return f"Places {self.first_place} to {self.last_place}"
+
+    def __str__(self) -> str:
+        return f"{self.places} of {self.season}"
+
+
+class BattleSeasonPayout(models.Model):
+    """
+    A reward line handed to a player at the end of a season. It exists so that nothing is ever given twice:
+    neither a line twice to a player, nor a place of a line to two players.
+    """
+
+    reward = models.ForeignKey(BattleSeasonReward, on_delete=models.CASCADE, related_name="payouts")
+    player = models.ForeignKey(Player, on_delete=models.CASCADE, related_name="+")
+    place = models.PositiveIntegerField()
+    summary = models.CharField(max_length=256, blank=True)
+    paid_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = True
+        db_table = "battleseasonpayout"
+        constraints = [
+            models.UniqueConstraint(fields=("reward", "player"), name="battleseasonpayout_player_once"),
+            models.UniqueConstraint(fields=("reward", "place"), name="battleseasonpayout_place_once"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.reward} to {self.player}"
+
+
+class BattleSeasonCountdown(models.Model):
+    """
+    A countdown to a season posted in a channel. Kept here so that the bot goes on moving it after a
+    restart. One per channel: a new one takes the place of the old.
+    """
+
+    season = models.ForeignKey(BattleSeason, on_delete=models.CASCADE, related_name="+")
+    season_id: int
+    channel_id = models.BigIntegerField(unique=True)
+    message_id = models.BigIntegerField()
+    posted_at = models.DateTimeField()
+
+    class Meta:
+        managed = True
+        db_table = "battleseasoncountdown"
+
+    def __str__(self) -> str:
+        return f"Countdown to {self.season} in {self.channel_id}"
+
+
 # the groups a treasure's part in a battle is read from when the settings name none
 ROLE_GROUP_NAMES = {"character": "Characters", "weapon": "Weapons", "fruit": "Devil fruits"}
 
@@ -1319,6 +1461,73 @@ class EquipResistance(models.Model):
                 condition=Q(multiplier__gte=0.05) & Q(multiplier__lte=5), name="battleequipresistance_multiplier_bounds"
             ),
         ]
+
+
+class EquipPassiveEffect(models.TextChoices):
+    RECOVER = "recover", "Recovers a % of the damage each hit deals to whoever holds it"
+    SUPPRESS = "suppress", "Has a % chance to suppress the opponent with each hit that lands"
+
+
+class EquipPassive(models.Model):
+    """
+    What an item does by itself in a fight, on top of its stats, for as long as its holder has the use of it:
+    the Phoenix closes a part of every wound, the Yami Yami may shut off the fruit of whoever it strikes.
+
+    A line naming a character wins over the line about anybody, for that character alone. Deleting the line
+    of an item takes the passive away.
+    """
+
+    item = models.ForeignKey(
+        Ball, on_delete=models.CASCADE, related_name="+", help_text="The weapon or devil fruit that has the passive."
+    )
+    item_id: int
+    character = models.ForeignKey(
+        Ball,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="Leave empty for whoever holds the item. With a character, this line is used for them "
+        "in place of that one: Marco recovers twice what anybody else does.",
+    )
+    character_id: int | None
+    effect = models.CharField(max_length=16, choices=EquipPassiveEffect.choices)
+    get_effect_display: Callable[[], str]
+    percent = models.FloatField(
+        default=10,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        verbose_name="percent",
+        help_text="Recover: the share of the damage taken that is given back, 10 gives 240 back out of 2400. "
+        "Suppress: the chance of each hit that lands, 25 for one in four. 0 does nothing.",
+    )
+    turns = models.PositiveSmallIntegerField(
+        default=2, validators=[MinValueValidator(1)], help_text="Suppress only: for how many of the opponent's turns."
+    )
+    slots = models.CharField(
+        max_length=8,
+        choices=abilities.SLOT_CHOICES,
+        default="fruit",
+        verbose_name="shuts off",
+        help_text="Suppress only: what the opponent loses the use of.",
+    )
+    note = models.CharField(max_length=200, blank=True, default="", help_text="Why, for whoever reads this next.")
+
+    class Meta:
+        managed = True
+        db_table = "battleequippassive"
+        verbose_name = "equip passive"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["item", "effect", "character"], name="battleequippassive_once", nulls_distinct=False
+            ),
+            models.CheckConstraint(
+                condition=Q(percent__gte=0) & Q(percent__lte=100), name="battleequippassive_percent_bounds"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        who = self.character.country if self.character_id and self.character else "Anybody"
+        return f"{who} holding {self.item.country}: {self.effect} {self.percent:g}%"
 
 
 class BattleRecord(models.Model):

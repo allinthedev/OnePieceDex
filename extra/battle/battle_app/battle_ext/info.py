@@ -10,6 +10,7 @@ to the engine or to the equipment rules, it has to be added here too.
 from typing import TYPE_CHECKING
 
 import discord
+from asgiref.sync import sync_to_async
 from discord import app_commands
 from discord.ext import commands
 from discord.ui import Container, MediaGallery, Separator, TextDisplay
@@ -29,12 +30,15 @@ from ..models import (
     BattleSeasonDodge,
     BattleSeasonGroupBonus,
     BattleSeasonMatchup,
+    BattleSeasonReward,
     BattleSeasonSpecialBonus,
     BattleSeasonSynergy,
     BattleSettings,
     BattleSpecialBonus,
     Buff,
     EquipAffinity,
+    EquipPassive,
+    EquipPassiveEffect,
     EquipResistance,
     GroupMatchup,
     Matchup,
@@ -44,7 +48,8 @@ from ..models import (
 )
 from .arguments import MAX_CHOICES, MAX_LABEL, cached_settings
 from .engine import DEFAULT_TIER_BOUNDS, tier_of
-from .loadout import ROLE_CHARACTER
+from .loadout import ROLE_CHARACTER, PassiveRule, passive_of
+from .prizes import reward_text
 
 if TYPE_CHECKING:
     from ballsdex.core.bot import BallsDexBot
@@ -327,6 +332,36 @@ async def _resistance_lines(ball: Ball, battle_settings: BattleSettings) -> list
     return lines
 
 
+async def _passive_lines(ball: Ball, battle_settings: BattleSettings) -> list[str]:
+    """What the items this character is meant to wear, or has a line of its own for, do by themselves."""
+    own_items = EquipAffinity.objects.filter(
+        character_id=ball.pk, item__isnull=False, percent__gte=battle_settings.default_equip_percent
+    ).values_list("item_id", flat=True)
+    rows = [
+        row
+        async for row in EquipPassive.objects.filter(
+            Q(character_id=ball.pk) | Q(character__isnull=True, item_id__in=[pk async for pk in own_items])
+        )
+        .select_related("item")
+        .order_by("item__country", "pk")
+    ]
+    rules = [PassiveRule(row.effect, row.item_id, row.percent, row.character_id, pk=row.pk) for row in rows]
+    lines = []
+    for row in rows:
+        used = passive_of(rules, row.effect, ball.pk, [row.item_id])
+        if used is None or used.pk != row.pk:
+            continue
+        if row.effect == EquipPassiveEffect.RECOVER:
+            does = f"recovers **{number(row.percent)}%** of the damage each hit deals to it"
+        else:
+            does = (
+                f"each hit it lands has a **{number(row.percent)}%** chance to shut off the opponent's "
+                f"{abilities.slots_text(row.slots)} for {abilities.span(row.turns)}"
+            )
+        lines.append(f"- Holding **{row.item.country}**: {does}")
+    return lines
+
+
 RESISTANCE_SIDES = (
     "equipped_item",
     "equipped_group",
@@ -562,7 +597,7 @@ async def character_embed(bot: "BallsDexBot", ball: Ball, battle_settings: Battl
         inline=False,
     )
     embed.add_field(name="Equipment", value=await _equipment_field(ball, battle_settings), inline=False)
-    resistances = await _resistance_lines(ball, battle_settings)
+    resistances = await _passive_lines(ball, battle_settings) + await _resistance_lines(ball, battle_settings)
     if resistances:
         embed.add_field(name="What its equipment changes", value=clip(resistances), inline=False)
     embed.add_field(name="Matchups", value=await _matchup_field(ball), inline=False)
@@ -688,10 +723,22 @@ async def season_modifiers(season: BattleSeason, battle_settings: BattleSettings
     return clip("\n\n".join(blocks).split("\n"), PAGE_LIMIT - len(closing)) + "\n" + closing
 
 
+async def season_prizes(bot: "BallsDexBot", season: BattleSeason) -> str:
+    """What the top of the season's leaderboard is given at its end. Empty when nothing is."""
+    event_pass = await sync_to_async(lambda: season.event_pass)()
+    currency = settings.currency_display_plural(bot)
+    rows = BattleSeasonReward.objects.filter(season=season).select_related("ball", "special")
+    lines = [f"- **{row.places}**: {told}" async for row in rows if (told := reward_text(row, event_pass, currency))]
+    if not lines:
+        return ""
+    closing = "-# Given when the season ends, to the top of `/battle leaderboard`."
+    return clip(lines, PAGE_LIMIT - len(closing)) + "\n" + closing
+
+
 async def season_view(
     bot: "BallsDexBot", season: BattleSeason, author_id: int, battle_settings: BattleSettings
 ) -> LayoutView:
-    """The season's card: its name, dates and banner, then its pages one at a time, the modifiers last."""
+    """The season's card: its name, dates and banner, then its pages, the modifiers and the rewards."""
     header = f"# {season.name}"
     if season.description:
         header += f"\n{season.description[:1000]}"
@@ -715,6 +762,8 @@ async def season_view(
         pages.append(items)
     changes = await season_modifiers(season, battle_settings)
     pages.append([TextDisplay(f"## What this season changes\n{changes}")])
+    if prizes := await season_prizes(bot, season):
+        pages.append([TextDisplay(f"## Season rewards\n{prizes}")])
 
     # the separator is the last thing every page keeps: the formatter clears whatever comes after it
     menu = Menu(bot, view, ListSource(pages), ItemFormatter(container, len(container.children) - 1))

@@ -143,6 +143,10 @@ has not started, and forfeits one that has.
   Hancock can hardly bring herself to strike Luffy.
 - **What they hold** — equipment changes what hurts you. Whoever holds the Gomu Gomu shrugs off lightning
   and blunt weapons. Fire loses to magma.
+- **What an item does by itself** — whoever holds the Phoenix recovers a part of the damage of every hit they
+  take, and Marco recovers twice as much. Each hit of whoever holds the Yami Yami may **suppress** the
+  opponent: their devil fruit is shut off for a couple of turns, its stats included. The price is that the
+  Yami Yami makes its holder take more damage.
 - **The special on the card** — some specials add attack and health in battle: a ✨ Shiny character is worth
   far more than a plain one. Only the character's own special counts, not the one of what it holds.
 - **The season** — while a battle season runs, it adds bonuses and matchups of its own. See below.
@@ -161,7 +165,7 @@ Any character of the dex, yours or not. It tells you what that character gets in
 - its **attack and health**, and the health it really enters a fight with;
 - what its **Capacity** does;
 - the **items that are its own**, the kinds it masters, and what it cannot really use, each with its percent;
-- what its equipment makes it **shrug off**;
+- what its equipment makes it **shrug off**, and what its items do by themselves;
 - its **matchups**: who it hits harder, who it holds back against, who has the edge on it;
 - what a **special** adds to a card of that character;
 - and whatever the **current season** changes for it.
@@ -191,7 +195,7 @@ the right hands.
 ```
 
 With no character, `/battle info` shows the season running now: its dates, its story page by page, and on
-the last page what it changes, in plain words. When no season is running it says so, and reminds you of the
+the last pages what it changes, in plain words, and what its best players win. When no season is running it says so, and reminds you of the
 rules that always apply.
 
 A battle belongs to the season running when the fight **begins** (both players ready), and keeps it to the
@@ -212,5 +216,6 @@ season under the decks.
 ```
 
 The top 10, with everybody's wins and losses. While a season runs you get the **season's** ranking: the
-battles finished between its two dates. `scope:All time` shows the ranking since the beginning, and is what
+battles finished between its two dates. When a season has rewards, they are given on their own a few minutes
+after it ends, to the top of that ranking. Blacklisted players are not ranked. `scope:All time` shows the ranking since the beginning, and is what
 you get anyway when no season is running.
