@@ -153,6 +153,8 @@ class SettingsAdmin(admin.ModelAdmin):
                     "currency_symbol",
                     "currency_symbol_before",
                     "currency_emoji_id",
+                    "battle_coin_name",
+                    "battle_coin_emoji",
                 ),
                 "classes": ("collapse",),
             },

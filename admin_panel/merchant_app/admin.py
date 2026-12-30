@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING
 
+from currency_app import battle_coins
 from django import forms
 from django.contrib import admin
 from django.db.models import Q
@@ -118,10 +119,11 @@ class MerchantItemAdmin(admin.ModelAdmin):
         (
             "What it costs",
             {
-                "description": "Fill the berry price OR the currency price, never both. To sell the same "
-                "thing both ways, make the item a second time: each copy then has its own stock and its own "
-                "limit per player.",
-                "fields": ["prize", "event_pass", "price_currency"],
+                "description": "Fill ONE price: berries, the currency of a pass, or battle coins. To sell the "
+                "same thing two ways, make the item a second time: each copy then has its own stock and its own "
+                "limit per player. An item in battle coins shows up in the global shop it is put in, and never "
+                "in the rotation.",
+                "fields": ["prize", "event_pass", "price_currency", "price_battle_coins"],
             },
         ),
         (
@@ -194,6 +196,8 @@ class MerchantItemAdmin(admin.ModelAdmin):
 
     @admin.display(description="In currency")
     def currency_price(self, obj: MerchantItem):
+        if obj.price_battle_coins:
+            return battle_coins.format_coins(obj.price_battle_coins)
         if not obj.price_currency:
             return "-"
         event_pass = obj.event_pass

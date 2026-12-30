@@ -325,3 +325,57 @@ class ItemBall(models.Model):
     class Meta:
         managed = True
         db_table = "itemball"
+
+
+class BattleWallet(models.Model):
+    """
+    The battle coins a player holds, one wallet per player. They outlive the season that gave them.
+
+    Written by `currency_app.battle_coins` alone, which records every movement next to the balance.
+    """
+
+    player = models.OneToOneField(Player, on_delete=models.CASCADE, related_name="battle_wallet")
+    player_id: int
+    balance = models.PositiveBigIntegerField(default=0, help_text="What is left to spend.")
+    earned = models.PositiveBigIntegerField(default=0, help_text="Everything the seasons ever gave, spending included.")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    entries: models.QuerySet["BattleWalletEntry"]
+
+    class Meta:
+        managed = True
+        db_table = "battlewallet"
+
+    def __str__(self) -> str:
+        return f"{self.balance} for {self.player_id}"
+
+
+class BattleWalletEntry(models.Model):
+    """One movement of a battle wallet, written in the same transaction as the balance it moves."""
+
+    get_reason_display: Callable[[], str]
+
+    class Reason(models.TextChoices):
+        SEASON = "season", "Season reward"
+        SHOP = "shop", "Spent in the shop"
+        REFUND = "refund", "Refunded"
+        ADMIN = "admin", "Set by an admin"
+
+    DESCRIPTION_MAX_LENGTH = 128
+
+    wallet = models.ForeignKey(BattleWallet, on_delete=models.CASCADE, related_name="entries")
+    amount = models.BigIntegerField(help_text="Signed: positive credits the wallet, negative debits it.")
+    balance_after = models.PositiveBigIntegerField(help_text="The balance once this movement was applied.")
+    reason = models.CharField(max_length=16, choices=Reason.choices, default=Reason.ADMIN)
+    description = models.CharField(max_length=DESCRIPTION_MAX_LENGTH, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True, editable=False)
+
+    class Meta:
+        managed = True
+        db_table = "battlewalletentry"
+        verbose_name_plural = "battle wallet entries"
+        ordering = ("-created_at", "-pk")
+        indexes = [models.Index(fields=("wallet", "-created_at"), name="battlewalletentry_wallet_idx")]
+
+    def __str__(self) -> str:
+        return f"{self.amount:+} ({self.reason})"

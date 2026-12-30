@@ -1,10 +1,12 @@
 """
 What a reward line gives, whether a tournament or a season pays it. Both kinds of line have the same prizes:
-berries, pass currency, crew war points and a card.
+berries, pass currency, crew war points and a card. A season also pays battle coins, and is alone in that.
 """
 
 import logging
 import random
+
+from currency_app import battle_coins
 
 from bd_models.models import BallInstance
 from settings.models import settings
@@ -24,6 +26,8 @@ def reward_text(reward: Reward, event_pass, currency: str, war_points: int | Non
     parts = []
     if reward.berries:
         parts.append(f"{reward.berries:,} {currency}")
+    if isinstance(reward, BattleSeasonReward) and reward.battle_coins:
+        parts.append(battle_coins.format_coins(reward.battle_coins))
     if reward.pass_currency:
         if event_pass is not None:
             from eventpass_app import wallet
@@ -43,11 +47,11 @@ def reward_text(reward: Reward, event_pass, currency: str, war_points: int | Non
 
 def hand_over(reward: Reward, player_id: int, event_pass_id: int | None, label: str) -> None:
     """
-    Give a player the berries, the pass currency and the cards of a line. Called in the transaction that
+    Give a player the currencies and the cards of a line. Called in the transaction that
     writes the payout. The crew war points are the caller's: they go through the war's own ledger.
     """
     from currency_app.ledger import adjust_money
-    from currency_app.models import BerryTransaction
+    from currency_app.models import BattleWalletEntry, BerryTransaction
     from eventpass_app import wallet
     from eventpass_app.models import PassWalletEntry
 
@@ -58,6 +62,8 @@ def hand_over(reward: Reward, player_id: int, event_pass_id: int | None, label: 
             reason=BerryTransaction.Reason.BATTLE_PAYOUT,
             description=label[: BerryTransaction.DESCRIPTION_MAX_LENGTH],
         )
+    if isinstance(reward, BattleSeasonReward) and reward.battle_coins:
+        battle_coins.adjust(player_id, reward.battle_coins, reason=BattleWalletEntry.Reason.SEASON, description=label)
     if reward.pass_currency:
         if event_pass_id is None:
             log.warning("%s pays a pass currency and names no pass: that part is not paid", label)

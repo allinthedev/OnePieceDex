@@ -229,6 +229,13 @@ class MerchantItem(models.Model):
         help_text="What it costs in the event pass's own currency, like Snowflakes. Fill this one OR the "
         "berry price, never both: to sell the same thing both ways, make the item twice.",
     )
+    price_battle_coins = models.PositiveBigIntegerField(
+        null=True,
+        blank=True,
+        verbose_name="price in battle coins",
+        help_text="What it costs in the coins won in the battle seasons. Fill one price only, of the three. Sold "
+        "in global shops only: the rotation leaves it out.",
+    )
     stock = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -321,6 +328,18 @@ class MerchantItem(models.Model):
         return bool(self.price_currency and self.event_pass_id)
 
     @property
+    def paid_in_battle_coins(self) -> bool:
+        """Whether this item is paid with the coins of the battle seasons."""
+        return bool(self.price_battle_coins)
+
+    @property
+    def asked_price(self) -> int | None:
+        """Its price before any discount, in whichever currency it is paid in."""
+        if self.paid_in_battle_coins:
+            return self.price_battle_coins
+        return self.price_currency if self.paid_in_currency else self.prize
+
+    @property
     def cached_special(self) -> "Special | None":
         return specials.get(self.special_id) or self.special if self.special_id else None
 
@@ -363,7 +382,7 @@ class MerchantItem(models.Model):
         """
         Keep an item coherent: what it sells matches its kind, and it has exactly one price.
 
-        Two prices would mean asking the player which to pay with, which is a menu nobody asked for. Selling
+        Several prices would mean asking the player which to pay with, which is a menu nobody asked for. Selling
         the same boost both ways is done by making the item twice, which also lets the two have their own
         stock and their own limits.
         """
@@ -416,6 +435,11 @@ class MerchantItem(models.Model):
             errors["price_currency"] = (
                 "Give it a price in berries or in a pass's currency, not both. To sell it both ways, make "
                 "the item a second time."
+            )
+        if self.price_battle_coins and (self.prize or self.price_currency):
+            errors["price_battle_coins"] = (
+                "Give it one price: battle coins, berries or a pass's currency. To sell it both ways, make the "
+                "item a second time."
             )
         if self.price_currency and self.event_pass_id is None:
             errors["event_pass"] = "A price in a currency needs the pass whose wallet it comes out of."

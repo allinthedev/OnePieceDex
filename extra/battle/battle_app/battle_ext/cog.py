@@ -6,6 +6,8 @@ from datetime import timedelta
 from typing import TYPE_CHECKING, AsyncIterator, Optional
 
 import discord
+from currency_app import battle_coins
+from currency_app.models import BattleWallet, BattleWalletEntry
 from discord import app_commands
 from discord.ext import commands
 from discord.ui import Container, Section, Separator, TextDisplay, Thumbnail
@@ -99,6 +101,8 @@ MAX_DECK_SIZE = 10
 # what a click is told when its battle is finished or was called off
 BATTLE_OVER = "This battle is over."
 # the two rankings /battle leaderboard can show
+# the movements /battle coins lists: an embed field holds 1024 characters
+COIN_MOVEMENTS = 6
 LEADERBOARD_SEASON = "season"
 LEADERBOARD_ALL_TIME = "all"
 ITEM_ACTION_FOR_EFFECT = {
@@ -2306,6 +2310,33 @@ class Battle(commands.GroupCog):
         ]
         # Discord takes 25 at most
         return [choice for choice in choices if current.lower() in choice.name.lower()][:25]
+
+    # -- Coins ------------------------------------------------------------------------------
+
+    @app_commands.command()
+    async def coins(self, interaction: discord.Interaction["BallsDexBot"]):
+        """
+        What you hold of the coins won in the battle seasons, and your last movements.
+        """
+        await interaction.response.defer(thinking=True, ephemeral=True)
+        mine = {"player__discord_id": interaction.user.id}
+        wallet = await BattleWallet.objects.filter(**mine).afirst()
+        embed = discord.Embed(
+            title=f"{settings.battle_coin_emoji} {battle_coins.coin_name(2)}".strip(),
+            colour=settings.embed_colour,
+            description=f"You hold **{battle_coins.format_coins(wallet.balance if wallet else 0)}**.\n"
+            "-# Won with the rewards of a battle season, listed in `/battle info` while one runs. Spent on the "
+            "items priced in them, in `/merchant global shop`.",
+        )
+        rows = BattleWalletEntry.objects.filter(wallet=wallet).order_by("-created_at", "-pk")[:COIN_MOVEMENTS]
+        lines = [
+            f"{discord.utils.format_dt(row.created_at, 'd')} **{row.amount:+,}** "
+            f"{discord.utils.escape_markdown(row.description or row.get_reason_display())}"
+            async for row in rows
+        ]
+        if lines:
+            embed.add_field(name="Last movements", value="\n".join(lines)[:1024], inline=False)
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
     # -- Info -------------------------------------------------------------------------------
 

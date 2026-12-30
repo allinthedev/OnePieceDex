@@ -4,7 +4,16 @@ from django.urls import reverse
 from django.utils.html import format_html
 
 from . import pack_value
-from .models import BerryTransaction, CurrencySettings, DailyBonusRole, DailyBonusServer, Item, ItemBall
+from .models import (
+    BattleWallet,
+    BattleWalletEntry,
+    BerryTransaction,
+    CurrencySettings,
+    DailyBonusRole,
+    DailyBonusServer,
+    Item,
+    ItemBall,
+)
 
 
 @admin.register(Item)
@@ -255,3 +264,38 @@ class BerryTransactionAdmin(admin.ModelAdmin):
                 self.message_user(
                     request, f"{player}: {len(rows)} movement(s), history is consistent.", level=messages.SUCCESS
                 )
+
+
+@admin.register(BattleWallet)
+class BattleWalletAdmin(admin.ModelAdmin):
+    """What each player holds of the battle coins. Read-only: `battlecoins` in Discord moves them and says why."""
+
+    list_display = ("player", "balance", "earned", "updated_at")
+    search_fields = ("player__discord_id",)
+    ordering = ("-balance",)
+    list_select_related = ("player",)
+    readonly_fields = ("player", "balance", "earned", "updated_at")
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+
+@admin.register(BattleWalletEntry)
+class BattleWalletEntryAdmin(admin.ModelAdmin):
+    """Every movement of the battle coins, written by the bot and never here."""
+
+    list_display = ("created_at", "player", "amount", "balance_after", "reason", "description")
+    list_filter = ("reason", "created_at")
+    search_fields = ("wallet__player__discord_id", "description")
+    list_select_related = ("wallet__player",)
+    date_hierarchy = "created_at"
+
+    @admin.display(description="Player", ordering="wallet__player__discord_id")
+    def player(self, obj: BattleWalletEntry):
+        return obj.wallet.player
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False
+
+    def has_change_permission(self, request: HttpRequest, obj: BattleWalletEntry | None = None) -> bool:
+        return False

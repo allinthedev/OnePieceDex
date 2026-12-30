@@ -330,7 +330,17 @@ class BattleSeasonRewardInline(admin.TabularInline):
     model = BattleSeasonReward
     extra = 0
     autocomplete_fields = ("ball", "special")
-    fields = ("first_place", "last_place", "berries", "pass_currency", "war_points", "ball", "special", "amount")
+    fields = (
+        "first_place",
+        "last_place",
+        "berries",
+        "battle_coins",
+        "pass_currency",
+        "war_points",
+        "ball",
+        "special",
+        "amount",
+    )
     verbose_name = "reward"
     verbose_name_plural = (
         "Rewards: what the top of the season's leaderboard is given when it ends, one line per range of "
@@ -403,7 +413,8 @@ class BattleSeasonAdmin(admin.ModelAdmin):
                 "They are given <b>once</b>: set every line before the end. A season that is already over and "
                 "has given nothing yet pays as soon as a line is saved on it, so save all the lines together. "
                 "A season switched off gives nothing. Crew war points go to players who are in a crew while a "
-                "crew war is running, and are skipped otherwise.",
+                "crew war is running, and are skipped otherwise. Battle coins are spent on the merchant items "
+                "priced in them.",
                 "fields": ["event_pass", "rewards_channel_id", "rewards_given"],
             },
         ),
