@@ -552,11 +552,11 @@ def _describe_santa_open(quest: Quest) -> str:
 
 
 def _describe_sleigh_give(quest: Quest) -> str:
-    return f"Put {_treasures(quest, quest.target)} in the sleigh."
+    return f"Put {_treasures(quest, quest.target)} in the gift box."
 
 
 def _describe_sleigh_full(quest: Quest) -> str:
-    return "Be one of the players who filled the sleigh."
+    return "Be one of the players who filled the gift box."
 
 
 def _describe_crew_join(quest: Quest) -> str:
@@ -1179,7 +1179,7 @@ TYPES: dict[str, TypeDefinition] = {
             frozenset({Event.SLEIGH_GIVE}),
             TREASURE_FILTERS,
             "Number of treasures given",
-            "Counts the treasures the player puts in the sleigh. The rarity filters are how a sleigh quest asks "
+            "Counts the treasures the player puts in the gift box. The rarity filters are how such a quest asks "
             "for something better than the cheapest card in the collection.",
             _describe_sleigh_give,
         ),
@@ -1188,7 +1188,7 @@ TYPES: dict[str, TypeDefinition] = {
             frozenset({Event.SLEIGH_FULL}),
             (),
             "Leave at 1",
-            "Completed for everybody who put something in, the day the sleigh fills up. The one collective goal "
+            "Completed for everybody who put something in, the day the gift box fills up. The one collective goal "
             "in the bot: it is not about what the player did but about what the server managed together.",
             _describe_sleigh_full,
             filters_instances=False,

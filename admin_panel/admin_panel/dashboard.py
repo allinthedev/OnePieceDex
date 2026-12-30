@@ -491,7 +491,7 @@ def events(now: datetime) -> dict[str, Any]:
     def sleighs(Sleigh: Any) -> None:
         for sleigh in Sleigh.objects.filter(enabled=True):
             add(
-                "Sleigh",
+                "Gift box",
                 sleigh.name,
                 admin_url("sleigh_app_sleigh_change", sleigh.pk),
                 sleigh.opens_at,

@@ -1,5 +1,5 @@
 """
-The staff pages of the sleigh: the sleigh itself, every gift in it, and the waves that empty it.
+The staff pages of the gift boxes: the box itself, every gift in it, and the waves that empty it.
 """
 
 from typing import TYPE_CHECKING
@@ -24,13 +24,20 @@ class SleighAdmin(admin.ModelAdmin):
     autocomplete_fields = ("special",)
     readonly_fields = ("state", "inside", "created_at")
     fieldsets = [
-        (None, {"fields": ["name", "emoji", "description", "enabled", "special", "state", "inside"]}),
+        (None, {"fields": ["enabled", "special", "state", "inside"]}),
+        (
+            "Its name",
+            {
+                "fields": ["name", "emoji", "gift_name", "gift_plural_name", "description"],
+                "description": "Every message of /giftbox uses these. The command itself keeps its name.",
+            },
+        ),
         (
             "When",
             {
                 "fields": ["opens_at", "closes_at", "per_day", "goal"],
                 "description": "Times are UTC, and a player's daily allowance turns over at midnight UTC. The "
-                "goal is only the bar players see — the sleigh keeps taking gifts past it.",
+                "goal is only the bar players see — the box keeps taking gifts past it.",
             },
         ),
         (
@@ -144,7 +151,7 @@ class SleighWaveAdmin(admin.ModelAdmin):
             count += SleighWave.objects.filter(pk=wave.pk).update(sent=wave.cards)
         self.message_user(
             request,
-            f"{count} stopped. Their cards stay in the sleigh for you to hand out.",
+            f"{count} stopped. Their cards stay in the box for you to hand out.",
             messages.SUCCESS if count else messages.WARNING,
         )
 

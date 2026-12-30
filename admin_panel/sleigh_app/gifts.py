@@ -1,8 +1,8 @@
 """
-Putting a card in the sleigh, and getting cards back out of it.
+Putting a card in a gift box, and getting cards back out of it.
 
 A gift is irreversible, so everything that could refuse it is checked before the card is touched, and the whole
-move — the giver's card consumed, the sleigh's card written — happens in one transaction. The crew points are
+move — the giver's card consumed, the box's card written — happens in one transaction. The crew points are
 written afterwards, into the war's own ledger: a war that is not running simply scores nothing, which must never
 be a reason the gift itself falls over.
 """
@@ -69,7 +69,7 @@ def _put_in(sleigh_id: int, player_id: int, instance_pk: int) -> tuple[SleighCar
         # gift that reaches the goal, however many land together
         sleigh = Sleigh.objects.select_for_update(of=("self",)).select_related("special").filter(pk=sleigh_id).first()
         if sleigh is None or not sleigh.is_open(now):
-            raise Refused("The sleigh is closed.")
+            raise Refused(f"**{sleigh.name}** is closed." if sleigh else "This one is gone.")
 
         instance = (
             BallInstance.objects.select_for_update()
@@ -81,14 +81,13 @@ def _put_in(sleigh_id: int, player_id: int, instance_pk: int) -> tuple[SleighCar
             raise Refused("That card is not yours, or it is already gone.")
         if instance.special_id is not None:
             raise Refused(
-                "A card that already carries a special cannot go in the sleigh. A framed one can — the frame "
-                "comes along with it."
+                "A card that already carries a special cannot go in. A framed one can — the frame comes along with it."
             )
         if not instance.tradeable or not instance.ball.tradeable:
             raise Refused("That card cannot be given away.")
         if instance.favorite:
             raise Refused(
-                "That one is one of your favourites. Unfavourite it first: a card in the sleigh never comes back."
+                "That one is one of your favourites. Unfavourite it first: a card you put in never comes back."
             )
         if instance.locked and instance.locked > now - TRADE_LOCK:
             raise Refused("That card is locked in a trade right now.")
@@ -97,7 +96,7 @@ def _put_in(sleigh_id: int, player_id: int, instance_pk: int) -> tuple[SleighCar
         if today >= sleigh.per_day:
             word = "card" if sleigh.per_day == 1 else "cards"
             raise Refused(
-                f"You have already put your {word} in today. The sleigh takes {sleigh.per_day} a day, and the "
+                f"You have already put your {word} in today. **{sleigh.name}** takes {sleigh.per_day} a day, and the "
                 f"day turns over at midnight UTC."
             )
 
@@ -149,7 +148,7 @@ async def give(sleigh_id: int, player_id: int, instance_pk: int) -> Given:
             player_id,
             card.crew_id,
             worth,
-            note=f"Sleigh: {card.cached_ball.country}",
+            note=f"{sleigh.name}: {card.cached_ball.country}"[:128],
             source=CrewWarRule.Source.SLEIGH_GIFT,
         )
     except Exception:
@@ -204,7 +203,7 @@ def _hand_over(sleigh_id: int, count: int, to_player_id: int, server_id: int | N
     with transaction.atomic():
         sleigh = Sleigh.objects.select_related("special").filter(pk=sleigh_id).first()
         if sleigh is None:
-            raise Refused("That sleigh is gone.")
+            raise Refused("This one is gone.")
         inside = list(
             SleighCard.objects.select_for_update()
             .filter(sleigh_id=sleigh_id, released_at__isnull=True, claimed_by__isnull=True)

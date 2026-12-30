@@ -1,5 +1,5 @@
 """
-The /sleigh commands: put a card in, see how full it is, and — for staff — hand the gifts back out.
+The /giftbox commands: put a card in, see how full it is, and — for staff — hand the gifts back out.
 
 The waves that empty it are run by the loop in here: one spawn at a time, counted in the database, so a restart
 in the middle of a wave picks up where it left off instead of spawning the same gift twice.
@@ -37,6 +37,7 @@ log = logging.getLogger("sleigh")
 # also the pace of a wave: one card goes out per tick
 TICK_SECONDS = 10
 BAR_WIDTH = 20
+NOTHING_SET_UP = "There is no gift box right now."
 
 
 def bar(done: int, total: int) -> str:
@@ -65,10 +66,10 @@ async def current_sleigh() -> Sleigh | None:
     return found[0]
 
 
-class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
+class SleighCog(commands.GroupCog, name="Gift box", group_name="giftbox"):
     """Everyone's cards, in one pot."""
 
-    admin = app_commands.Group(name="admin", description="Staff commands for the sleigh.")
+    admin = app_commands.Group(name="admin", description="Staff commands for the gift box.")
 
     def __init__(self, bot: "BallsDexBot"):
         self.bot = bot
@@ -175,7 +176,8 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
         embed = discord.Embed(
             title=f"{wave.sleigh.label} — wave {wave.position}",
             colour=settings.embed_colour,
-            description=f"**{wave.cards}** gift(s) are going back out, one after another. First come, first caught.",
+            description=f"**{wave.sleigh.gifts(wave.cards)}** going back out, one after another. "
+            "First come, first caught.",
         )
         try:
             await channel.send(embed=embed)
@@ -189,12 +191,12 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
     @app_commands.command()
     async def view(self, interaction: discord.Interaction["BallsDexBot"]):
         """
-        How full the sleigh is, and what you have put in.
+        How full the gift box of the event is, and what you have put in.
         """
         await interaction.response.defer(thinking=True)
         sleigh = await current_sleigh()
         if sleigh is None:
-            await interaction.followup.send("No sleigh is set up.", ephemeral=True)
+            await interaction.followup.send(NOTHING_SET_UP, ephemeral=True)
             return
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         inside = await SleighCard.objects.filter(
@@ -208,9 +210,9 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
         if sleigh.goal:
             lines.append(f"`{bar(total, sleigh.goal)}` **{total}/{sleigh.goal}**")
             if total >= sleigh.goal:
-                lines.append("**The sleigh is full.** Everything in it still goes back out.")
+                lines.append(f"**{sleigh.name} is full.** Everything in it still goes back out.")
         else:
-            lines.append(f"**{total}** gift(s) given.")
+            lines.append(f"**{sleigh.gifts(total)}** given.")
         if sleigh.is_open():
             left = max(sleigh.per_day - today, 0)
             lines.append(
@@ -218,15 +220,15 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
                 if left
                 else "You have given everything you can today. The day turns over at midnight UTC."
             )
-            lines.append(f"-# Closes {format_dt(sleigh.closes_at, style='R')}. A gift never comes back.")
+            lines.append(f"-# Closes {format_dt(sleigh.closes_at, style='R')}. What you put in never comes back.")
         elif timezone.now() < sleigh.opens_at:
             lines.append(f"It opens {format_dt(sleigh.opens_at, style='R')}.")
         else:
             lines.append("It is closed. What is left goes back out as spawns.")
 
         embed = discord.Embed(title=sleigh.label, colour=settings.embed_colour, description="\n".join(lines))
-        embed.add_field(name="Still inside", value=f"{inside}")
-        embed.add_field(name="Your gifts", value=f"{mine}")
+        embed.add_field(name="Still inside", value=sleigh.gifts(inside))
+        embed.add_field(name="From you", value=sleigh.gifts(mine))
         if sleigh.cached_special:
             embed.add_field(name="They become", value=sleigh.cached_special.name)
         # the first wave that still has something to send
@@ -241,12 +243,12 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
     @app_commands.describe(card="The card you are giving. It will not come back.")
     async def give(self, interaction: discord.Interaction["BallsDexBot"], card: BallInstanceTransform):
         """
-        Put one of your cards in the sleigh. It becomes a Christmas card for whoever gets it.
+        Put one of your cards in the gift box. It comes back out in the special of the event.
         """
         await interaction.response.defer(thinking=True)
         sleigh = await current_sleigh()
         if sleigh is None:
-            await interaction.followup.send("No sleigh is set up.", ephemeral=True)
+            await interaction.followup.send(NOTHING_SET_UP, ephemeral=True)
             return
         player, _ = await Player.objects.aget_or_create(discord_id=interaction.user.id)
         try:
@@ -256,11 +258,13 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
             return
 
         ball = result.card.cached_ball
-        lines = [f"**{ball.country}** is in the sleigh. It will come out as a **{sleigh.special.name}** card."]
+        lines = [f"**{ball.country}** is in **{sleigh.name}**. It will come out as a **{sleigh.special.name}** card."]
         if result.points:
-            lines.append(f"**+{result.points}** points for {result.crew_label or 'your crew'} — rare gifts pay more.")
+            lines.append(
+                f"**+{result.points}** points for {result.crew_label or 'your crew'} — the rarer, the more it pays."
+            )
         elif result.card.crew_id is None:
-            lines.append("-# Join a crew and your gifts would score for it.")
+            lines.append("-# Join a crew and what you give would score for it.")
         else:
             lines.append("-# No crew war is running, so it scored nothing.")
         if sleigh.goal:
@@ -324,8 +328,8 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
         embed = discord.Embed(
             title=f"{sleigh.label} is full",
             colour=settings.embed_colour,
-            description=f"**{user}** put in the gift that filled it. Everything inside goes back out to the "
-            f"whole crew of this dex.",
+            description=f"**{user}** put in the {sleigh.gift_name} that filled it. Everything inside goes back out "
+            "to the whole crew of this dex.",
         )
         try:
             await announce_to_spawn_channels(self.bot, embed, scope=sleigh.announce_to)
@@ -335,12 +339,12 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
     @app_commands.command()
     async def top(self, interaction: discord.Interaction["BallsDexBot"]):
         """
-        Who has given the most.
+        Who has given the most to the gift box.
         """
         await interaction.response.defer(thinking=True)
         sleigh = await current_sleigh()
         if sleigh is None:
-            await interaction.followup.send("No sleigh is set up.", ephemeral=True)
+            await interaction.followup.send(NOTHING_SET_UP, ephemeral=True)
             return
         rows = [
             row
@@ -353,7 +357,7 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
             await interaction.followup.send("Nobody has given anything yet.")
             return
         lines = [
-            f"**{index}.** <@{row['given_by__discord_id']}> — {row['gifts']} gift(s), {row['points'] or 0} points"
+            f"**{index}.** <@{row['given_by__discord_id']}> — {sleigh.gifts(row['gifts'])}, {row['points'] or 0} points"
             for index, row in enumerate(rows, start=1)
         ]
         embed = discord.Embed(
@@ -372,7 +376,7 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
         count: app_commands.Range[int, 1, 20] = 1,
     ):
         """
-        Hand random gifts out of the sleigh to one player — a King of the Seas prize, a war reward.
+        Hand random gifts out of the box to one player — a King of the Seas prize, a war reward.
         """
         await interaction.response.defer(thinking=True, ephemeral=True)
         if not await is_staff(interaction):
@@ -380,7 +384,7 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
             return
         sleigh = await current_sleigh()
         if sleigh is None:
-            await interaction.followup.send("No sleigh is set up.")
+            await interaction.followup.send(NOTHING_SET_UP)
             return
         player, _ = await Player.objects.aget_or_create(discord_id=user.id)
         try:
@@ -389,13 +393,13 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
             await interaction.followup.send(str(error))
             return
         if not given:
-            await interaction.followup.send("The sleigh is empty.")
+            await interaction.followup.send(f"**{sleigh.name}** is empty.")
             return
         what = ", ".join(card.cached_ball.country for card in given)
         log.info(
             "%s handed %s sleigh gift(s) to %s: %s", interaction.user, len(given), user, what, extra={"webhook": True}
         )
-        await interaction.followup.send(f"Gave **{user}** {len(given)} gift(s): {what}")
+        await interaction.followup.send(f"Gave **{user}** {sleigh.gifts(len(given))}: {what}")
 
     @admin.command(name="spawn")
     @app_commands.describe(count="How many gifts to send out.", channel="Where. The usual spawn channel if left out.")
@@ -406,7 +410,7 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
         channel: discord.TextChannel | None = None,
     ):
         """
-        Send random gifts out of the sleigh as spawns, for anyone to catch.
+        Send random gifts out of the box as spawns, for anyone to catch.
         """
         await interaction.response.defer(thinking=True, ephemeral=True)
         if not await is_staff(interaction):
@@ -414,7 +418,7 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
             return
         sleigh = await current_sleigh()
         if sleigh is None:
-            await interaction.followup.send("No sleigh is set up.")
+            await interaction.followup.send(NOTHING_SET_UP)
             return
         spawner = self.bot.get_cog("CountryBallsSpawner")
         if spawner is None:
@@ -426,7 +430,7 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
             return
         taken = await release(sleigh.pk, count)
         if not taken:
-            await interaction.followup.send("The sleigh is empty.")
+            await interaction.followup.send(f"**{sleigh.name}** is empty.")
             return
         for card in taken:
             ball = spawner.countryball_cls(self.bot, card.cached_ball)  # pyright: ignore[reportAttributeAccessIssue]
@@ -445,4 +449,4 @@ class SleighCog(commands.GroupCog, name="Sleigh", group_name="sleigh"):
             what,
             extra={"webhook": True},
         )
-        await interaction.followup.send(f"Sent {len(taken)} gift(s) out in {where.mention}: {what}")
+        await interaction.followup.send(f"Sent {sleigh.gifts(len(taken))} out in {where.mention}: {what}")

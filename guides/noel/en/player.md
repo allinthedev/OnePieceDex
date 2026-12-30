@@ -149,19 +149,19 @@ window, it gets filled anyway. You will never know which is which, and neither w
 ## The crew sleigh
 
 ```
-/sleigh view
+/giftbox view
 ```
 
 How full it is, how much you have put in, and when the next wave goes out.
 
 ```
-/sleigh give card:<one of your cards>
+/giftbox give card:<one of your cards>
 ```
 
 Put a card in. **It is consumed** — it leaves your collection for good.
 
 ```
-/sleigh top
+/giftbox top
 ```
 
 Which crews have given the most.
@@ -276,7 +276,7 @@ collecting more than one.
 | `/shop boosts` | what is boosted right now |
 | `/advent view` · `open` · `catchup` | the calendar |
 | `/santa join` · `wish` · `wishlist` · `target` · `gift` · `pay` · `open` | Secret Santa |
-| `/sleigh view` · `give` · `top` | the crew sleigh |
+| `/giftbox view` · `give` · `top` | the crew sleigh |
 | `/merchant global shop` · `buy` | the Christmas shop: boosts, Christmas cards and random packs |
 | `/crew war` | the Winter War |
 | `/hunt` | the Stones of Drum |

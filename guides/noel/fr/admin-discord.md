@@ -140,14 +140,14 @@ a aucune punition à ne pas donner.
 ## Le traîneau
 
 ```
-/sleigh admin give user:<@joueur> count:3
+/giftbox admin give user:<@joueur> count:3
 ```
 
 Sort des cadeaux du traîneau au hasard et les donne à un joueur — pour un prix de guerre de crew,
 une récompense de King of the Seas. De 1 à 20.
 
 ```
-/sleigh admin spawn count:5 channel:#salon
+/giftbox admin spawn count:5 channel:#salon
 ```
 
 Renvoie des cadeaux du traîneau en spawns, à attraper par n'importe qui. Sans `channel`, ça part
@@ -216,4 +216,4 @@ Donne la carte en lui mettant la frame choisie.
 3. `/santa admin draw` — **l'étape manuelle**.
 4. Laisser la période d'emballage se dérouler ; le bot complète les colis manquants à la fin.
 5. L'ouverture s'annonce toute seule à la date prévue.
-6. Le traîneau se vide en vagues à partir de `Empty at`, ou à la main avec `/sleigh admin spawn`.
+6. Le traîneau se vide en vagues à partir de `Empty at`, ou à la main avec `/giftbox admin spawn`.

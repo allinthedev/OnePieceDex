@@ -356,7 +356,7 @@ class CrewWarRule(models.Model):
         MANUAL = "manual", "Awarded by an admin"
         # -- and the sleigh, which works out its own points from how rare the gift was, so no rule can
         # price it: the entry is written straight into the ledger with the source below
-        SLEIGH_GIFT = "sleigh_gift", "Put a treasure in the sleigh"
+        SLEIGH_GIFT = "sleigh_gift", "Put a treasure in the gift box"
 
     # the deeds a treasure passes through, where naming one is worth something: "caught Luffy"
     # reads as a deed, "bought Luffy from the merchant" does not
