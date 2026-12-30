@@ -12,6 +12,8 @@ import logging
 from typing import TYPE_CHECKING
 
 import discord
+from currency_app import battle_coins as coins
+from currency_app.models import BattleWalletEntry
 from discord import app_commands
 from discord.ext import commands, tasks
 from discord.utils import format_dt
@@ -219,6 +221,7 @@ class EventShopCog(commands.GroupCog, name="Event shop", group_name="shop"):
         user="Who to credit.",
         amount="How much. A negative number takes it back.",
         event_pass="The event, when more than one pass has a currency.",
+        battle_coins="True for the coins of the battle seasons, instead of an event's currency.",
     )
     async def admin_tokens(
         self,
@@ -226,9 +229,10 @@ class EventShopCog(commands.GroupCog, name="Event shop", group_name="shop"):
         user: discord.User,
         amount: app_commands.Range[int, -1_000_000_000, 1_000_000_000],
         event_pass: EventPassTransform | None = None,
+        battle_coins: bool = False,
     ):
         """
-        Give a player an event's currency, or take it back.
+        Give a player an event's currency or battle coins, or take it back.
         """
         await interaction.response.defer(thinking=True, ephemeral=True)
         if not await is_staff(interaction):
@@ -237,31 +241,42 @@ class EventShopCog(commands.GroupCog, name="Event shop", group_name="shop"):
         if not amount:
             await interaction.followup.send("That would move nothing.")
             return
-        event_pass, problem = await only_shop(event_pass)
-        if event_pass is None:
-            await interaction.followup.send(problem)
+        if battle_coins and event_pass is not None:
+            await interaction.followup.send("Choose one: `event_pass` or `battle_coins`, not both.")
             return
+        if not battle_coins:
+            # battle coins belong to no pass: they can be given with every event shop closed
+            event_pass, problem = await only_shop(event_pass)
+            if event_pass is None:
+                await interaction.followup.send(problem)
+                return
+
+        def shown(value: int) -> str:
+            return coins.format_coins(value) if event_pass is None else wallet.format_tokens(event_pass, value)
 
         player, _ = await Player.objects.aget_or_create(discord_id=user.id)
+        by = f"By {interaction.user}"
         try:
-            left = await wallet.aadjust(
-                player.pk,
-                event_pass.pk,
-                amount,
-                reason=PassWalletEntry.Reason.ADMIN,
-                description=f"By {interaction.user}"[: PassWalletEntry.DESCRIPTION_MAX_LENGTH],
-            )
-        except wallet.NotEnough as error:
+            if event_pass is None:
+                left = await coins.aadjust(player.pk, amount, reason=BattleWalletEntry.Reason.ADMIN, description=by)
+            else:
+                left = await wallet.aadjust(
+                    player.pk,
+                    event_pass.pk,
+                    amount,
+                    reason=PassWalletEntry.Reason.ADMIN,
+                    description=by[: PassWalletEntry.DESCRIPTION_MAX_LENGTH],
+                )
+        except (wallet.NotEnough, coins.NotEnough) as error:
             await interaction.followup.send(
-                f"{user.mention} only holds {wallet.format_tokens(event_pass, error.held)}."
+                f"{user.mention} only holds {shown(error.held)}.", allowed_mentions=discord.AllowedMentions.none()
             )
             return
 
-        moved = wallet.format_tokens(event_pass, abs(amount))
+        moved = shown(abs(amount))
         verb = "Gave" if amount > 0 else "Took back"
         await interaction.followup.send(
-            f"{verb} {moved} {'to' if amount > 0 else 'from'} {user.mention}. "
-            f"They now hold {wallet.format_tokens(event_pass, left)}.",
+            f"{verb} {moved} {'to' if amount > 0 else 'from'} {user.mention}. They now hold {shown(left)}.",
             allowed_mentions=discord.AllowedMentions.none(),
         )
         log.info(
@@ -271,7 +286,7 @@ class EventShopCog(commands.GroupCog, name="Event shop", group_name="shop"):
             moved,
             "to" if amount > 0 else "from",
             user,
-            event_pass.name,
+            "the battle coins" if event_pass is None else event_pass.name,
             left,
             extra={"webhook": True},
         )

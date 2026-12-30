@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from asgiref.sync import sync_to_async
+from currency_app import battle_coins
 from currency_app.ledger import adjust_money
-from currency_app.models import BerryTransaction
+from currency_app.models import BattleWalletEntry, BerryTransaction
 from discord.utils import format_dt
 from django.db import transaction
 from django.db.models import F
@@ -77,9 +78,8 @@ async def _boost(item: MerchantItem):
 
 
 def _price(item: MerchantItem, discount_percent: int) -> int:
-    """What this costs after the shop's happy hour, in whichever of the two prices it carries."""
-    asked = item.price_currency if item.paid_in_currency else item.prize
-    return GlobalShop.discounted(asked, discount_percent)
+    """What this costs after the shop's happy hour, in whichever of its prices it carries."""
+    return GlobalShop.discounted(item.asked_price, discount_percent)
 
 
 def _times(count: int) -> str:
@@ -130,7 +130,7 @@ def _charge(
     server_id: int | None = None,
 ) -> None:
     """
-    Take the price of `quantity` units in one movement, from the wallet of the pass or from the berries.
+    Take the price of `quantity` units in one movement, from the wallet or the berries it is paid with.
 
     Has to run inside a transaction. The wallet (or the player, for berries) is locked while it is charged,
     which is what makes two clicks at once two purchases only when there is enough for two.
@@ -138,6 +138,21 @@ def _charge(
     if not total:
         return
     what = f"{quantity}x {item.name}" if quantity > 1 else item.name
+    if item.paid_in_battle_coins:
+        try:
+            battle_coins.adjust(
+                player.pk,
+                -total,
+                reason=BattleWalletEntry.Reason.SHOP,
+                description=f"Bought {what}" + (f" ({discount_percent}% off)" if discount_percent else ""),
+            )
+        except battle_coins.NotEnough as error:
+            raise PurchaseError(
+                f"You don't have enough to buy **{what}**: that is {battle_coins.format_coins(total)} and you hold "
+                f"{battle_coins.format_coins(error.held)}. Nothing was taken from you.\n"
+                "-# They are won with the rewards of a battle season."
+            )
+        return
     if item.paid_in_currency:
         try:
             wallet.adjust(
@@ -327,14 +342,10 @@ def buy_bundle(
 
 
 async def _announce_purchase(
-    player: Player,
-    item: MerchantItem,
-    bought: "Bought | list[BallInstance]",
-    price: int,
-    in_currency: bool,
-    server_id: int | None,
+    player: Player, item: MerchantItem, bought: "Bought | list[BallInstance]", price: int, server_id: int | None
 ) -> None:
     """Tell the rest of the bot about a purchase that went through, whatever was bought."""
+    in_berries = not (item.paid_in_currency or item.paid_in_battle_coins)
     if isinstance(bought, list):
         cards = bought
     else:
@@ -345,14 +356,14 @@ async def _announce_purchase(
         context=EventContext(
             instances=cards,
             merchant_item_id=item.pk,
-            # a quest that counts berries must not be fed a price paid in snowflakes, so an item paid in a
-            # pass's currency moves no berries here. It still counts as one purchase
-            price=0 if in_currency else price,
-            amount=0 if in_currency else -price,
+            # a quest that counts berries must not be fed a price paid in snowflakes, so an item paid in
+            # another currency moves no berries here. It still counts as one purchase
+            price=price if in_berries else 0,
+            amount=-price if in_berries else 0,
             server_id=server_id,
         ),
     )
-    if in_currency:
+    if item.paid_in_currency:
         # the same purchase said a second way: paid out of an event pass's own purse rather than in berries,
         # which is the one thing a quest about that pass's shop wants to count
         await bus.dispatch(
@@ -399,7 +410,7 @@ async def buy_many(
             await _refresh_cached_stock(item)
     unit = _price(item, discount_percent)
     for one in bought:
-        await _announce_purchase(player, item, one, unit, item.paid_in_currency, server_id)
+        await _announce_purchase(player, item, one, unit, server_id)
     return bought
 
 
@@ -410,7 +421,7 @@ async def buy_item(
     Buy a merchant item for a player: take one unit of stock if the item is limited, take the price,
     then hand over what was bought. Every step is reverted if a later one fails.
 
-    An item is paid in berries or in an event pass's own currency, never both — which of the two is decided
+    An item is paid in berries, in an event pass's own currency or in battle coins — which one is decided
     by the item, not by the player. An item that sells a boost makes no card: it starts the boost on the main
     server, or adds its time to the one of its kind already running, and that boost needs no event to be live.
     A random pack goes through `buy_pack` instead, where all of it is one transaction, and so does a bundle
@@ -443,7 +454,7 @@ async def buy_item(
             # sold or sold out, the stock the caller holds is out of date either way
             if item.stock is not None:
                 await _refresh_cached_stock(item)
-        await _announce_purchase(player, item, card, price, in_currency, server_id)
+        await _announce_purchase(player, item, card, price, server_id)
         return card
 
     if item.is_bundle:
@@ -459,7 +470,7 @@ async def buy_item(
         finally:
             if item.stock is not None:
                 await _refresh_cached_stock(item)
-        await _announce_purchase(player, item, cards, price, in_currency, server_id)
+        await _announce_purchase(player, item, cards, price, server_id)
         return cards
 
     claimed = False
@@ -490,7 +501,9 @@ async def buy_item(
 
     try:
         if price:
-            if in_currency:
+            if item.paid_in_battle_coins:
+                await sync_to_async(_charge)(bot, player, item, price, discount_percent=discount_percent)
+            elif in_currency:
                 try:
                     await wallet.aadjust(
                         player.pk,
@@ -538,12 +551,12 @@ async def buy_item(
                 )
         except PurchaseError:
             if price:
-                await _refund(bot, player, item, price, in_currency, server_id)
+                await _refund(player, item, price, server_id)
             raise
         except Exception:
             log.exception("Failed to hand over a merchant item while a user was buying it.")
             if price:
-                await _refund(bot, player, item, price, in_currency, server_id)
+                await _refund(player, item, price, server_id)
             raise PurchaseError("An error occurred while trying to buy the item.")
     except PurchaseError:
         if reserved:
@@ -553,15 +566,21 @@ async def buy_item(
 
     if reserved:
         await _refresh_cached_stock(item)
-    await _announce_purchase(player, item, bought, price, in_currency, server_id)
+    await _announce_purchase(player, item, bought, price, server_id)
     return bought
 
 
-async def _refund(
-    bot: "BallsDexBot", player: Player, item: MerchantItem, price: int, in_currency: bool, server_id: int | None
-) -> None:
+async def _refund(player: Player, item: MerchantItem, price: int, server_id: int | None) -> None:
     """Give the price back on whichever side it was taken from."""
-    if in_currency:
+    if item.paid_in_battle_coins:
+        await battle_coins.aadjust(
+            player.pk,
+            price,
+            reason=BattleWalletEntry.Reason.REFUND,
+            description=f"Refunded {item.name}, the purchase failed",
+        )
+        return
+    if item.paid_in_currency:
         await wallet.aadjust(
             player.pk,
             item.event_pass_id,  # pyright: ignore[reportArgumentType]
@@ -582,6 +601,8 @@ async def price_label(bot: "BallsDexBot", item: MerchantItem, amount: int) -> st
     """An amount written in the currency this item is paid in."""
     if not amount:
         return "**free!**"
+    if item.paid_in_battle_coins:
+        return f"**{battle_coins.format_coins(amount)}!**"
     if item.paid_in_currency:
         event_pass = await _event_pass(item)
         return f"**{wallet.format_tokens(event_pass, amount)}!**"  # pyright: ignore[reportArgumentType]
@@ -658,13 +679,9 @@ async def purchase_message(
         )
     else:
         text = f"{head}\n{bought.description(include_emoji=True, bot=bot)}"  # pyright: ignore[reportAttributeAccessIssue]
-    asked = item.price_currency if item.paid_in_currency else item.prize
+    asked = item.asked_price
     if discount_percent and asked and unit != asked:
-        shown = (
-            wallet.format_tokens(await _event_pass(item), asked)  # pyright: ignore[reportArgumentType]
-            if item.paid_in_currency
-            else format_currency(asked, False, bot)
-        )
+        shown = (await price_label(bot, item, asked)).strip("*!")
         text += f"\n-# Happy hour: {discount_percent}% off, down from {shown}" + (" each." if quantity > 1 else ".")
     if item.stock is not None:
         text += f"\n-# {item.stock_text}"
@@ -678,6 +695,7 @@ class BulkOffer:
     unit: int
     balance: int
     event_pass: EventPass | None
+    in_battle_coins: bool
     stock_left: int | None
     limit_left: int | None
     affordable: int | None
@@ -696,7 +714,9 @@ async def bulk_offer(player: Player, item: MerchantItem, *, discount_percent: in
     """
     unit = _price(item, discount_percent)
     event_pass = await _event_pass(item) if item.paid_in_currency else None
-    if event_pass is not None:
+    if item.paid_in_battle_coins:
+        balance = await battle_coins.abalance(player.pk)
+    elif event_pass is not None:
         balance = await wallet.abalance(player.pk, event_pass.pk)
     else:
         balance = await Player.objects.filter(pk=player.pk).values_list("money", flat=True).afirst() or 0
@@ -714,6 +734,7 @@ async def bulk_offer(player: Player, item: MerchantItem, *, discount_percent: in
         unit=unit,
         balance=balance,
         event_pass=event_pass,
+        in_battle_coins=item.paid_in_battle_coins,
         stock_left=stock_left,
         limit_left=limit_left,
         affordable=balance // unit if unit else None,
@@ -722,6 +743,8 @@ async def bulk_offer(player: Player, item: MerchantItem, *, discount_percent: in
 
 def offer_amount(bot: "BallsDexBot", offer: BulkOffer, amount: int) -> str:
     """An amount in the currency of the offer."""
+    if offer.in_battle_coins:
+        return battle_coins.format_coins(amount)
     if offer.event_pass is not None:
         return wallet.format_tokens(offer.event_pass, amount)
     return format_currency(amount, False, bot)

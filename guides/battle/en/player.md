@@ -221,3 +221,20 @@ battles finished between its two dates. When a season has rewards, they are give
 after it ends, to the top of that ranking. Blacklisted players are not ranked. `scope:All time` shows the
 ranking since the beginning, and is what you get anyway when no season is running. The seasons that are over
 stay in the list of `scope`, so their final ranking can be read again.
+
+### Wapocoins
+
+```
+/battle coins
+```
+
+A season can also pay **Wapocoins**, the coins King Wapol strikes in his own metal. The rewards of a season are the
+only way to win some: they cannot be given, traded or claimed daily, and what you hold stays yours from one
+season to the next. `/battle coins` tells what you hold and where it came from.
+
+They buy the items priced in them:
+
+```
+/merchant global shop
+/merchant global buy
+```

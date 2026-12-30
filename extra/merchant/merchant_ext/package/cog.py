@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 import discord
 from asgiref.sync import sync_to_async
+from currency_app import battle_coins
 from currency_app.models import BerryTransaction
 from discord import app_commands
 from discord.ext import commands, tasks
@@ -536,12 +537,14 @@ class Merchant(commands.GroupCog):
         The event pass is read straight off the item, so every place that lists items has to load it
         with select_related: touching it lazily from async code is what Django refuses.
         """
+        if item.paid_in_battle_coins:
+            return battle_coins.format_coins(amount)
         if item.paid_in_currency:
             return wallet.format_tokens(item.event_pass, amount)  # pyright: ignore[reportArgumentType]
         return format_currency(amount, False, self.bot)
 
     def _price_text(self, item: MerchantItem, discount: int = 0, inside: list[str] | None = None) -> str:
-        asked = item.price_currency if item.paid_in_currency else item.prize
+        asked = item.asked_price
         if discount and asked:
             paid = GlobalShop.discounted(asked, discount)
             text = f"~~{self._amount_text(item, asked)}~~ {self._amount_text(item, paid)}"
@@ -575,7 +578,9 @@ class Merchant(commands.GroupCog):
     async def _get_random_items(self, amount: int) -> list[MerchantItem] | None:
         # the cached items may hold an outdated stock, sold out items are checked in the database
         sold_out = {pk async for pk in MerchantItem.objects.filter(stock=0).values_list("pk", flat=True)}
-        population = [x for x in merchant_items.values() if x.enabled and x.pk not in sold_out]
+        population = [
+            x for x in merchant_items.values() if x.enabled and x.pk not in sold_out and not x.paid_in_battle_coins
+        ]
 
         if not population:
             return None

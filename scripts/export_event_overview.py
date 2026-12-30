@@ -1186,7 +1186,13 @@ def shop_items_table() -> list:
         row["price_pass_currency"] = item.price_currency
         row["pass_currency_name"] = currency_of(item.event_pass_id) if item.price_currency else ""
         row["paid_in"] = (
-            "pass currency" if item.price_currency else "berries" if item.prize else "the merchant's own rate"
+            "battle coins"
+            if item.price_battle_coins
+            else "pass currency"
+            if item.price_currency
+            else "berries"
+            if item.prize
+            else "the merchant's own rate"
         )
         row["shops"] = "; ".join(shelves.get(item.pk, []))
         row["in_a_shop"] = bool(shelves.get(item.pk))
@@ -1208,6 +1214,8 @@ def shop_boosts_table() -> list:
             if item.price_currency
             else ""
         )
+        if item.price_battle_coins:
+            price = f"{item.price_battle_coins:,} battle coins"
         price = price or (f"{item.prize:,} {BERRIES}" if item.prize else "no price")
         sold_as[item.boost_id].append(f"{item.name} ({price})")
     runs = counts(model("eventshop_app.ActiveBoost").objects, "boost_id", n=Count("pk"))

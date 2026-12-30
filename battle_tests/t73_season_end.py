@@ -342,6 +342,7 @@ def panel():
         form |= {"name": PREFIX + "panel", "enabled": "on", "rewards-TOTAL_FORMS": "1"}
         form |= {"starts_at_0": "2003-03-01", "starts_at_1": "00:00", "ends_at_0": "2003-03-31", "ends_at_1": "00:00"}
         line = {"first_place": 4, "last_place": 10, "berries": 1000, "pass_currency": 0, "war_points": 0, "amount": 1}
+        line["battle_coins"] = 0
         answer = client.post(page, form | {f"rewards-0-{key}": value for key, value in line.items()})
         saved = bm.BattleSeasonReward.objects.filter(season__name=PREFIX + "panel").values_list(
             "first_place", "last_place", "berries"

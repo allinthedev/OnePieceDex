@@ -125,6 +125,26 @@ class Settings(models.Model):
         "name. The bot must have access to this emoji.",
     )
 
+    battle_coin_name = models.CharField(
+        max_length=32,
+        default="Wapocoin",
+        help_text="Name of one coin of the battle seasons. Players only win them with the rewards of a season, and "
+        "spend them on the shop items priced in them.",
+    )
+    battle_coin_plural_name = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Plural name of the battle coins. Left empty, it is the name with an s.",
+    )
+    battle_coin_emoji = models.CharField(
+        max_length=64,
+        blank=True,
+        default="\N{COIN}",
+        help_text="Shown next to an amount of battle coins. A unicode character, or a Discord emoji copied whole "
+        "as <:name:id>.",
+    )
+
     @cached_property
     def currency_plural(self) -> str:
         if not self.currency_name:

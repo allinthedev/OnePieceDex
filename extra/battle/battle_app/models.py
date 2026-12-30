@@ -1044,6 +1044,9 @@ class BattleSeasonReward(models.Model):
         help_text="The same number for one place alone. 4 to 10 pays seven players.",
     )
     berries = models.PositiveBigIntegerField(default=0)
+    battle_coins = models.PositiveIntegerField(
+        default=0, help_text="The currency of the battle shop. Nothing but a season gives any."
+    )
     pass_currency = models.PositiveIntegerField(default=0, help_text="Of the pass named on the season.")
     war_points = models.PositiveIntegerField(
         default=0,

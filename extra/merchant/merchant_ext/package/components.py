@@ -2,6 +2,7 @@ import logging
 from typing import TYPE_CHECKING
 
 import discord
+from currency_app import battle_coins
 from discord.ui import Select, select
 from eventshop_app.boosts import describe
 from merchant_app.models import GlobalShop, MerchantItem
@@ -37,8 +38,7 @@ def shelf_order(item: MerchantItem) -> tuple[int, int, str]:
 
     Sorted here because the database promises no order, and moves an item every time its stock changes.
     """
-    price = item.price_currency if item.paid_in_currency else item.prize
-    return SHELVES.index(item.kind), price or 0, item.name.lower()
+    return SHELVES.index(item.kind), item.asked_price or 0, item.name.lower()
 
 
 class QuantityModal(discord.ui.Modal):
@@ -191,9 +191,11 @@ class BuyItemView(Pages):
         discount = self.shop.discount_now()
         options: list[discord.SelectOption] = []
         for item in items:
-            asked = item.price_currency if item.paid_in_currency else item.prize
+            asked = item.asked_price
             unit = ""
-            if item.paid_in_currency and item.event_pass:
+            if item.paid_in_battle_coins:
+                unit = f" {battle_coins.coin_name(asked or 0)}"
+            elif item.paid_in_currency and item.event_pass:
                 unit = f" {item.event_pass.currency_name}"
             if discount and asked:
                 description = f"Price: {GlobalShop.discounted(asked, discount)}{unit} (-{discount}%)"

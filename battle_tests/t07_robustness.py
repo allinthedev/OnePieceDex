@@ -395,6 +395,7 @@ async def vanishing(w: h.World):
     names = sorted(command.name for command in w.cog.walk_app_commands())
     expected = [
         "add",
+        "coins",
         "delete",
         "equip",
         "info",

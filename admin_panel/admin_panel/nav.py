@@ -85,6 +85,8 @@ MODELS: dict[tuple[str, str], tuple[str, str]] = {
     ("auction_house_app", "AuctionBidBlacklistRole"): ("moderation", "Auction house"),
     ("vote_app", "VoteSettings"): ("settings", "Votes"),
     ("battle_app", "BattleTournament"): ("battle", "Tournaments"),
+    ("currency_app", "BattleWallet"): ("battle", "Battle coins"),
+    ("currency_app", "BattleWalletEntry"): ("battle", "Battle coins"),
 }
 
 
