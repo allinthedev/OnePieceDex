@@ -2,8 +2,8 @@
 Single entry point for every movement of the battle coins, the currency the battle seasons pay.
 
 Every change goes through `adjust` (or `aadjust`), which locks the wallet, moves the balance and writes the
-matching `BattleWalletEntry` in one transaction. Nothing lets a player give coins to another, and no other
-command hands them out: a season is the only way to win some.
+matching `BattleWalletEntry` in one transaction. Nothing lets a player give coins to another, and a season is
+the only way to win some: staff can put a mistake right with `/shop admin tokens`.
 """
 
 from asgiref.sync import sync_to_async
@@ -62,7 +62,9 @@ async def aadjust(player_id: int, amount: int, *, reason: str, description: str 
 
 
 def coin_name(amount: int) -> str:
-    return settings.battle_coin_name if amount == 1 else f"{settings.battle_coin_name}s"
+    if amount == 1:
+        return settings.battle_coin_name
+    return settings.battle_coin_plural_name or f"{settings.battle_coin_name}s"
 
 
 def format_coins(amount: int) -> str:

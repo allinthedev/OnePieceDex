@@ -10,8 +10,6 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import discord
 from asgiref.sync import sync_to_async
-from currency_app import battle_coins
-from currency_app.models import BattleWalletEntry
 from discord.ext import commands, tasks
 from discord.ui import MediaGallery, Separator, TextDisplay
 from django.db import transaction
@@ -37,8 +35,6 @@ CHECK_EVERY_SECONDS = 30
 # a battle whose last blow lands right at the end is still being written: the ranking waits for it
 SETTLE = timedelta(minutes=2)
 BAR_LENGTH = 12
-# the most coins staff move in one command
-MAX_ADJUST = 1_000_000_000
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 # a message holds 2000 characters
 MESSAGE_LIMIT = 1900
@@ -332,41 +328,3 @@ class SeasonDesk(commands.Cog):
             channel_id=ctx.channel.id, defaults={"season": season, "message_id": message.id, "posted_at": now}
         )
         self._shown[row.pk] = view_text(view)
-
-    @commands.command(name="battlecoins")
-    @checks.has_permissions("currency_app.change_battlewallet")
-    async def battlecoins(
-        self, ctx: commands.Context["BallsDexBot"], user: discord.User, amount: int, *, note: str = ""
-    ):
-        """
-        Give a player battle coins, or take some back with a negative amount.
-
-        Meant to put a mistake right: players win them with the rewards of a season. The note is kept in the
-        history, and the player reads it in `/battle coins`.
-        """
-        player = await Player.objects.aget_or_none(discord_id=user.id)
-        if player is None:
-            await ctx.send(f"{user} does not play {settings.bot_name}.")
-            return
-        # a wallet, like any number of the database, stops somewhere
-        if not amount or abs(amount) > MAX_ADJUST:
-            await ctx.send(f"Give an amount other than 0, of {MAX_ADJUST:,} at most.")
-            return
-        try:
-            balance = await battle_coins.aadjust(
-                player.pk, amount, reason=BattleWalletEntry.Reason.ADMIN, description=note or "Set by the staff"
-            )
-        except battle_coins.NotEnough as error:
-            await ctx.send(f"{user} only holds {battle_coins.format_coins(error.held)}. Nothing was taken.")
-            return
-        log.info(
-            "%s (%s) moved %+d battle coins of %s (%s): %s",
-            ctx.author,
-            ctx.author.id,
-            amount,
-            user,
-            user.id,
-            note,
-            extra={"webhook": True},
-        )
-        await ctx.send(f"{amount:+,} for {user}, who now holds {battle_coins.format_coins(balance)}.")

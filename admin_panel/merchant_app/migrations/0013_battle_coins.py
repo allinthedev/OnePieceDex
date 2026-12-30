@@ -12,7 +12,8 @@ class Migration(migrations.Migration):
             name="price_battle_coins",
             field=models.PositiveBigIntegerField(
                 blank=True,
-                help_text="What it costs in the coins won in the battle seasons. Fill one price only, of the three. Sold in global shops only: the rotation leaves it out.",
+                help_text="What it costs in the coins won in the battle seasons. Fill one price only, of the "
+                "three. Sold in global shops only: the rotation leaves it out.",
                 null=True,
                 verbose_name="price in battle coins",
             ),

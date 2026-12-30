@@ -13,7 +13,8 @@ class Migration(migrations.Migration):
             field=models.CharField(
                 blank=True,
                 default="🪙",
-                help_text="Shown next to an amount of battle coins. A unicode character, or a Discord emoji copied whole as <:name:id>.",
+                help_text="Shown next to an amount of battle coins. A unicode character, or a Discord emoji copied "
+                "whole as <:name:id>.",
                 max_length=64,
             ),
         ),
@@ -22,7 +23,18 @@ class Migration(migrations.Migration):
             name="battle_coin_name",
             field=models.CharField(
                 default="Wapocoin",
-                help_text="Name of one coin of the battle seasons. Players only win them with the rewards of a season, and spend them on the shop items priced in them.",
+                help_text="Name of one coin of the battle seasons. Players only win them with the rewards of a "
+                "season, and spend them on the shop items priced in them.",
+                max_length=32,
+            ),
+        ),
+        migrations.AddField(
+            model_name="settings",
+            name="battle_coin_plural_name",
+            field=models.CharField(
+                blank=True,
+                default="",
+                help_text="Plural name of the battle coins. Left empty, it is the name with an s.",
                 max_length=32,
             ),
         ),

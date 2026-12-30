@@ -131,6 +131,12 @@ class Settings(models.Model):
         help_text="Name of one coin of the battle seasons. Players only win them with the rewards of a season, and "
         "spend them on the shop items priced in them.",
     )
+    battle_coin_plural_name = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Plural name of the battle coins. Left empty, it is the name with an s.",
+    )
     battle_coin_emoji = models.CharField(
         max_length=64,
         blank=True,

@@ -100,9 +100,9 @@ MAX_LOG_LINES = 5
 MAX_DECK_SIZE = 10
 # what a click is told when its battle is finished or was called off
 BATTLE_OVER = "This battle is over."
-# the two rankings /battle leaderboard can show
 # the movements /battle coins lists: an embed field holds 1024 characters
 COIN_MOVEMENTS = 6
+# the two rankings /battle leaderboard can show
 LEADERBOARD_SEASON = "season"
 LEADERBOARD_ALL_TIME = "all"
 ITEM_ACTION_FOR_EFFECT = {
@@ -2328,10 +2328,14 @@ class Battle(commands.GroupCog):
             "-# Won with the rewards of a battle season, listed in `/battle info` while one runs. Spent on the "
             "items priced in them, in `/merchant global shop`.",
         )
+        # who of the staff moved some is for the panel, not for the player
+        staff = BattleWalletEntry.Reason.ADMIN
         rows = BattleWalletEntry.objects.filter(wallet=wallet).order_by("-created_at", "-pk")[:COIN_MOVEMENTS]
         lines = [
             f"{discord.utils.format_dt(row.created_at, 'd')} **{row.amount:+,}** "
-            f"{discord.utils.escape_markdown(row.description or row.get_reason_display())}"
+            + discord.utils.escape_markdown(
+                "Set by the staff" if row.reason == staff else row.description or row.get_reason_display()
+            )
             async for row in rows
         ]
         if lines:

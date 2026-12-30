@@ -17,11 +17,15 @@ from asgiref.sync import async_to_sync  # noqa: E402
 from battle_app.battle_ext import info, season_desk  # noqa: E402
 from currency_app import battle_coins as coins  # noqa: E402
 from currency_app.models import BattleWallet, BattleWalletEntry, BerryTransaction  # noqa: E402
+from django.contrib import admin  # noqa: E402
 from django.contrib.auth import get_user_model  # noqa: E402
 from django.core.exceptions import ValidationError  # noqa: E402
 from django.db import connection  # noqa: E402
-from django.test import Client  # noqa: E402
+from django.test import Client, RequestFactory  # noqa: E402
 from django.urls import reverse  # noqa: E402
+from eventpass_app import wallet as wallet_of  # noqa: E402
+from eventpass_app.models import EventPass  # noqa: E402
+from eventshop_app.package import cog as shop_cog  # noqa: E402
 from merchant_app.models import GlobalShop, MerchantItem, MerchantPurchase, merchant_items  # noqa: E402
 from merchant_ext.package import cog as merchant_cog  # noqa: E402
 from merchant_ext.package import purchase  # noqa: E402
@@ -29,7 +33,7 @@ from merchant_ext.package.components import BuyItemView  # noqa: E402
 
 from ballsdex.core.game_events import Event  # noqa: E402
 from bd_models.models import Special  # noqa: E402
-from settings.models import settings  # noqa: E402
+from settings.models import Settings, settings  # noqa: E402
 
 BLOCK = 75
 r = h.Report("t75_battle_coins")
@@ -37,12 +41,14 @@ bm, sync = h.bm, h.sync_to_async
 PREFIX = "ZZT75 "
 Kind, Reason = MerchantItem.Kind, BattleWalletEntry.Reason
 NOW = h.timezone.now()
+NAMING = ["battle_coin_name", "battle_coin_plural_name", "battle_coin_emoji"]
 
 
 def clear_rows(base: int):
     mine = {"player__discord_id__gte": base, "player__discord_id__lt": base + 1000}
     bm.BattleSeason.objects.filter(name__startswith=PREFIX).delete()
     GlobalShop.objects.filter(name__startswith=PREFIX).delete()
+    EventPass.objects.filter(name__startswith=PREFIX).delete()
     MerchantItem.objects.filter(name__startswith=PREFIX).delete()
     BattleWallet.objects.filter(**mine).delete()
     h.BallInstance.objects.filter(**mine).delete()
@@ -273,38 +279,72 @@ async def commands(w: h.World):
     r.ok("/battle coins with none", "0 🪙 Wapocoins" in empty.sent[0].embeds[0].description and empty.sent[0].ephemeral)
     r.check("and no history", len(empty.sent[0].embeds[0].fields), 0)
     player = await w.player(1)
-    said: list[str] = []
+    desk = shop_cog.EventShopCog(w.bot)
+    real, staff = shop_cog.is_staff, [True]
 
-    async def send(text):
-        said.append(text)
+    async def is_staff(interaction, *perms):
+        return staff[0]
 
-    desk = season_desk.SeasonDesk(w.bot)
-    ctx = SimpleNamespace(send=send, author=w.user(5))
-    give = season_desk.SeasonDesk.battlecoins.callback
-    await give(desk, ctx, w.user(1), 40, note="*lost* reward")
-    await give(desk, ctx, w.user(1), -15)
-    r.check("staff give and take back", await coins.abalance(player.pk), 25)
-    await give(desk, ctx, w.user(1), -26)
-    await give(desk, ctx, w.user(1), 0)
-    await give(desk, ctx, w.user(1), 10**20)
-    await give(desk, ctx, h.FakeUser(w.base + 999, "Nobody"), 5)
-    r.check("four refusals, nothing moved", (len(said), await coins.abalance(player.pk)), (6, 25))
-    r.check("no wallet for who does not play", await h.Player.objects.filter(discord_id=w.base + 999).aexists(), False)
+    async def give(n: int, amount: int, **more) -> str:
+        click = h.FakeInteraction(w, w.user(5))
+        await shop_cog.EventShopCog.admin_tokens.callback(desk, click, w.user(n), amount, **more)
+        return click.first
+
+    shop_cog.is_staff = is_staff
+    try:
+        text = await give(1, 40, battle_coins=True)
+        r.ok("/shop admin tokens gives some, with no event shop open", "Gave 40 🪙 Wapocoins to" in text, text)
+        text = await give(1, -15, battle_coins=True)
+        r.ok("and takes back", "Took back 15 🪙" in text and "now hold 25 🪙 Wapocoins" in text, text)
+        text = await give(1, -26, battle_coins=True)
+        r.ok("not more than is held", "only holds 25 🪙 Wapocoins" in text, text)
+        await give(1, 0, battle_coins=True)
+
+        event = await EventPass.objects.acreate(
+            name=PREFIX + "pass",
+            currency_name="ZZflake",
+            status=EventPass.Status.ACTIVE,
+            starts_at=NOW - timedelta(days=1),
+            ends_at=NOW + timedelta(days=1),
+        )
+        text = await give(1, 5, battle_coins=True, event_pass=event)
+        r.ok("a pass and the coins together are refused", "not both" in text, text)
+        held = await wallet_of.abalance(player.pk, event.pk), await coins.abalance(player.pk)
+        r.check("and neither moved", held, (0, 25))
+        text = await give(1, 7, event_pass=event)
+        r.ok("without the option it is the event's currency, as before", "ZZflake" in text, text)
+        held = await wallet_of.abalance(player.pk, event.pk), await coins.abalance(player.pk)
+        r.check("which leaves the coins alone", held, (7, 25))
+        text = await give(1, -8, event_pass=event)
+        r.ok("and still refuses too much", "only holds" in text and "ZZflake" in text, text)
+        staff[0] = False
+        text = await give(1, 5, battle_coins=True)
+        r.check("not for players", (text, await coins.abalance(player.pk)), ("That one is for staff.", 25))
+    finally:
+        shop_cog.is_staff = real
     r.check("what staff give is not counted as won", (await BattleWallet.objects.aget(player=player)).earned, 0)
+    row = await BattleWalletEntry.objects.filter(wallet__player=player).afirst()
+    r.check("the panel keeps who did it", row.description, f"By {w.user(5)}")
     embed = (await w.cmd(1, "coins")).sent[0].embeds[0]
     history = embed.fields[0].value.split("\n")
-    r.ok("the history, the last first", "-15" in history[0] and "\\*lost\\* reward" in history[1], history)
+    r.ok("the player reads the last first, not who", "-15** Set by the staff" in history[0], history)
     for _ in range(9):
-        await coins.aadjust(player.pk, 1, reason=Reason.ADMIN, description="`*_~" * 32)
+        await coins.aadjust(player.pk, 1, reason=Reason.SEASON, description="`*_~" * 32)
     embed = (await w.cmd(1, "coins")).sent[0].embeds[0]
     r.ok("a long history still fits in the message", len(embed.fields[0].value) <= 1024, len(embed.fields[0].value))
-    needs = [
-        str(check.__closure__ and [c.cell_contents for c in check.__closure__]) for check in desk.battlecoins.checks
-    ]
-    r.ok("the staff command asks for a permission", "change_battlewallet" in " ".join(needs), needs)
+    settings.battle_coin_name, settings.battle_coin_plural_name = "Belly", "Bellies"
+    said = [coins.format_coins(n) for n in (1, 2)]
+    settings.battle_coin_name, settings.battle_coin_plural_name = "Wapocoin", ""
+    r.check("another name, with its own plural", said, ["1 🪙 Belly", "2 🪙 Bellies"])
 
 
 # -- the panel ----------------------------------------------------------------------------------------------
+
+
+def superuser_request(user):
+    request = RequestFactory().get("/")
+    request.user = user
+    return request
 
 
 def panel(player_id: int):
@@ -327,6 +367,8 @@ def panel(player_id: int):
             "battle_app_battleseason",
         ):
             r.check(f"{page} opens", client.get(reverse(f"admin:{page}_changelist")).status_code, 200)
+        form = admin.site._registry[Settings].get_form(superuser_request(user)).base_fields
+        r.check("the name is chosen in the panel", [n for n in form if n.startswith("battle_coin")], NAMING)
         held = BattleWallet.objects.get(player_id=player_id)
         page = reverse("admin:currency_app_battlewallet_change", args=(held.pk,))
         client.post(page, {"balance": 999_999})
@@ -364,8 +406,10 @@ async def in_panel(w: h.World):
 async def main(w: h.World):
     await clear(w)
     # the names below are the defaults, whatever this database holds
-    named = settings.battle_coin_name, settings.battle_coin_emoji
-    settings.battle_coin_name, settings.battle_coin_emoji = "Wapocoin", "🪙"
+    fields = ("battle_coin_name", "battle_coin_plural_name", "battle_coin_emoji")
+    named = [getattr(settings, field) for field in fields]
+    for field, value in zip(fields, ("Wapocoin", "", "🪙")):
+        setattr(settings, field, value)
     scenarios = [
         ("the wallet", wallet),
         ("a season pays them", season_pays),
@@ -382,7 +426,8 @@ async def main(w: h.World):
             await clear(w)
         r.check("no callback raised along the way", [repr(e) for e in w.errors], [])
     finally:
-        settings.battle_coin_name, settings.battle_coin_emoji = named
+        for field, value in zip(fields, named):
+            setattr(settings, field, value)
         await clear(w)
 
 
