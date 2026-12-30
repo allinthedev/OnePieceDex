@@ -136,14 +136,14 @@ is no penalty for not giving.
 ## The sleigh
 
 ```
-/sleigh admin give user:<@player> count:3
+/giftbox admin give user:<@player> count:3
 ```
 
 Takes gifts out of the sleigh at random and hands them to one player — a crew war prize, a King of
 the Seas reward. From 1 to 20.
 
 ```
-/sleigh admin spawn count:5 channel:#channel
+/giftbox admin spawn count:5 channel:#channel
 ```
 
 Sends gifts from the sleigh back out as spawns, for anyone to catch. Without `channel` they go to
@@ -210,4 +210,4 @@ Gives the treasure wearing the frame you picked.
 3. `/santa admin draw` — **the manual step**.
 4. Let the wrapping window run; the bot fills the missing parcels at the end of it.
 5. The opening announces itself on the date set.
-6. The sleigh empties itself in waves from `Empty at`, or by hand with `/sleigh admin spawn`.
+6. The sleigh empties itself in waves from `Empty at`, or by hand with `/giftbox admin spawn`.

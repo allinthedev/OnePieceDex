@@ -58,7 +58,7 @@ APPS: dict[str, tuple[str, str]] = {
     "boss": ("events", "Bosses"),
     "achievement_app": ("events", "Achievements"),
     "advent_app": ("events", "Advent calendar"),
-    "sleigh_app": ("events", "Sleigh"),
+    "sleigh_app": ("events", "Gift box"),
     "santa_app": ("events", "Secret Santa"),
     "royale_app": ("events", "Grand Line Royale"),
     "franky_app": ("settings", "Franky"),

@@ -1,13 +1,16 @@
 """
-The sleigh: a pot everyone fills with their own cards, and that empties itself back into the server.
+The gift box: a pot everyone fills with their own cards, and that empties itself back into the server.
 
-A card put in the sleigh leaves the giver's dex for good and comes out the other side wearing the event's
+It was made as the Christmas sleigh, which is why the code and the tables say "sleigh". Players never read that
+word: they play `/giftbox`, and every box carries the name staff gave it.
+
+A card put in the box leaves the giver's dex for good and comes out the other side wearing the event's
 special. What it keeps is its frame and its bonuses — the card that goes in is the card that comes out, only
-dressed for Christmas.
+dressed for the event.
 
 The rarer the gift, the more it scores for the giver's crew, because the whole point is to reward being
 generous rather than being busy. A rule of a crew war cannot price that, since the points depend on the card,
-so the sleigh works its own points out and writes them straight into the war's ledger.
+so the box works its own points out and writes them straight into the war's ledger.
 """
 
 from __future__ import annotations
@@ -24,10 +27,13 @@ from bd_models.models import Ball, BallInstance, Player, Special, balls, special
 
 class Sleigh(models.Model):
     """
-    One sleigh. A dex can keep last year's next to this year's; only an enabled one takes gifts.
+    One gift box: the sleigh of Christmas, the fireworks crate of New Year. A dex keeps the old ones next to the
+    new one; only an enabled one takes gifts.
     """
 
-    name = models.CharField(max_length=64, help_text="Shown to players, e.g. 'The sleigh'.")
+    name = models.CharField(
+        max_length=64, help_text="Shown to players in every message, e.g. 'The sleigh' or 'The fireworks crate'."
+    )
     emoji = models.CharField(
         max_length=64,
         blank=True,
@@ -35,19 +41,28 @@ class Sleigh(models.Model):
         help_text="Shown next to the name. A unicode character, or a Discord emoji copied whole as <:name:id>.",
     )
     description = models.TextField(blank=True, default="", help_text="A line or two about what it is for.")
+    gift_name = models.CharField(
+        max_length=32, default="gift", help_text="What players call one card put inside: 'gift', 'rocket', 'wish'..."
+    )
+    gift_plural_name = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Plural of the word above. Left empty, it is the word with an s.",
+    )
     enabled = models.BooleanField(default=True, help_text="Turn this off and nothing more goes in.")
     special = models.ForeignKey(
         Special,
         on_delete=models.CASCADE,
         related_name="sleighs",
-        help_text="What every card put in here becomes. The Christmas special: a card only ever gains it by "
-        "being given away, which is what makes a sleigh card worth having.",
+        help_text="What every card put in here becomes, usually the special of the event. A card only gains it "
+        "here by being given away, which is what makes it worth having.",
     )
     special_id: int
     cards: models.QuerySet["SleighCard"]
 
     opens_at = models.DateTimeField(help_text="Nothing can be given before this. Times are UTC.")
-    closes_at = models.DateTimeField(help_text="And nothing after it. The sleigh empties itself afterwards.")
+    closes_at = models.DateTimeField(help_text="And nothing after it. The box empties itself afterwards.")
     per_day = models.PositiveSmallIntegerField(
         default=1,
         validators=(MinValueValidator(1),),
@@ -74,7 +89,7 @@ class Sleigh(models.Model):
         max_length=8,
         choices=AnnouncementScope.choices,
         default=AnnouncementScope.MAIN,
-        help_text="Where the sleigh says it has been filled, and where its waves are announced.",
+        help_text="Where it is said that the box is full, and where its waves are announced.",
     )
     empty_at = models.DateTimeField(
         null=True,
@@ -103,11 +118,17 @@ class Sleigh(models.Model):
         managed = True
         db_table = "sleigh"
         ordering = ("-opens_at", "pk")
-        verbose_name_plural = "sleighs"
+        verbose_name = "gift box"
+        verbose_name_plural = "gift boxes"
 
     @property
     def label(self) -> str:
         return f"{self.emoji} {self.name}".strip()
+
+    def gifts(self, count: int) -> str:
+        """A number of gifts under the name this box gives them: "1 rocket", "12 rockets"."""
+        plural = self.gift_plural_name or f"{self.gift_name}s"
+        return f"{count:,} {self.gift_name if count == 1 else plural}"
 
     @property
     def cached_special(self) -> Special | None:
@@ -141,7 +162,7 @@ class Sleigh(models.Model):
 
 class SleighCard(models.Model):
     """
-    One card inside the sleigh.
+    One card inside a gift box.
 
     The giver's instance is consumed — marked deleted, the way the rest of the dex consumes a card — and what it
     was is kept here instead. The card is recreated when it is handed out or caught, which is why the frame and
@@ -201,6 +222,7 @@ class SleighCard(models.Model):
         managed = True
         db_table = "sleighcard"
         ordering = ("-given_at", "-pk")
+        verbose_name = "gift"
         indexes = [
             models.Index(fields=("sleigh", "released_at"), name="sleigh_card_inside_idx"),
             models.Index(fields=("sleigh", "given_by"), name="sleigh_card_giver_idx"),
@@ -212,7 +234,7 @@ class SleighCard(models.Model):
 
     @property
     def inside(self) -> bool:
-        """Whether it is still in the sleigh, waiting to go somewhere."""
+        """Whether it is still in the box, waiting to go somewhere."""
         return self.released_at is None and self.claimed_by_id is None
 
     @property
@@ -221,7 +243,7 @@ class SleighCard(models.Model):
             return "given to a player"
         if self.released_at:
             return "released as a spawn"
-        return "in the sleigh"
+        return "in the box"
 
     def __str__(self) -> str:
         return f"{self.cached_ball.country} ({self.points} points)"
@@ -249,6 +271,7 @@ class SleighWave(models.Model):
     class Meta:
         managed = True
         db_table = "sleighwave"
+        verbose_name = "gift box wave"
         ordering = ("sleigh", "position")
         constraints = [models.UniqueConstraint(fields=("sleigh", "position"), name="sleigh_wave_unique")]
 

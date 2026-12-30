@@ -110,9 +110,9 @@
         {
           "name": "A Look at the Sleigh",
           "emoji": "🛷",
-          "description": "It will not fly until the crews have filled it. See how full it is: /sleigh view.",
+          "description": "It will not fly until the crews have filled it. See how full it is: /giftbox view.",
           "type": "command",
-          "command": "sleigh view",
+          "command": "giftbox view",
           "mandatory": true,
           "announce": "ephemeral",
           "reward": {
@@ -299,7 +299,7 @@
         {
           "name": "Load the Sleigh",
           "emoji": "🛷",
-          "description": "Three treasures into the sleigh with /sleigh give. It counts for your crew.",
+          "description": "Three treasures into the sleigh with /giftbox give. It counts for your crew.",
           "type": "sleigh_give",
           "goal": 3,
           "announce": "ephemeral",
