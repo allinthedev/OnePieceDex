@@ -87,6 +87,7 @@ from .loadout import (
     passive_of,
     relation_multiplier,
     resistance_multiplier,
+    special_share,
 )
 
 if TYPE_CHECKING:
@@ -117,6 +118,7 @@ ITEM_ACTION_FOR_EFFECT = {
 async def special_bonus(countryball: BallInstance) -> int:
     """
     The flat attack and health a card gets all year for the special it wears, from the table of the panel.
+    A character gets all of it, an item only a share (`BattleSettings.item_special_percent`).
 
     One row per special, whatever its emoji or its name: a special without a row is worth nothing. A
     season can add to this for as long as it runs, see `seasons.stat_bonus`.
@@ -178,13 +180,16 @@ def serialize_item(
     bot: "BallsDexBot",
     health_multiplier: float = 1.0,
     season_bonus: int = 0,
+    special_bonus: int = 0,
+    special_percent: int = 0,
 ) -> dict:
     """
     A weapon or a devil fruit as it sits on a fighter: its own stats, already worked out for this very card,
     and the share of them its bearer gets. Plain values only, so it goes into the battle state as it is.
 
-    `season_bonus` is what the season running now gives the item for its groups (`seasons.item_bonus`). It
-    goes into the item's own stats, so its bearer gets it at the percent the item is held at.
+    `season_bonus` is what the season running now gives the item (`seasons.item_bonus`), and `special_bonus`
+    what the special it wears gives it all year, already cut down to the `special_percent` of the settings.
+    Both go into the item's own stats, so its bearer gets them at the percent the item is held at.
     """
     ball = countryball.countryball
     emoji = bot.get_emoji(ball.emoji_id)
@@ -195,9 +200,9 @@ def serialize_item(
         "ball_id": ball.pk,
         "name": ball.country,
         "emoji": str(emoji) if emoji else "",
-        "attack": countryball.attack + season_bonus,
+        "attack": countryball.attack + special_bonus + season_bonus,
         # an item's health is multiplied like its bearer's own, or equipment would weigh on attack alone
-        "health": round(countryball.health * health_multiplier) + season_health,
+        "health": round((countryball.health + special_bonus) * health_multiplier) + season_health,
         "percent": percent,
         # kept with the item so a resistance about "any blunt weapon" needs no lookup in the middle of a turn
         "group_ids": group_ids_of(ball.pk),
@@ -205,6 +210,9 @@ def serialize_item(
         # settled again when the fight begins, the season may have changed by then (see `seasons.enter`)
         "season_bonus": season_bonus,
         "season_health": season_health,
+        # what a season's bonus for its special is settled with when the fight begins
+        "special_id": countryball.special_id,
+        "special_percent": special_percent,
     }
 
 
@@ -999,8 +1007,19 @@ class Battle(commands.GroupCog):
         # the season running now, as for a character entering the deck: the Battle Plan shows the figures
         # the fight will be played with
         season = running
-        season_bonus = seasons.item_bonus(season, item.ball_id)
-        entry = serialize_item(item, slot, percent, self.bot, battle_settings.health_multiplier, season_bonus)
+        special_percent = battle_settings.item_special_percent
+        season_bonus = seasons.item_bonus(season, item.ball_id, item.special_id, special_percent)
+        item_special = special_share(await special_bonus(item), special_percent)
+        entry = serialize_item(
+            item,
+            slot,
+            percent,
+            self.bot,
+            battle_settings.health_multiplier,
+            season_bonus,
+            item_special,
+            special_percent,
+        )
         fighter = BattleBall.from_dict(bearer)
         replaced = next((old for old in fighter.equipment if old.get("slot") == slot), None)
         # one weapon and one fruit each: a second one of a kind takes the place of the first
@@ -1013,6 +1032,13 @@ class Battle(commands.GroupCog):
             f"({percent}% of its stats)"
         )
         text = f"**{fighter.name}** now holds **{entry['name']}**: {gained}."
+        special = item.specialcard
+        if item_special and special and not special.hidden:
+            text += (
+                f"\n-# {battle_info.special_name(special)}: this item counts +{item_special} ATK and "
+                f"+{round(item_special * battle_settings.health_multiplier)} HP more for its special, before "
+                "that percent."
+            )
         if season_bonus and season:
             text += (
                 f"\n-# 🏆 {season['name']}: this item counts +{season_bonus} ATK and "

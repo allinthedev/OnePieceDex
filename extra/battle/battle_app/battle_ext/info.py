@@ -48,7 +48,7 @@ from ..models import (
 )
 from .arguments import MAX_CHOICES, MAX_LABEL, cached_settings
 from .engine import DEFAULT_TIER_BOUNDS, tier_of
-from .loadout import ROLE_CHARACTER, PassiveRule, passive_of
+from .loadout import ROLE_CHARACTER, PassiveRule, passive_of, special_share
 from .prizes import reward_text
 
 if TYPE_CHECKING:
@@ -210,6 +210,16 @@ def synergy_text(row: BattleSeasonSynergy) -> str:
 
 def special_name(special) -> str:
     return f"{special.emoji} **{special.name}**" if special.emoji else f"**{special.name}**"
+
+
+def item_special_note(battle_settings: BattleSettings) -> str:
+    """What the special of a weapon or a devil fruit is worth, under a list of special bonuses. Empty at 0%."""
+    if not battle_settings.item_special_percent:
+        return ""
+    return (
+        f"-# A weapon or a devil fruit wearing one counts {battle_settings.item_special_percent}% of that bonus "
+        "in its own stats: whoever holds it gets it at the percent they hold that item at."
+    )
 
 
 def group_holds(group_id: int, battle_settings: BattleSettings) -> tuple[bool, bool]:
@@ -552,8 +562,14 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
     lines += held
     special_rows = BattleSeasonSpecialBonus.objects.filter(season=season).select_related("special")
     async for row in special_rows.order_by("-bonus", "pk"):
-        if row.bonus and not row.special.hidden:
-            lines.append(f"- A card of this character wearing {special_name(row.special)}: {flat(row.bonus)} more.")
+        if not row.bonus or row.special.hidden:
+            continue
+        lines.append(f"- A card of this character wearing {special_name(row.special)}: {flat(row.bonus)} more.")
+        if share := special_share(row.bonus, battle_settings.item_special_percent):
+            lines.append(
+                f"- Holding an item wearing {special_name(row.special)}: the item counts {flat(share)} more, "
+                "which it gets at the percent it holds that item at."
+            )
     touching = (
         Q(attacker_id=ball.pk) | Q(defender_id=ball.pk) | Q(attacker_group_id__in=mine) | Q(defender_group_id__in=mine)
     )
@@ -604,7 +620,9 @@ async def character_embed(bot: "BallsDexBot", ball: Ball, battle_settings: Battl
     specials = await _special_lines(buff, battle_settings)
     if specials:
         intro = "A card of this character wearing a special gets, on its attack and its health:"
-        embed.add_field(name="Special cards", value=clip([intro, *specials]), inline=False)
+        note = item_special_note(battle_settings) if await permanent_special_lines() else ""
+        value = clip([intro, *specials], FIELD_LIMIT - len(note) - 1) + (f"\n{note}" if note else "")
+        embed.add_field(name="Special cards", value=value, inline=False)
 
     season = await BattleSeason.arunning()
     if season is not None:
@@ -686,6 +704,8 @@ async def season_modifiers(season: BattleSeason, battle_settings: BattleSettings
         if row.bonus
     ]
     if lines:
+        if note := item_special_note(battle_settings):
+            lines.append(note)
         blocks.append("**Special cards**\n" + "\n".join(lines))
     group_rows = BattleSeasonGroupBonus.objects.filter(season=season).select_related("group")
     boosted = [row async for row in group_rows.order_by("-bonus", "pk") if row.bonus]
@@ -826,6 +846,8 @@ async def no_season_view(battle_settings: BattleSettings) -> LayoutView:
     special_text = "## Special cards\n" + (
         clip(specials, 1500) if specials else "No special gives a bonus in battle right now."
     )
+    if specials and (note := item_special_note(battle_settings)):
+        special_text += f"\n{note}"
     rules = "## The rules\n" + "\n".join(await general_rules(battle_settings))
     rules += "\n-# `/battle info character:` shows what one character gets."
     view = LayoutView()

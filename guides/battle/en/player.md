@@ -76,6 +76,12 @@ whoever holds it — but how much of it depends on **who** that is:
 
 Hand a character both a weapon and a fruit and they get **+10%** on top of everything.
 
+**Special items hit harder.** A weapon or a devil fruit wearing a special that gives a bonus in battle —
+✨ Shiny all year, or the special of the current season, like ❄️ Christmas 2026 — gets **25%** of that bonus
+in its own stats, and passes it on at the percent it is held at. With a special worth +1000, the item counts
+**+250** more: **+500** for its rightful owner (200%), **+125** for somebody who merely carries it (50%). It
+comes on top of the character's own special.
+
 The Battle Plan shows what everybody holds, and at what percent. Putting items back in the hands of their
 rightful owners is where battles are won.
 
@@ -148,7 +154,7 @@ has not started, and forfeits one that has.
   opponent: their devil fruit is shut off for a couple of turns, its stats included. The price is that the
   Yami Yami makes its holder take more damage.
 - **The special on the card** — some specials add attack and health in battle: a ✨ Shiny character is worth
-  far more than a plain one. Only the character's own special counts, not the one of what it holds.
+  far more than a plain one. The special of what it holds counts too, for a smaller share.
 - **The season** — while a battle season runs, it adds bonuses and matchups of its own. See below.
 
 ---
@@ -167,7 +173,7 @@ Any character of the dex, yours or not. It tells you what that character gets in
 - the **items that are its own**, the kinds it masters, and what it cannot really use, each with its percent;
 - what its equipment makes it **shrug off**, and what its items do by themselves;
 - its **matchups**: who it hits harder, who it holds back against, who has the edge on it;
-- what a **special** adds to a card of that character;
+- what a **special** adds to a card of that character, and to an item it holds;
 - and whatever the **current season** changes for it.
 
 Only you see the answer.
@@ -178,7 +184,8 @@ Only you see the answer.
 
 From time to time a **battle season** runs, with rules of its own for as long as it lasts:
 
-- a bonus for the cards of a **special**, on top of the one they have all year;
+- a bonus for the cards of a **special**, on top of the one they have all year (weapons and devil fruits of
+  that special get their 25% share of it);
 - a bonus for everything in a **group**: every character of a crew or a faction, and every weapon or devil
   fruit of a kind;
 - **matchups**: one character or group hitting another harder, or holding back.

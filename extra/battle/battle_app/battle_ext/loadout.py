@@ -289,6 +289,11 @@ def contribution(stat: int, percent: int) -> int:
     return max(0, round(stat * percent / 100))
 
 
+def special_share(bonus: int, percent: int) -> int:
+    """What an item gets of the flat bonus of the special it wears, `percent` being the one of the settings."""
+    return round(bonus * percent / 100)
+
+
 def has_full_set(equipment: list[dict]) -> bool:
     """A character holding both a weapon and a devil fruit."""
     return {entry.get("slot") for entry in equipment} >= set(SLOTS)

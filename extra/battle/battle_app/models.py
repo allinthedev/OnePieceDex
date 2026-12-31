@@ -296,6 +296,15 @@ class BattleSettings(models.Model):
         help_text="Extra percent of attack and health for a character holding both a weapon and a devil fruit, "
         "applied on its total. 0 turns the bonus off.",
     )
+    item_special_percent = models.PositiveIntegerField(
+        default=25,
+        verbose_name="special bonus on items (%)",
+        help_text="How much of a special's bonus a weapon or a devil fruit wearing that special gets, in "
+        "percent, for the year-round special bonuses and the ones of a season alike. It goes into the item's "
+        "own stats, so whoever holds it receives it at the percent they hold the item at. Example: with a "
+        "special worth 1000 and 25 here, the item counts 250 more, which is +500 for a character holding it "
+        "at 200% and +125 at 50%. 0 turns it off: only the special of the character counts then.",
+    )
     resistance_floor = models.FloatField(
         default=0.25,
         help_text="The least damage equipment can leave of one hit, as a multiplier. An attacker wears two items "
@@ -475,7 +484,8 @@ class GroupMatchup(models.Model):
 class BattleSpecialBonus(models.Model):
     """
     What the cards of one special are worth in a battle on top of their own stats: a flat bonus to attack
-    and to health.
+    and to health. Characters get all of it, weapons and devil fruits the share set by
+    `BattleSettings.item_special_percent`.
 
     One row per special, entered in the panel. These used to be three columns of the settings, one per
     emoji (Haki Infused, Shiny, Mythical), which meant a new special could only be given a bonus by
@@ -494,7 +504,8 @@ class BattleSpecialBonus(models.Model):
         help_text="Added to the attack AND to the health of every character card of this special, before the "
         "health multiplier of the battle settings. Example: 1000 on Shiny turns a 300 ATK / 300 HP character "
         "into 1300 ATK / 1300 HP, and with a health multiplier of 3 it enters a battle with 3900 HP. A "
-        "weapon or a devil fruit gets nothing for its own special.",
+        "weapon or a devil fruit of this special gets a share of it, set in the battle settings (special "
+        "bonus on items).",
     )
     note = models.CharField(max_length=200, blank=True, default="", help_text="Why, for whoever reads this next.")
 
@@ -667,7 +678,8 @@ class BattleSeasonSpecialBonus(models.Model):
         default=250,
         help_text="Added to the attack AND to the health of every character card of this special, on top of "
         "its permanent special bonus. Example: Shiny is worth 1000 all year; 500 here makes a Shiny worth "
-        "1500 ATK and 1500 HP (before the health multiplier) while the season runs.",
+        "1500 ATK and 1500 HP (before the health multiplier) while the season runs. A weapon or a devil "
+        "fruit of this special gets a share of it, set in the battle settings (special bonus on items).",
     )
 
     class Meta:

@@ -3,7 +3,8 @@ Battle seasons: which one is running, and what it changes in a fight.
 
 A season adds modifiers to the permanent rules, and never replaces any of them:
 
-- a flat bonus for the cards of a special, added to the permanent one of `BattleSpecialBonus`;
+- a flat bonus for the cards of a special, added to the permanent one of `BattleSpecialBonus`; a weapon or
+  a devil fruit of that special gets a share of it (see `item_bonus`);
 - a flat bonus for everything in a group: its characters, and its weapons and devil fruits too, whose
   bonus reaches whoever holds them (see `item_bonus`);
 - matchups between a character or a group and another character or group, whose multiplier is applied on
@@ -42,7 +43,7 @@ from ..models import (
     group_sizes,
 )
 from .engine import BattleBall
-from .loadout import apply_equipment
+from .loadout import apply_equipment, special_share
 
 # sorts after any real group when a rule names no group on that side
 _NO_GROUP = 1_000_000
@@ -323,10 +324,10 @@ def _settle_ability(fighter: BattleBall, ability: dict | None) -> None:
     fighter.capacity_slots = ability.get("slots") or abilities.SUPPRESS_BOTH
 
 
-def item_bonus(season: dict | None, ball_id: int) -> int:
+def item_bonus(season: dict | None, ball_id: int, special_id: int | None = None, special_percent: int = 0) -> int:
     """
-    The flat attack and health a season adds to a weapon or a devil fruit: the bonus of every boosted group
-    it belongs to.
+    The flat attack and health a season adds to a weapon or a devil fruit: its own bonus, the one of every
+    boosted group it belongs to, and `special_percent` of what the season gives the special it wears.
 
     It is added to the item's OWN stats, before the percent at which its bearer holds it. So +100 on the
     katanas is worth +200 to Zoro with his own blade at 200% and +50 to somebody holding one at the default
@@ -335,9 +336,13 @@ def item_bonus(season: dict | None, ball_id: int) -> int:
     equipment is built on. Inside the item's stats it behaves like the rest of the item everywhere they are
     read: the percent, the full set bonus, what `/battle equip` announces.
 
-    The special an item wears is left out, as it is all year: only its bearer's own special counts.
+    A special counts for a share only, the one of the settings that also holds all year: two items come on
+    top of the character's own special, and at 200% each in full they would be worth four times as much.
     """
-    return stat_bonus(season, ball_id, None)
+    bonus = stat_bonus(season, ball_id, None)
+    if season and special_id is not None:
+        bonus += special_share(season.get("special_bonuses", {}).get(str(special_id), 0), special_percent)
+    return bonus
 
 
 def settle_item(entry: dict, season: dict | None, health_multiplier: float) -> bool:
@@ -346,9 +351,10 @@ def settle_item(entry: dict, season: dict | None, health_multiplier: float) -> b
 
     The item remembers what it was given, like a fighter does, so that it is taken back to the figure. An
     item written before seasons reached equipment remembers nothing and is read as having been given
-    nothing, which is what happened.
+    nothing, which is what happened. One written before its special counted remembers no special, and keeps
+    getting nothing for it.
     """
-    wanted = item_bonus(season, entry["ball_id"])
+    wanted = item_bonus(season, entry["ball_id"], entry.get("special_id"), entry.get("special_percent", 0))
     given = entry.get("season_bonus", 0)
     if wanted == given:
         return False

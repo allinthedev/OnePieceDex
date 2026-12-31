@@ -650,10 +650,11 @@ async def item_modifiers(w: h.World):
     bearer = await w.give(1, ZORO)
     await w.cmd_card(1, "add", countryball=bearer)
     await w.cmd_card(1, "equip", item=await w.give(1, WADO, special="Shiny"), character=bearer)
+    share = h.loadout.special_share(300, (await w.cog.get_settings()).item_special_percent)
     r.check(
-        "the special an item wears still counts for nothing, in season as all year",
+        "the special an item wears adds its share of the season's bonus to the one of the group",
         given(await fight.state()),
-        (100, 100),
+        (100 + share, 100 + share),
     )
     await w.close_everything()
     await bm.BattleSeasonSpecialBonus.objects.filter(season=season).adelete()
@@ -841,6 +842,163 @@ async def item_modifiers(w: h.World):
 
 
 # -- 5. a battle keeps the season it began in ----------------------------------------------------------------
+
+
+async def item_specials(w: h.World):
+    """What a weapon or a devil fruit gets for the special it wears, all year and in a season."""
+    h.script_random()
+    contribution = h.loadout.contribution
+    zoro, wado, gomu = ball(ZORO), ball(WADO), ball(GOMU)
+    special_id = h.SPECIAL[PLAIN_SPECIAL]
+    if await bm.BattleSpecialBonus.objects.filter(special_id=special_id).aexists():
+        r.note(f"{PLAIN_SPECIAL} already has a bonus in this database: this scenario needs a special without one")
+        return
+    r.check("a quarter of a special's bonus by default", bm.BattleSettings().item_special_percent, 25)
+    w.override_settings(item_special_percent=25, health_multiplier=3.0)
+    s = await w.cog.get_settings()
+
+    async def armed(special: str | None, bearer_special: str | None = None, items=(WADO,)):
+        """Zoro in the deck of player 1 with these items, all wearing the same special."""
+        _, fight = await w.propose(1, 2)
+        bearer = await w.give(1, ZORO, special=bearer_special)
+        await w.cmd_card(1, "add", countryball=bearer)
+        told = None
+        for item in items:
+            told = await w.cmd_card(1, "equip", item=await w.give(1, item, special=special), character=bearer)
+        return fight, told
+
+    def held(state: dict) -> tuple:
+        entry = state["p1_balls"][0]["equipment"][0]
+        return entry["attack"], entry["health"]
+
+    plain = (wado.attack, wado.health * 3)
+    fight, told = await armed(None)
+    state = await fight.state()
+    bare, own = stats(state["p1_balls"][0]), state["p1_balls"][0]["equipment"][0]["percent"]
+    r.check("a plain blade is worth what its card says", held(state), plain)
+    r.ok("and nothing is said of a special", not told.said("for its special"), told.texts())
+    await w.close_everything()
+    fight, _ = await armed(PLAIN_SPECIAL)
+    state = await fight.state()
+    r.check("a special with no bonus gives its item nothing", (held(state), stats(state["p1_balls"][0])), (plain, bare))
+    await w.close_everything()
+
+    row = await bm.BattleSpecialBonus.objects.acreate(special_id=special_id, bonus=1000, note=PREFIX + "items")
+    fight, told = await armed(None)
+    state = await fight.state()
+    r.check("with a bonus on the special, a plain blade has not moved", held(state), plain)
+    r.check("nor has its bearer", stats(state["p1_balls"][0]), bare)
+    await w.close_everything()
+
+    fight, told = await armed(PLAIN_SPECIAL)
+    state = await fight.state()
+    boosted = (wado.attack + 250, (wado.health + 250) * 3)
+    r.check("+1000 on the special: +250 on the blade, before the health multiplier", held(state), boosted)
+    wanted = (zoro.attack + contribution(boosted[0], own), zoro.health * 3 + contribution(boosted[1], own))
+    r.check(f"its bearer gets it at {own}%", stats(state["p1_balls"][0]), wanted)
+    r.check("and nothing for himself", state["p1_balls"][0]["base_attack"], zoro.attack)
+    line = f"**{PLAIN_SPECIAL}**: this item counts +250 ATK and +750 HP more for its special, before that percent."
+    r.ok("/battle equip says it", told.said(line), told.texts())
+    await w.cmd_card(2, "add", countryball=await w.give(2, "Kaido"))
+    await fight.ready(1)
+    await fight.ready(2)
+    state = await fight.state()
+    r.check("the fight begins on the same figures: nothing counted twice", stats(state["p1_balls"][0]), wanted)
+    await w.close_everything()
+
+    fight, _ = await armed(PLAIN_SPECIAL, bearer_special=PLAIN_SPECIAL)
+    r.check(
+        "a special on the character too: all of it for him, on top of the blade's share",
+        stats((await fight.state())["p1_balls"][0]),
+        (wanted[0] + 1000, wanted[1] + 3000),
+    )
+    await w.close_everything()
+
+    fight, _ = await armed(PLAIN_SPECIAL, items=(WADO, GOMU))
+    card = (await fight.state())["p1_balls"][0]
+    fruit = next(entry for entry in card["equipment"] if entry["slot"] == "fruit")
+    r.check(
+        "a devil fruit gets it like a weapon",
+        (fruit["attack"], fruit["health"]),
+        (gomu.attack + 250, (gomu.health + 250) * 3),
+    )
+    await w.close_everything()
+
+    # a preset hands its items over the same way
+    bearer = await w.give(1, ZORO)
+    blade = await w.give(1, WADO, special=PLAIN_SPECIAL)
+    await w.cmd_with(
+        1,
+        "preset_save",
+        {
+            "name": "zz special",
+            "character": await w.arg(1, bearer, "preset_save", "character"),
+            "weapon": await w.arg(1, blade, "preset_save", "weapon"),
+        },
+    )
+    _, fight = await w.propose(1, 2)
+    await w.cmd(1, "add", preset="zz special")
+    r.check("a preset gives the same figures", stats((await fight.state())["p1_balls"][0]), wanted)
+    await w.close_everything()
+    await w.cmd_with(1, "preset_delete", {"name": "zz special"})
+
+    w.override_settings(item_special_percent=0, health_multiplier=3.0)
+    fight, told = await armed(PLAIN_SPECIAL)
+    r.check("0% in the settings turns it off", held(await fight.state()), plain)
+    r.ok("and nothing is said of it", not told.said("for its special"), told.texts())
+    r.check("nor in /battle info", battle_info.item_special_note(await w.cog.get_settings()), "")
+    await w.close_everything()
+    w.override_settings(item_special_percent=25, health_multiplier=3.0)
+
+    # a season's bonus for the special, on top of the year-round one, settled when the fight begins
+    season = await make_season("item specials")
+    await bm.BattleSeasonSpecialBonus.objects.acreate(season=season, special_id=special_id, bonus=400)
+    in_season = (wado.attack + 350, (wado.health + 350) * 3)
+    fight, _ = await armed(PLAIN_SPECIAL)
+    r.check("a season's +400 adds +100 to the +250", held(await fight.state()), in_season)
+    await w.close_everything()
+    fight, _ = await armed(None)
+    r.check("a plain blade gets nothing of the season's either", held(await fight.state()), plain)
+    await w.close_everything()
+
+    for enabled, before, after in ((False, boosted, in_season), (True, in_season, boosted)):
+        await bm.BattleSeason.objects.filter(pk=season.pk).aupdate(enabled=enabled)
+        fight, _ = await armed(PLAIN_SPECIAL)
+        await w.cmd_card(2, "add", countryball=await w.give(2, "Kaido"))
+        r.check(f"handed over with the season {'on' if enabled else 'off'}", held(await fight.state()), before)
+        await bm.BattleSeason.objects.filter(pk=season.pk).aupdate(enabled=not enabled)
+        await fight.ready(1)
+        await fight.ready(2)
+        state = await fight.state()
+        r.check("and settled on the season of the fight", held(state), after)
+        r.check(
+            "its bearer with it",
+            stats(state["p1_balls"][0]),
+            (zoro.attack + contribution(after[0], own), zoro.health * 3 + contribution(after[1], own)),
+        )
+        await w.close_everything()
+
+    # what /battle info says of it
+    await bm.BattleSeason.objects.filter(pk=season.pk).aupdate(enabled=True)
+    await w.player(31)
+    i = await w.cmd(31, "info", character=zoro)
+    fields = fields_of(i.sent[0].embed)
+    note = battle_info.item_special_note(s)
+    r.ok("the note gives the share", "counts 25% of that bonus" in note, note)
+    r.ok("/battle info character: under the special cards", fields["Special cards"].endswith(note), fields)
+    told = fields[f"Season: {season.name}"]
+    r.ok(
+        "and what an item of the season's special brings",
+        "- Holding an item wearing" in told and "the item counts **+100 ATK and +100 HP** more" in told,
+        told,
+    )
+    r.ok("no field too long for Discord", all(len(value) <= 1024 for value in fields.values()), fields)
+    r.ok("the season page says it too", note in await battle_info.season_modifiers(season, s), "")
+    await bm.BattleSeason.objects.filter(pk=season.pk).adelete()
+    text = (await w.cmd(31, "info")).sent[0].text()
+    r.ok("and so does the page shown between two seasons", note in text, text)
+    await bm.BattleSpecialBonus.objects.filter(pk=row.pk).adelete()
+    w.restore_settings()
 
 
 async def mid_battle(w: h.World):
@@ -1274,6 +1432,8 @@ async def info_character(w: h.World):
     wanted = (
         "- As one of the **Straw Hats**: **+200 ATK and +200 HP**.\n"
         "- A card of this character wearing ✨ **Shiny**: **+300 ATK and +300 HP** more.\n"
+        "- Holding an item wearing ✨ **Shiny**: the item counts **+75 ATK and +75 HP** more, which it gets at the "
+        "percent it holds that item at.\n"
         "- Hits **Kaido** harder: **x1.5** damage.\n"
         "- **Kaido** holds back against it: **x0.8** damage.\n"
         "-# On top of everything above, for battles started while the season runs."
@@ -1288,6 +1448,8 @@ async def info_character(w: h.World):
     field = fields_of(i.sent[0].embed)[f"Season: {season.name}"]
     wanted = (
         "- A card of this character wearing ✨ **Shiny**: **+300 ATK and +300 HP** more.\n"
+        "- Holding an item wearing ✨ **Shiny**: the item counts **+75 ATK and +75 HP** more, which it gets at the "
+        "percent it holds that item at.\n"
         "- The **Straw Hats** group hits it harder: **x1.5** damage.\n"
         "- Holds back against **Monkey D. Luffy**: **x0.8** damage.\n"
         "-# On top of everything above, for battles started while the season runs."
@@ -1431,6 +1593,7 @@ async def info_season(w: h.World):
         "## What this season changes\n"
         "**Special cards**\n"
         "- ✨ **Shiny** cards: **+300 ATK and +300 HP**, on top of what that special gives all year.\n"
+        f"{battle_info.item_special_note(await w.cog.get_settings())}\n"
         "\n"
         "**Groups**\n"
         "- Every character of **Straw Hats**: **+200 ATK and +200 HP**.\n"
@@ -1586,6 +1749,7 @@ async def main(w: h.World):
         ("a season's bonuses change the figures of a fight", stat_modifiers),
         ("a season's matchups stack on the permanent ones", matchup_modifiers),
         ("a season's group bonus reaches the items of the group", item_modifiers),
+        ("an item gets a share of the bonus of its special", item_specials),
         ("a battle keeps the season it began in", mid_battle),
         ("the leaderboard: season and all time", leaderboard),
         ("/battle info character", info_character),
