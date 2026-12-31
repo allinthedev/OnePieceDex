@@ -275,6 +275,8 @@ class FramesCog(commands.Cog):
                 # either the whole card, or only the artwork square
                 layout = "full_art" if frame.get("full_art") else "artwork"
                 options.setdefault(layout, "./media/" + frame["card"])
+            if frame.get("animation"):
+                options.setdefault("animation_over", "./media/" + frame["animation"])
             if frame.get("credits"):
                 options.setdefault("artwork_credits", frame["credits"])
             try:
@@ -358,6 +360,8 @@ def _frame_line(ball_name: str, key: str, entry: dict, special_names: dict[int, 
         bits.append(f"{chance}%")
     if entry.get("full_art"):
         bits.append("full art")
+    if entry.get("animation"):
+        bits.append("animation over the card")
     return " · ".join(bits)
 
 

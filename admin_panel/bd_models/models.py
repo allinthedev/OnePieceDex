@@ -780,8 +780,10 @@ class BallInstance(models.Model):
         """Whether this treasure's card moves: its special plays an animation, or it wears a frame that does."""
         if self.special_animation:
             return True
-        art = self.extra_data.get("card") if isinstance(self.extra_data, dict) else None
-        return isinstance(art, str) and animation.moves("./media/" + art)
+        if not isinstance(self.extra_data, dict):
+            return False
+        files = (self.extra_data.get("animation"), self.extra_data.get("card"))
+        return any(isinstance(file, str) and animation.moves("./media/" + file) for file in files if file)
 
     @property
     def frame_hides_special(self) -> bool:

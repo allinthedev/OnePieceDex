@@ -64,6 +64,7 @@ def draw_card(
     artwork: str | None = None,
     full_art: str | None = None,
     artwork_credits: str | None = None,
+    animation_over: str | None = None,
 ) -> tuple[Image.Image, dict[str, Any]]:
     """
     Draw the card of a countryball instance with the renderer chosen for it.
@@ -71,7 +72,13 @@ def draw_card(
     The options are the ones of `draw_card_default`, and are what a frame draws its art with. Art given here is a
     look of its own, so it is always laid out by the default renderer, whatever the card was set to use.
     """
-    renderer = DEFAULT_RENDERER if artwork or full_art else get_renderer(ball_instance)
+    renderer = DEFAULT_RENDERER if artwork or full_art or animation_over else get_renderer(ball_instance)
     if renderer is draw_card_default:
-        return draw_card_default(ball_instance, artwork=artwork, full_art=full_art, artwork_credits=artwork_credits)
+        return draw_card_default(
+            ball_instance,
+            artwork=artwork,
+            full_art=full_art,
+            artwork_credits=artwork_credits,
+            animation_over=animation_over,
+        )
     return renderer(ball_instance)
