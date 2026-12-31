@@ -1,6 +1,6 @@
 # The bridge Franky reads
 
-Franky, the helper bot, takes its rarity lists, its emojis, its lines and its quizzes from this bot. The panel is the only
+Franky, the helper bot, takes its rarity lists, Buggy's base prices, its emojis, its lines and its quizzes from this bot. The panel is the only
 place they are edited in. Franky asks every five minutes; this side never calls it.
 
 | Request | Answer |

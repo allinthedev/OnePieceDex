@@ -13,6 +13,7 @@ sys.path.insert(0, "/work/battle_tests")
 import aiohttp  # noqa: E402
 import discord  # noqa: E402
 import harness as h  # noqa: E402
+from auction_house_app.models import AuctionSettings  # noqa: E402
 from django.contrib.auth import get_user_model  # noqa: E402
 from django.core.exceptions import ValidationError  # noqa: E402
 from django.forms.models import model_to_dict  # noqa: E402
@@ -30,6 +31,7 @@ from franky_app.package.webhook import FrankyDoor  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from bd_models.models import Ball, BallGroup, Regime  # noqa: E402
+from bd_models.treasure_value import value_of  # noqa: E402
 
 BLOCK = 74
 r = h.Report("t74_franky_bridge")
@@ -142,6 +144,19 @@ async def lists(session, made, bot: Bot, door: FrankyDoor):
     )
     names = [(row["name"].removeprefix(PREFIX), row["rarity"]) for row in data["character"]]
     r.check("rarest first, and the disabled one is not in it", names, [("Imu", 1.5), ("Gol D. Roger", 2)])
+
+    def flat(rarity: float) -> int:
+        return value_of(rarity).flat
+
+    prices = [row["price"] for row in data["character"]]
+    r.check("what Buggy pays at 0/0 stats", prices, [await sync(flat)(1.5), await sync(flat)(2)])
+    hotel = await sync(AuctionSettings.load)()
+    await hotel.excluded_balls.aadd(made["imu"])
+    try:
+        rows = (await (await ask(session)).json())["treasures"]["character"]
+    finally:
+        await hotel.excluded_balls.aremove(made["imu"])
+    r.check("no price for one he does not buy", [row["price"] for row in rows], [None, prices[1]])
     r.ok("its name is nowhere", b"Secret" not in answer.body, "")
     imu, roger = data["character"]
     r.check("the other names, once each", roger["aliases"], ["Roger", "gol d roger"])

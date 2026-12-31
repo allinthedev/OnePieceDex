@@ -15,6 +15,7 @@ from django.utils import timezone
 from PIL import Image, ImageOps
 
 from bd_models.models import Ball, BallGroup
+from bd_models.treasure_value import value_of
 
 from .models import (
     CATEGORIES,
@@ -69,9 +70,30 @@ def _emoji(ball: Ball, animated: EmojiLookup) -> dict[str, Any]:
     return {"key": f"art{digest}", "animated": False, "url": f"/api/franky/art/{ball.pk}"}
 
 
+def _refused_by_buggy() -> set[int]:
+    """The treasures staff told the Hotel never to buy."""
+    try:
+        from auction_house_app.models import AuctionSettings
+    except ImportError:
+        return set()
+    return set(AuctionSettings.load().excluded_balls.values_list("pk", flat=True))
+
+
+def _price(ball: Ball, refused: set[int]) -> dict[str, int | None]:
+    """
+    What Buggy pays for a treasure at 0/0 stats, as the panel shows it: null when he does not buy it, and no
+    price at all without the Hotel.
+    """
+    value = value_of(ball.rarity)
+    if value is None:
+        return {}
+    return {"price": value.flat if value.sellable and ball.pk not in refused else None}
+
+
 def treasures(config: FrankySettings, animated: EmojiLookup) -> dict[str, list[dict[str, Any]]]:
     """The enabled treasures of each of Franky's lists, the rarest first."""
     result = {}
+    refused = _refused_by_buggy()
     for category, usual_name in CATEGORIES.items():
         group_id = getattr(config, f"{category}_group_id")
         group = BallGroup.objects.filter(**({"pk": group_id} if group_id else {"name": usual_name})).first()
@@ -84,6 +106,7 @@ def treasures(config: FrankySettings, animated: EmojiLookup) -> dict[str, list[d
                 "rarity": int(ball.rarity) if ball.rarity == int(ball.rarity) else ball.rarity,
                 "emoji": _emoji(ball, animated),
             }
+            | _price(ball, refused)
             for ball in rows
         ]
     return result
