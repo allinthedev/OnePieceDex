@@ -17,7 +17,7 @@ from django.utils import timezone
 from ballsdex.core.discord import Container, LayoutView, Modal
 from ballsdex.core.events import BallCaughtEvent, BallSpawnedEvent, dispatch
 from ballsdex.core.game_events import Event, EventContext, bus
-from ballsdex.core.hooks import CatchMessageContext, CatchRollContext, PreCatchContext
+from ballsdex.core.hooks import CatchMessageContext, CatchRollContext, PreCatchContext, SpawnMessageContext
 from ballsdex.core.metrics import caught_balls
 from ballsdex.core.utils.formatting import format_command_mentions
 from ballsdex.core.utils.utils import can_mention
@@ -432,6 +432,8 @@ class BallSpawnView(LayoutView):
         guild_id: int | None
             The guild where the countryball spawns, used to determine if a tip may be displayed.
         """
+        message = await self.bot.hooks.run(SpawnMessageContext(view=self, guild_id=guild_id, content=spawn_message))
+        spawn_message = message.content
         if spawn_message:
             self.add_item(TextDisplay(spawn_message))
         self.add_item(MediaGallery(discord.MediaGalleryItem(f"attachment://{file_name}")))

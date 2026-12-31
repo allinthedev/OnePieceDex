@@ -23,6 +23,7 @@ __all__ = (
     "HookContext",
     "CancellableContext",
     "SpawnCheckContext",
+    "SpawnMessageContext",
     "PreCatchContext",
     "CatchRollContext",
     "CatchMessageContext",
@@ -107,6 +108,28 @@ class SpawnCheckContext(CancellableContext):
     channel: discord.TextChannel
     message: discord.Message
     algo: str
+
+
+@dataclass(kw_only=True)
+class SpawnMessageContext(HookContext):
+    """
+    The message of a spawn is about to be built, whatever made it spawn.
+
+    Attributes
+    ----------
+    view: BallSpawnView
+        The view of the spawn. Its `algo` is None when it is not a natural spawn.
+    guild_id: int | None
+        The guild where the spawn happens.
+    content: str
+        The text displayed above the countryball. Editable.
+    """
+
+    hook_name = "spawn_message"
+
+    view: BallSpawnView
+    guild_id: int | None
+    content: str
 
 
 @dataclass(kw_only=True)
@@ -245,6 +268,7 @@ HOOK_NAMES: frozenset[str] = frozenset(
     cls.hook_name
     for cls in (
         SpawnCheckContext,
+        SpawnMessageContext,
         PreCatchContext,
         CatchRollContext,
         CatchMessageContext,

@@ -71,6 +71,7 @@ INSTALLED_APPS = [
     "hunt_app",
     "royale_app",
     "franky_app",
+    "redeem_app",
     "anticheat_app",
     "wrapped_app",
     "media_management",

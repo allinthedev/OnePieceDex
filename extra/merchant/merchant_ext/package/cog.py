@@ -22,6 +22,7 @@ from merchant_app.models import (
     global_shops,
     merchant_items,
 )
+from redeem_app.discounts import best_discount
 
 from ballsdex.core.utils import checks
 from ballsdex.core.utils.broadcast import announce_to_spawn_channels
@@ -317,7 +318,13 @@ class Merchant(commands.GroupCog):
             await interaction.response.send_message(f"{shop.name} doesn't any active items.", ephemeral=True)
             return
 
-        paginator = BuyItemView(interaction, shop, sorted(items, key=shelf_order), await bundle_contents(items))
+        paginator = BuyItemView(
+            interaction,
+            shop,
+            sorted(items, key=shelf_order),
+            await bundle_contents(items),
+            await best_discount(interaction.user.id, shop.pk),
+        )
         await paginator.start(ephemeral=True)
 
     @app_commands.command()
