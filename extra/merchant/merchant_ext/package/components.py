@@ -1,11 +1,14 @@
 import logging
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 import discord
 from currency_app import battle_coins
-from discord.ui import Select, select
+from discord.ui import Button, Select, button, select
 from eventshop_app.boosts import describe
 from merchant_app.models import GlobalShop, MerchantItem
+from redeem_app.discounts import best_discount
+from redeem_app.models import ShopDiscount
 
 from ballsdex.core.utils.menus.old import ListPageSource, Pages
 from bd_models.models import Player
@@ -17,6 +20,8 @@ from .purchase import (
     bulk_offer,
     buy_item,
     buy_many,
+    covered_by,
+    discount_for,
     nothing_to_buy,
     offer_amount,
     purchase_message,
@@ -57,6 +62,8 @@ class QuantityModal(discord.ui.Modal):
         *,
         shop: GlobalShop | None = None,
         discount_percent: int = 0,
+        code: ShopDiscount | None = None,
+        after: Callable[[], Awaitable[None]] | None = None,
     ):
         super().__init__(title=f"Buy {item.name}"[:45])
         self.bot = bot
@@ -64,6 +71,8 @@ class QuantityModal(discord.ui.Modal):
         self.item = item
         self.shop = shop
         self.discount_percent = discount_percent
+        self.code = code
+        self.after = after
         self.most = offer.most
 
         lines = [f"**Your balance:** {offer_amount(bot, offer, offer.balance)}"]
@@ -71,7 +80,8 @@ class QuantityModal(discord.ui.Modal):
             lines.append("**Price of one:** free")
         elif discount_percent:
             lines.append(
-                f"**Price of one:** {offer_amount(bot, offer, offer.unit)} (happy hour, {discount_percent}% off)"
+                f"**Price of one:** {offer_amount(bot, offer, offer.unit)} "
+                f"({'your code' if code else 'happy hour'}, {discount_percent}% off)"
             )
         else:
             lines.append(f"**Price of one:** {offer_amount(bot, offer, offer.unit)}")
@@ -82,6 +92,8 @@ class QuantityModal(discord.ui.Modal):
             bounds.append(f"you may still buy {offer.limit_left}")
         if offer.affordable is not None:
             bounds.append(f"your balance pays for {offer.affordable}")
+        if offer.code_left is not None:
+            bounds.append(f"your code covers {offer.code_left}")
         bounds.append(f"{MAX_BULK} at a time at most")
         lines.append(f"**You can buy up to {offer.most}** ({', '.join(bounds)}).")
         self.summary = "\n".join(lines)
@@ -106,7 +118,7 @@ class QuantityModal(discord.ui.Modal):
         quantity = int(typed)
         # read again when the modal comes back, not when it opened: the price the player was shown is the one
         # they pay, so a happy hour that started or ran out in between sends them back to the shop instead
-        discount = self.shop.discount_now() if self.shop is not None else 0
+        discount, code = discount_for(self.shop, self.code)
         if discount != self.discount_percent:
             await interaction.response.send_message(
                 f"The price of **{self.item.name}** changed while you were choosing: the happy hour "
@@ -117,15 +129,23 @@ class QuantityModal(discord.ui.Modal):
             return
         await interaction.response.defer(thinking=True, ephemeral=True)
         try:
-            bought = await buy_many(
-                self.bot, self.player, self.item, quantity, server_id=interaction.guild_id, discount_percent=discount
-            )
+            async with covered_by(code, quantity):
+                bought = await buy_many(
+                    self.bot,
+                    self.player,
+                    self.item,
+                    quantity,
+                    server_id=interaction.guild_id,
+                    discount_percent=discount,
+                )
         except PurchaseError as error:
             await interaction.followup.send(str(error), ephemeral=True)
             return
         await interaction.followup.send(
-            await purchase_message(self.bot, self.item, bought, discount_percent=discount), ephemeral=True
+            await purchase_message(self.bot, self.item, bought, discount_percent=discount, code=code), ephemeral=True
         )
+        if code is not None and self.after is not None:
+            await self.after()
 
     async def on_error(self, interaction: discord.Interaction["BallsDexBot"], error: Exception):
         log.exception("The quantity modal of the merchant failed.", exc_info=error)
@@ -143,17 +163,32 @@ async def ask_quantity(
     *,
     shop: GlobalShop | None = None,
     discount_percent: int = 0,
+    code: ShopDiscount | None = None,
+    after: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """
     Answer an interaction with the quantity modal of a pack or a boost, or with the reason not even one can
     be bought. The interaction must not have been answered yet: a modal can only ever be a first answer.
+
+    `code` is the player's own discount when it is what sets the price, and `after` runs once it was spent.
     """
     offer = await bulk_offer(player, item, discount_percent=discount_percent)
+    if code is not None:
+        offer.code_left = code.items_left
     if offer.most < 1:
         await interaction.response.send_message(nothing_to_buy(interaction.client, item, offer), ephemeral=True)
         return
     await interaction.response.send_modal(
-        QuantityModal(interaction.client, player, item, offer, shop=shop, discount_percent=discount_percent)
+        QuantityModal(
+            interaction.client,
+            player,
+            item,
+            offer,
+            shop=shop,
+            discount_percent=discount_percent,
+            code=code,
+            after=after,
+        )
     )
 
 
@@ -172,12 +207,17 @@ class BuyItemSource(ListPageSource):
 
 
 class BuyItemView(Pages):
+    # the discount the player won with a code, and whether they chose to use it: never spent without asking
+    code: ShopDiscount | None = None
+    code_on: bool = False
+
     def __init__(
         self,
         interaction: discord.Interaction["BallsDexBot"],
         shop: GlobalShop,
         items: list[MerchantItem],
         inside: dict[int, list[str]] | None = None,
+        code: ShopDiscount | None = None,
     ):
         self.bot = interaction.client
         self.shop = shop
@@ -186,9 +226,44 @@ class BuyItemView(Pages):
         source = BuyItemSource(items)
         super().__init__(source, interaction=interaction)
         self.add_item(self.buy_item_select)
+        self.code = code
+        if code is not None:
+            self.label_code_button()
+            self.add_item(self.code_button)
+
+    def discount(self) -> tuple[int, ShopDiscount | None]:
+        """The percent off right now, and the player's own discount if it is the one that applies."""
+        return discount_for(self.shop, self.code if self.code_on else None)
+
+    def label_code_button(self):
+        if self.code is None:
+            return
+        covers = f"{self.code.items_left} item{'s' if self.code.items_left != 1 else ''}"
+        self.code_button.label = f"My {self.code.percent}% off ({covers}): {'ON' if self.code_on else 'OFF'}"
+        self.code_button.style = discord.ButtonStyle.green if self.code_on else discord.ButtonStyle.grey
+
+    @button(label="My discount", style=discord.ButtonStyle.grey)
+    async def code_button(self, interaction: discord.Interaction["BallsDexBot"], button: Button):
+        self.code_on = not self.code_on
+        self.label_code_button()
+        await self.show_page(interaction, self.current_page)
+
+    async def refresh_code(self):
+        """Once a discount was spent, show what is left of it, or the prices without it."""
+        self.code_on = False
+        self.code = await best_discount(self.original_interaction.user.id, self.shop.pk)
+        if self.code is None:
+            self.remove_item(self.code_button)
+        else:
+            self.label_code_button()
+        self.set_options(await self.source.get_page(self.current_page))
+        try:
+            await self.original_interaction.edit_original_response(view=self)
+        except discord.HTTPException:
+            log.debug("could not refresh a shop menu after a discount was used")
 
     def set_options(self, items: list[MerchantItem]):
-        discount = self.shop.discount_now()
+        discount, _ = self.discount()
         options: list[discord.SelectOption] = []
         for item in items:
             asked = item.asked_price
@@ -226,7 +301,7 @@ class BuyItemView(Pages):
             return
         # read again at the click, not when the menu was built: a happy hour that ran out while the
         # player was browsing must not still take berries off
-        discount = self.shop.discount_now()
+        discount, code = self.discount()
         if item.sold_in_bulk:
             # a pack or a boost asks how many first. The modal has to be the first answer, so nothing is
             # deferred on this path
@@ -237,7 +312,9 @@ class BuyItemView(Pages):
                     "You're not registred in the economy system yet.", ephemeral=True
                 )
                 return
-            await ask_quantity(interaction, player, item, shop=self.shop, discount_percent=discount)
+            await ask_quantity(
+                interaction, player, item, shop=self.shop, discount_percent=discount, code=code, after=self.refresh_code
+            )
             return
         await interaction.response.defer(thinking=True, ephemeral=True)
 
@@ -248,8 +325,15 @@ class BuyItemView(Pages):
             return
 
         try:
-            bought = await buy_item(self.bot, player, item, server_id=interaction.guild_id, discount_percent=discount)
+            async with covered_by(code):
+                bought = await buy_item(
+                    self.bot, player, item, server_id=interaction.guild_id, discount_percent=discount
+                )
         except PurchaseError as error:
             await interaction.followup.send(str(error))
             return
-        await interaction.followup.send(await purchase_message(self.bot, item, bought, discount_percent=discount))
+        await interaction.followup.send(
+            await purchase_message(self.bot, item, bought, discount_percent=discount, code=code)
+        )
+        if code is not None:
+            await self.refresh_code()

@@ -118,6 +118,7 @@ unregistered when the cog is removed (including on reload).
 | Hook | Context | When | Can |
 |---|---|---|---|
 | `spawn_check` | [`SpawnCheckContext`][ballsdex.core.hooks.SpawnCheckContext] | Before a natural spawn | Cancel |
+| `spawn_message` | [`SpawnMessageContext`][ballsdex.core.hooks.SpawnMessageContext] | Before the message of a spawn is built | Edit `content` |
 | `pre_catch` | [`PreCatchContext`][ballsdex.core.hooks.PreCatchContext] | After a correct guess, before catching | Cancel |
 | `catch_roll` | [`CatchRollContext`][ballsdex.core.hooks.CatchRollContext] | Before a new countryball is created | Edit `special`, `attack_bonus`, `health_bonus` |
 | `catch_message` | [`CatchMessageContext`][ballsdex.core.hooks.CatchMessageContext] | Before the catch message is sent | Edit `content` |

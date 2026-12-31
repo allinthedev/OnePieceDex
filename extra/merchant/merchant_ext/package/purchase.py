@@ -1,5 +1,6 @@
 import logging
 import random
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,8 @@ from eventpass_app.models import EventPass, PassWalletEntry
 from eventshop_app.boosts import buy_or_extend, describe
 from eventshop_app.models import ActiveBoost, BoostKind
 from merchant_app.models import GlobalShop, MerchantItem, MerchantPurchase, merchant_items
+from redeem_app import discounts
+from redeem_app.models import ShopDiscount
 
 from ballsdex.core.game_events import Event, EventContext, bus
 from bd_models.models import BallInstance, Player
@@ -80,6 +83,42 @@ async def _boost(item: MerchantItem):
 def _price(item: MerchantItem, discount_percent: int) -> int:
     """What this costs after the shop's happy hour, in whichever of its prices it carries."""
     return GlobalShop.discounted(item.asked_price, discount_percent)
+
+
+def discount_for(shop: GlobalShop | None, code: ShopDiscount | None) -> tuple[int, ShopDiscount | None]:
+    """
+    The percent a purchase gets right now, and the player's own discount when that is where it comes from.
+
+    The two never add up: a happy hour at least as good is used instead, and the player keeps their discount.
+    """
+    happy_hour = shop.discount_now() if shop is not None else 0
+    if code is not None and code.percent > happy_hour:
+        return code.percent, code
+    return happy_hour, None
+
+
+@asynccontextmanager
+async def covered_by(code: ShopDiscount | None, quantity: int = 1):
+    """
+    Spend a player's discount on the purchase made inside, and give it back if that purchase is refused.
+
+    Raises
+    ------
+    PurchaseError
+        The discount ran out or was spent in the meantime. Nothing was charged.
+    """
+    if code is None:
+        yield
+        return
+    if not await discounts.take(code, quantity):
+        raise PurchaseError(
+            "Your discount has expired, or does not cover that many items any more. Nothing was taken from you."
+        )
+    try:
+        yield
+    except PurchaseError:
+        await discounts.give_back(code, quantity)
+        raise
 
 
 def _times(count: int) -> str:
@@ -632,6 +671,7 @@ async def purchase_message(
     bought: "Bought | list[Bought] | list[BallInstance]",
     *,
     discount_percent: int = 0,
+    code: ShopDiscount | None = None,
 ) -> str:
     """
     What the player reads once a purchase went through. `bought` is what `buy_item` or `buy_many` returned:
@@ -682,7 +722,9 @@ async def purchase_message(
     asked = item.asked_price
     if discount_percent and asked and unit != asked:
         shown = (await price_label(bot, item, asked)).strip("*!")
-        text += f"\n-# Happy hour: {discount_percent}% off, down from {shown}" + (" each." if quantity > 1 else ".")
+        text += f"\n-# {'Your code' if code else 'Happy hour'}: {discount_percent}% off, down from {shown}" + (
+            " each." if quantity > 1 else "."
+        )
     if item.stock is not None:
         text += f"\n-# {item.stock_text}"
     return text
@@ -699,11 +741,15 @@ class BulkOffer:
     stock_left: int | None
     limit_left: int | None
     affordable: int | None
+    # how many a discount won with a code covers, when one is in use
+    code_left: int | None = None
 
     @property
     def most(self) -> int:
         """The largest quantity that would go through right now."""
-        bounds = [bound for bound in (self.stock_left, self.limit_left, self.affordable) if bound is not None]
+        bounds = [
+            bound for bound in (self.stock_left, self.limit_left, self.affordable, self.code_left) if bound is not None
+        ]
         return max(min([MAX_BULK, *bounds]), 0)
 
 
