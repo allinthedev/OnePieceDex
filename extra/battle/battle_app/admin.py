@@ -176,6 +176,7 @@ class BattleSettingsAdmin(admin.ModelAdmin):
                     "fruit_group",
                     "default_equip_percent",
                     "full_set_bonus_percent",
+                    "item_special_percent",
                     "resistance_floor",
                     "resistance_ceiling",
                 ],
@@ -222,8 +223,10 @@ class BattleSpecialBonusAdmin(admin.ModelAdmin):
             {
                 "description": "A flat bonus for every character card of one special. It is added to the "
                 "attack and to the health alike, and the health is then multiplied like the rest of the "
-                "card's health. A special with no line here gives nothing in a battle. A change applies to "
-                "the characters added to a deck from then on.",
+                "card's health. A special with no line here gives nothing in a battle. A weapon or a "
+                "devil fruit of the special gets a share of it, set for all specials in the battle settings "
+                "(<b>special bonus on items</b>). A change applies to the characters added to a deck, and the "
+                "items handed over, from then on.",
                 "fields": ["special", "bonus", "note"],
             },
         )
@@ -248,7 +251,8 @@ class BattleSeasonSpecialBonusInline(admin.TabularInline):
     verbose_name = "bonus for a special"
     verbose_name_plural = (
         "Bonuses for specials: flat ATK and HP for the character cards of a special while the season runs, "
-        "on top of what that special is worth all year. E.g. Shiny +500."
+        "on top of what that special is worth all year. E.g. Shiny +500. A weapon or a devil fruit of the "
+        "special gets the share of it set in the battle settings."
     )
 
 
