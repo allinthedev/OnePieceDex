@@ -220,6 +220,7 @@ async def hidden(w, cog):
         await config.asave()
         r.ok("unless staff say so", await sync(codes.hide)(Origin.SPAWN, 1, kaido))
         await targets(kaido)
+        await staff_code_shown(kaido, config)
         config.max_per_day = 1
         await config.asave()
         r.check("the limit of the day holds", await sync(codes.hide)(Origin.SPAWN, h.GUILD_ID, kaido), None)
@@ -280,6 +281,54 @@ async def targets(kaido: int):
     r.check("the code takes the uses of its prize", (code.max_uses, code.uses_per_player), (6, 2))
     plain.hidden_chance, plain.hidden_weight, plain.hidden_uses, plain.hidden_uses_per_player = None, 5, 1, 1
     await plain.asave()
+
+
+async def staff_code_shown(kaido: int, config: RedeemSettings):
+    """A code staff wrote, shown as it is. Codes of the bot's own are at 100 here, so they fill in when it is not."""
+    luffy = next(pk for pk in h.bd.balls if pk != kaido)
+    now = h.timezone.now()
+    prize = await Prize.objects.acreate(name=f"{P} shown", berries_min=1, berries_max=1, announced_as="a Hornet")
+    code = await RedeemCode.objects.acreate(code=f"{P}HappyNY", prize=prize, show_catch_chance=100)
+
+    async def shown(origin=Origin.CATCH, ball=kaido, guild=h.GUILD_ID) -> bool:
+        line = await sync(codes.hide)(origin, guild, ball)
+        return f"`{code.code}` on </redeem> for a Hornet" in (line or "")
+
+    async def when(**values) -> bool:
+        before = {name: getattr(code, name) for name in values}
+        await RedeemCode.objects.filter(pk=code.pk).aupdate(**values)
+        try:
+            return await shown()
+        finally:
+            await RedeemCode.objects.filter(pk=code.pk).aupdate(**before)
+
+    made = await RedeemCode.objects.acount()
+    r.check("the code of staff is in every catch", [await shown() for _ in range(5)], [True] * 5)
+    r.check("and no code is made for it", await RedeemCode.objects.acount(), made)
+    r.check("not in a spawn, left at 0", await shown(Origin.SPAWN), False)
+    r.check("switched off", await when(enabled=False), False)
+    r.check("not started", await when(starts_at=now + timedelta(hours=1)), False)
+    r.check("over", await when(expires_at=now), False)
+    player, _ = await h.Player.objects.aget_or_create(discord_id=h.ID_ROOT + BLOCK * 1000 + 60)
+    await sync(codes.redeem)(code.code, player.pk)
+    r.check("used up", await when(max_uses=1), False)
+    r.check("still some left", await when(max_uses=2), True)
+    await prize.only_balls.aset([luffy])
+    r.check("its prize kept for a treasure", [await shown(ball=b) for b in (kaido, luffy)], [False, True])
+    await prize.only_balls.aclear()
+
+    limits = config.max_per_day, config.hidden_enabled
+    config.max_per_day, config.hidden_enabled, config.main_server_only = 0, False, True
+    await config.asave()
+    r.check("with the bot's own codes off", await shown(), True)
+    r.check("only in the main server when asked", await shown(guild=1), False)
+    config.max_per_day, config.hidden_enabled = limits
+    config.main_server_only = False
+    await config.asave()
+    await RedeemCode.objects.filter(pk=code.pk).aupdate(show_catch_chance=50)
+    seen = sum([await shown() for _ in range(200)])
+    r.ok("half of the catches at 50", 60 <= seen <= 140, seen)
+    await RedeemCode.objects.filter(pk=code.pk).aupdate(show_catch_chance=0)
 
 
 async def shop_discounts(w, cog):
@@ -412,7 +461,14 @@ def panel():
     r.check("a code opens", client.get(reverse("admin:redeem_app_redeemcode_change", args=[code.pk])).status_code, 200)
     page = client.post(
         reverse("admin:redeem_app_redeemcode_add"),
-        {"code": f"{P}made", "prize": prize.pk, "enabled": "on", "uses_per_player": 2},
+        {
+            "code": f"{P}made",
+            "prize": prize.pk,
+            "enabled": "on",
+            "uses_per_player": 2,
+            "show_spawn_chance": 0,
+            "show_catch_chance": 50,
+        },
     )
     made = RedeemCode.objects.filter(code=f"{P}made").first()
     r.check("one is made from the panel", (page.status_code, made and made.origin), (302, "staff"))

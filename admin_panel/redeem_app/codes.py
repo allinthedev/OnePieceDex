@@ -16,7 +16,7 @@ from currency_app.ledger import adjust_money
 from currency_app.models import BerryTransaction
 from discord.utils import format_dt
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Count, Q, QuerySet
 from django.utils import timezone
 from eventpass_app.models import EventPass
 from eventpass_app.rewards import give_bundle
@@ -104,6 +104,16 @@ def _give(code: RedeemCode, player_id: int, server_id: int | None, channel_id: i
     return lines
 
 
+def _prizes_on(ball_id: int, special_id: int | None) -> QuerySet[Prize]:
+    """The prizes whose codes may appear on this treasure, caught with this special."""
+    anywhere = Q(only_balls__isnull=True, only_groups__isnull=True)
+    here = Prize.objects.filter(anywhere | Q(only_balls=ball_id) | Q(only_groups__countryballs=ball_id))
+    with_special = Q(only_specials__isnull=True)
+    if special_id is not None:
+        with_special |= Q(only_specials=special_id)
+    return here.filter(with_special).distinct()
+
+
 def _prize_for(chance: float, ball_id: int, special_id: int | None) -> Prize | None:
     """
     Roll for the prize to hide on this treasure, None most of the time.
@@ -111,12 +121,7 @@ def _prize_for(chance: float, ball_id: int, special_id: int | None) -> Prize | N
     The prizes with a chance of their own are rolled one by one, in no fixed order. Then the chance of the settings
     decides for all the others together, and their weights say which.
     """
-    anywhere = Q(only_balls__isnull=True, only_groups__isnull=True)
-    here = Prize.objects.filter(anywhere | Q(only_balls=ball_id) | Q(only_groups__countryballs=ball_id))
-    with_special = Q(only_specials__isnull=True)
-    if special_id is not None:
-        with_special |= Q(only_specials=special_id)
-    prizes = list(here.filter(with_special).distinct())
+    prizes = list(_prizes_on(ball_id, special_id))
     own = [prize for prize in prizes if prize.hidden_chance is not None]
     random.shuffle(own)
     for prize in own:
@@ -128,15 +133,52 @@ def _prize_for(chance: float, ball_id: int, special_id: int | None) -> Prize | N
     return random.choices(shared, weights=[prize.hidden_weight for prize in shared])[0]
 
 
+def _staff_code(origin: str, ball_id: int, special_id: int | None) -> RedeemCode | None:
+    """
+    Roll for a code written by staff to show as it is. Only one that still works is ever shown.
+
+    Nothing is made here, so the limit of codes per day has no say in it.
+    """
+    now = timezone.now()
+    spawn = origin == RedeemCode.Origin.SPAWN
+    shown = (
+        RedeemCode.objects.filter(
+            Q(starts_at__isnull=True) | Q(starts_at__lte=now),
+            Q(expires_at__isnull=True) | Q(expires_at__gt=now),
+            **{"show_spawn_chance__gt" if spawn else "show_catch_chance__gt": 0},
+            enabled=True,
+            origin=RedeemCode.Origin.STAFF,
+            prize__in=_prizes_on(ball_id, special_id).order_by().values("pk"),
+        )
+        .select_related("prize")
+        .annotate(used=Count("redemptions"))
+    )
+    codes = [code for code in shown if code.max_uses is None or code.used < code.max_uses]  # pyright: ignore[reportAttributeAccessIssue]
+    random.shuffle(codes)
+    for code in codes:
+        if random.random() * 100 < (code.show_spawn_chance if spawn else code.show_catch_chance):
+            return code
+    return None
+
+
+def _line(config: RedeemSettings, prize: Prize, code: str) -> str:
+    # replaced rather than formatted: a stray brace typed in the panel must not break a spawn
+    return config.text.replace("{prize}", prize.announced_as).replace("{code}", code)
+
+
 def hide(origin: str, guild_id: int | None, ball_id: int, special_id: int | None = None) -> str | None:
     """
-    Roll for a hidden code. Returns the line to add to the message, or None, which is nearly always.
+    Roll for a code to put in a message. Returns the line to add, or None, which is nearly always.
+
+    A code staff asked to show comes first; a message never carries two.
     """
     config = RedeemSettings.load()
+    if config.main_server_only and (guild_id is None or guild_id != settings.main_server_id):
+        return None
+    if staff_code := _staff_code(origin, ball_id, special_id):
+        return _line(config, staff_code.prize, staff_code.code)
     words = config.word_list()
     if not config.hidden_enabled or not words:
-        return None
-    if config.main_server_only and (guild_id is None or guild_id != settings.main_server_id):
         return None
     now = timezone.now()
     today = RedeemCode.objects.exclude(origin=RedeemCode.Origin.STAFF).filter(created_at__gt=now - timedelta(days=1))
@@ -164,7 +206,6 @@ def hide(origin: str, guild_id: int | None, ball_id: int, special_id: int | None
         except IntegrityError:
             continue
         log.info("code %s hidden in a %s of server %s, for %s", name, origin, guild_id, prize)
-        # replaced rather than formatted: a stray brace typed in the panel must not break a spawn
-        return config.text.replace("{prize}", prize.announced_as).replace("{code}", name)
+        return _line(config, prize, name)
     log.warning("no free name left for a hidden code: add words or digits in the panel")
     return None

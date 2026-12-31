@@ -96,7 +96,17 @@ class PrizeAdmin(admin.ModelAdmin):
 @admin.register(RedeemCode)
 class RedeemCodeAdmin(admin.ModelAdmin):
     save_on_top = True
-    list_display = ("code", "prize", "origin", "used", "state", "expires_at", "created_at")
+    list_display = (
+        "code",
+        "prize",
+        "origin",
+        "used",
+        "state",
+        "show_spawn_chance",
+        "show_catch_chance",
+        "expires_at",
+        "created_at",
+    )
     list_filter = ("origin", "enabled", "prize")
     list_select_related = ("prize",)
     search_fields = ("code", "prize__name")
@@ -105,6 +115,16 @@ class RedeemCodeAdmin(admin.ModelAdmin):
     fieldsets = [
         (None, {"fields": ["code", "prize", "enabled"]}),
         ("Limits", {"fields": ["uses_per_player", "max_uses", "starts_at", "expires_at"]}),
+        (
+            "Show it in the messages",
+            {
+                "fields": ["show_spawn_chance", "show_catch_chance"],
+                "description": "The bot adds this code, as you wrote it, to some spawn or catch messages while it "
+                "works, with the text of the <b>Redeem settings</b>. Everybody sees the same code, so its uses per "
+                "player hold. Two settings still apply: main server only, and the treasures, groups or specials its "
+                "prize is kept for. Give its prize a hidden weight of 0, or the bot also makes its own codes for it.",
+            },
+        ),
         ("Where it comes from", {"fields": ["origin", "guild_id", "created_at"]}),
     ]
 
