@@ -29,8 +29,10 @@ DEFAULT_TEXT = "🎁 Use code `{code}` on </redeem> for {prize}!"
 plain_word = RegexValidator(r"^[A-Za-z0-9_-]+$", "Letters, digits, - and _ only, with no space.")
 
 
-def percent_field(help_text: str) -> models.FloatField:
-    return models.FloatField(default=1, validators=(MinValueValidator(0), MaxValueValidator(100)), help_text=help_text)
+def percent_field(help_text: str, default: float = 1) -> models.FloatField:
+    return models.FloatField(
+        default=default, validators=(MinValueValidator(0), MaxValueValidator(100)), help_text=help_text
+    )
 
 
 class RedeemSettings(models.Model):
@@ -258,6 +260,12 @@ class RedeemCode(models.Model):
     )
     expires_at = models.DateTimeField(
         null=True, blank=True, help_text="It stops working then. Left empty, it never does. Times are UTC."
+    )
+    show_spawn_chance = percent_field(
+        "Chance, in percent, that a natural spawn shows this very code. 0 for never.", default=0
+    )
+    show_catch_chance = percent_field(
+        "Chance, in percent, that a catch message shows this very code. 0 for never.", default=0
     )
     origin = models.CharField(max_length=8, choices=Origin.choices, default=Origin.STAFF, editable=False)
     guild_id = models.BigIntegerField(null=True, blank=True, editable=False)
