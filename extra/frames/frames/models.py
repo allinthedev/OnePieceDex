@@ -7,6 +7,7 @@ class FrameBall(Ball):
     No new database table is created; all frame data lives in Ball.capacity_logic
     as ``{"MM-DD-YYYY": {"card": "...", "spawn": "...", "credits": "...", "catch": "..."}}``, and
     ``{"MM-DD-YYYY:<special id>": {...}}`` for a frame of the treasures of a special only (``:0`` without special).
+    An optional ``"animation"`` is a file played over the whole card.
     """
 
     class Meta:

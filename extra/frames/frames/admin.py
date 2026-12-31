@@ -225,6 +225,15 @@ class FrameForm(forms.Form):
         help_text="Where the card art goes: in the artwork square of the regular card, or over the whole card "
         "with the name, ability and stats written on top.",
     )
+    animation = forms.ImageField(
+        required=False,
+        help_text="Animated WebP, GIF or PNG with transparency, played over the whole card and under the text. "
+        "Without a card art above, it plays over the treasure's own card art, in the artwork square. "
+        "Leave blank to keep existing.",
+    )
+    remove_animation = forms.BooleanField(
+        required=False, help_text="Take the animation off this frame. Does nothing when a new one is uploaded above."
+    )
     credits = forms.CharField(max_length=256, help_text="Artwork credits line.")
     catch_phrase = forms.CharField(
         max_length=512,
@@ -245,6 +254,12 @@ class FrameForm(forms.Form):
         if art and (problem := upload_problem(art)):
             raise ValidationError(problem)
         return art
+
+    def clean_animation(self):
+        file = self.cleaned_data.get("animation")
+        if file and (problem := upload_problem(file, needs_transparency=True)):
+            raise ValidationError(problem)
+        return file
 
     def clean(self) -> dict[str, Any]:
         cleaned = super().clean()
@@ -398,12 +413,16 @@ def store_frame(ball: Ball, cleaned: dict[str, Any], *, replacing: str | None = 
 
     safe_name = re.sub(r"[^a-z0-9]+", "_", ball.country.lower()).strip("_")
     file_key = re.sub(r"[^a-z0-9_-]+", "_", key)
-    for field, part in (("spawn_art", "spawn"), ("card_art", "card")):
+    for field, part in (("spawn_art", "spawn"), ("card_art", "card"), ("animation", "animation")):
         upload = cleaned.get(field)
         if upload:
             entry[part] = _save_art(upload.read(), f"frame_{safe_name}_{file_key}_{part}.{_extension(upload)}")
-        elif kept.get(part):
+        elif kept.get(part) and not (part == "animation" and cleaned.get("remove_animation")):
             entry[part] = kept[part]
+    if entry.get("animation") and not entry.get("card"):
+        # a card is known as framed by its card art, so the treasure's own is written down
+        entry["card"] = ball.collection_card.name
+        entry["full_art"] = False
 
     capacity[key] = entry
     with transaction.atomic():
@@ -429,6 +448,7 @@ def _preview(frame: dict[str, Any]) -> dict[str, Any]:
         **frame,
         "card_url": f"/media/{data['card']}" if data.get("card") else "",
         "spawn_url": f"/media/{data['spawn']}" if data.get("spawn") else "",
+        "animation_url": f"/media/{data['animation']}" if data.get("animation") else "",
     }
 
 

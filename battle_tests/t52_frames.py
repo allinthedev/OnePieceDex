@@ -457,6 +457,55 @@ def panel_section(ball: Ball, player: Player, client: Client):
     )
 
 
+def veil() -> SimpleUploadedFile:
+    """A small animation with transparency."""
+    pictures = []
+    for colour in ((0, 200, 0), (0, 0, 200)):
+        picture = Image.new("RGBA", (143, 200), (0, 0, 0, 0))
+        picture.paste((*colour, 90), (20, 100, 60, 110))
+        picture.paste((*colour, 255), (0, 0, 143, 100))
+        pictures.append(picture)
+    out = io.BytesIO()
+    pictures[0].save(out, "WEBP", save_all=True, append_images=pictures[1:], duration=100, lossless=True)
+    return SimpleUploadedFile("veil.webp", out.getvalue())
+
+
+def animation_section(ball: Ball, player: Player, client: Client):
+    r.section("the panel: an animation over the card")
+    key = "zz-t52-veil"
+    url = reverse("admin:frames_frameball_change", args=[ball.pk])
+    edit = reverse("admin:frames_frameball_edit", args=[ball.pk, key])
+
+    def post(to, **data):
+        base = {"name": key, "no_date": "on", "credits": "Me", "catch_phrase": "!", "card_layout": "full_art"}
+        status = client.post(to, {**base, **data}).status_code
+        ball.refresh_from_db()
+        return status, ball.capacity_logic.get(key, {})
+
+    status, entry = post(url, card_art=upload("card.png"), animation=veil())
+    r.check("saved with the card art", (status, bool(entry.get("card")), entry.get("full_art")), (302, True, True))
+    r.ok("and in a file of its own", entry.get("animation") not in (None, entry.get("card")), entry)
+    card = BallInstance.objects.create(ball=ball, player=player, extra_data=fu.instance_copy(entry))
+    r.check("a card wearing it carries it", card.extra_data.get("animation"), entry.get("animation"))
+    for name, page in (("list", url), ("change", edit)):
+        r.ok(f"the {name} page shows it", entry["animation"] in client.get(page).content.decode())
+    kept = entry["animation"]
+    r.check("saving again keeps it", post(edit)[1].get("animation"), kept)
+    entry = post(edit, remove_animation="on")[1]
+    r.check("the box takes it off, not the art", ("animation" in entry, bool(entry.get("card"))), (False, True))
+    card.refresh_from_db()
+    r.check("and off the cards that wear it", "animation" in card.extra_data, False)
+
+    Ball.objects.filter(pk=ball.pk).update(capacity_logic={k: v for k, v in ball.capacity_logic.items() if k != key})
+    ball.refresh_from_db()
+    entry = post(url, animation=veil())[1]
+    r.check(
+        "with no card art, the treasure's own is used, in the square",
+        (entry.get("card"), entry.get("full_art"), bool(entry.get("animation"))),
+        (ball.collection_card.name, False, True),
+    )
+
+
 def merge_section(ball: Ball, player: Player):
     r.section("the merge of the frames stored one entry a day")
 
@@ -593,6 +642,9 @@ def everything():
             Ball.objects.filter(pk=ball.pk).update(capacity_logic=original)
             ball.refresh_from_db()
             panel_section(ball, player, client)
+            Ball.objects.filter(pk=ball.pk).update(capacity_logic=original)
+            ball.refresh_from_db()
+            animation_section(ball, player, client)
             Ball.objects.filter(pk=ball.pk).update(capacity_logic=original)
             merge_section(ball, player)
     finally:

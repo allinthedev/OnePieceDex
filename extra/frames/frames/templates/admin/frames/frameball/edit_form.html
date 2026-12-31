@@ -29,6 +29,10 @@
           <small>{% trans "Card art now" %}</small><br />
           {% if frame.card_url %}<img src="{{ frame.card_url }}" style="max-height:120px" />{% else %}&mdash;{% endif %}
         </td>
+        <td style="padding:6px 16px 6px 0">
+          <small>{% trans "Animation now" %}</small><br />
+          {% if frame.animation_url %}<img src="{{ frame.animation_url }}" style="max-height:120px" />{% else %}&mdash;{% endif %}
+        </td>
         <td style="padding:6px 0">
           <small>{% trans "Spawn art now" %}</small><br />
           {% if frame.spawn_url %}<img src="{{ frame.spawn_url }}" style="max-height:120px" />{% else %}&mdash;{% endif %}

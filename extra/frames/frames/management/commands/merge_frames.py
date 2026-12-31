@@ -75,6 +75,7 @@ def signature(entry: dict, prints: Fingerprints) -> tuple:
     return tuple(repr(entry.get(name)) for name in SAME_FIELDS) + (
         prints.of(entry.get("card")),
         prints.of(entry.get("spawn")),
+        prints.of(entry.get("animation")),
     )
 
 

@@ -1,5 +1,5 @@
 """
-Cards that move: a special with an animation over it, or a frame whose art is animated.
+Cards that move: a special or a frame with an animation over it, or a frame whose art is animated.
 
 A moving card is the regular card cut in layers. What stays still is drawn once, then each picture of the animation
 is slipped between the art and the text, and the whole is saved as an animated WebP. It is smaller than a still
@@ -129,16 +129,16 @@ class MovingArt:
 
 
 def compose(
-    card: Image.Image, text: Image.Image, art: MovingArt | None, animation: Clip | None
+    card: Image.Image, text: Image.Image, art: MovingArt | None, animations: list[Clip]
 ) -> tuple[Image.Image, dict[str, Any]]:
     """
     Put the layers together, once per picture.
 
-    `card` is the finished art of the still card, `text` everything written over it on a transparent layer. The
-    longer animation gives the rhythm, the other one loops under it.
+    `card` is the finished art of the still card, `text` everything written over it on a transparent layer.
+    `animations` are played over the art, the last one on top. The longest animation gives the rhythm, the others loop.
     """
     size = ANIMATED_CARD_SIZE
-    clips = [clip for clip in (art and art.clip, animation) if clip]
+    clips = [art.clip, *animations] if art else animations
     rhythm = max(clips, key=lambda clip: clip.length)
     text = text.resize(size)
     base = (art.under if art else card).convert("RGBA").resize(size)
@@ -153,8 +153,8 @@ def compose(
             picture.paste(art.clip.at(start), art.corner)
             if over:
                 picture.alpha_composite(over)
-        if animation:
-            picture.alpha_composite(animation.at(start))
+        for clip in animations:
+            picture.alpha_composite(clip.at(start))
         picture.alpha_composite(text)
         pictures.append(picture.convert("RGB"))
         durations.append(end - start)

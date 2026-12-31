@@ -107,6 +107,7 @@ def draw_card_default(
     artwork: str | None = None,
     full_art: str | None = None,
     artwork_credits: str | None = None,
+    animation_over: str | None = None,
 ) -> tuple[Image.Image, dict[str, Any]]:
     """
     Draw the regular card of a countryball instance.
@@ -125,6 +126,9 @@ def draw_card_default(
         ability, stats and credits are written over it.
     artwork_credits: str | None
         Author of the artwork drawn, instead of the countryball's artwork author.
+    animation_over: str | None
+        Path of an animation with transparency played over the whole card and under the text, above the one of the
+        special when both have one.
     """
     regime = ball_instance.countryball.cached_regime
     special = ball_instance.specialcard
@@ -170,6 +174,7 @@ def draw_card_default(
         # the regime's colour is for the cards that actually show its background
         regime_colour=not full_art and not background,
         moving_art=moving_art,
+        animation_over=animation_over,
     )
 
 
@@ -188,19 +193,17 @@ def open_moving_art(under: Image.Image, artwork: str | None, full_art: str | Non
     return animation.MovingArt(clip, under.copy(), (left, top)) if clip else None
 
 
-def lay_animation(ball_instance: "BallInstance", image: Image.Image) -> animation.Clip | None:
+def lay_animation(path: str, image: Image.Image) -> animation.Clip | None:
     """
-    Read the animation of the special and lay its first picture over the card, which is what a still card shows
+    Read an animation played over the card and lay its first picture over the card, which is what a still card shows
     and what the color of the credits is read from. None when there is nothing to animate.
     """
-    if not (file := ball_instance.special_animation):
-        return None
     try:
-        with Image.open(file.path) as first:
+        with Image.open(path) as first:
             image.alpha_composite(ImageOps.fit(first.convert("RGBA"), image.size))
-        return animation.open_clip(file.path, animation.ANIMATED_CARD_SIZE)
+        return animation.open_clip(path, animation.ANIMATED_CARD_SIZE)
     except Exception:
-        log.exception("Could not read the animation of the special %s, leaving it out", ball_instance.specialcard)
+        log.exception("Could not read the animation %s, leaving it out", path)
         return None
 
 
@@ -226,6 +229,7 @@ def put_card_info(
     credit_special: bool = True,
     regime_colour: bool = False,
     moving_art: animation.MovingArt | None = None,
+    animation_over: str | None = None,
 ) -> tuple[Image.Image, dict[str, Any]]:
     """
     Write the name, ability, stats, credits and icons of a card over its finished art.
@@ -242,6 +246,8 @@ def put_card_info(
         Whether the credits may use the colour set on the regime.
     moving_art: MovingArt | None
         The art of the card when it is animated. `image` then holds its first picture.
+    animation_over: str | None
+        Path of an animation played over the card, above the one of the special.
     """
     ball = ball_instance.countryball
     special = ball_instance.specialcard
@@ -258,12 +264,17 @@ def put_card_info(
     economy_icon = open_image(ball.cached_economy.icon) if ball.cached_economy else None
 
     # what moves goes under the text, so on a moving card the text is written on a layer of its own
-    card = image.copy() if ball_instance.special_animation else image
-    clip = lay_animation(ball_instance, image)
-    if ball_instance.special_animation and cache_key is not None:
+    special_animation = ball_instance.special_animation
+    paths = [path for path in (special_animation and special_animation.path, animation_over) if path]
+    card = image.copy() if paths else image
+    clips = [clip for path in paths if (clip := lay_animation(path, image))]
+    if animation_over:
+        # like a full art, every animation given here needs its own credits color
+        cache_key = None
+    elif special_animation and cache_key is not None:
         cache_key += " + animation"
     finished_art = image
-    if clip or moving_art:
+    if clips or moving_art:
         image = Image.new("RGBA", image.size)
 
     draw = ImageDraw.Draw(image)
@@ -357,6 +368,6 @@ def put_card_info(
         image.paste(economy_icon, (1200, 30), mask=economy_icon)
         economy_icon.close()
 
-    if clip or moving_art:
-        return animation.compose(card, image, moving_art, clip)
+    if clips or moving_art:
+        return animation.compose(card, image, moving_art, clips)
     return image, {"format": "WEBP"}

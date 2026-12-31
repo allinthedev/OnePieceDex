@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, "/work/battle_tests")
 import io  # noqa: E402
+import os  # noqa: E402
 import tempfile  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
@@ -19,6 +20,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
 from django.test import Client, override_settings  # noqa: E402
 from django.urls import reverse  # noqa: E402
 from frames.admin import FrameForm  # noqa: E402
+from frames.package.cog import FramesCog  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from ballsdex.core.image_generator import animation, image_gen  # noqa: E402
@@ -157,6 +159,42 @@ def cards():
         out = io.BytesIO()
         image.save(out, **kwargs)
         r.check("both can move, at the rhythm of the longer one", read(out.getvalue())[1], 3)
+
+        r.section("an animation over a frame")
+        over = default_storage.path(blink)
+        flat = default_storage.path(store("flat.png", still(RED)))
+        for name, options in (("full art", {"full_art": flat}), ("square", {"artwork": flat}), ("no art", {})):
+            image, kwargs = image_gen.draw_card(BallInstance(ball=ball), animation_over=over, **options)
+            out = io.BytesIO()
+            image.save(out, **kwargs)
+            data = out.getvalue()
+            r.check(f"{name}: it plays", [colour(data, i, ART) for i in (0, 1)], ["green", "blue"])
+            r.check(f"{name}: the card shows under it", colour(data, 1, LOWER), "red" if name == "full art" else "dark")
+        image, kwargs = image_gen.draw_card(both, full_art=default_storage.path(art), animation_over=over)
+        out = io.BytesIO()
+        image.save(out, **kwargs)
+        r.check("with moving art and a moving special", read(out.getvalue())[1], 3)
+        with animation.still():
+            image, kwargs = image_gen.draw_card(BallInstance(ball=ball), full_art=flat, animation_over=over)
+        r.check("sent still, it has one picture", (image.size, "save_all" in kwargs), (CARD_SIZE, False))
+        look = {"card": store("f2.png", still(RED)), "animation": blink}
+        r.ok("the card is known as moving", BallInstance(ball=ball, extra_data=look).animated_card)
+        # the way the bot draws it: from what the card holds, the art being read from ./media
+        here = os.getcwd()
+        patch = FramesCog(object())  # type: ignore[arg-type]
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                os.symlink(default_storage.path(""), os.path.join(folder, "media"))
+                os.chdir(folder)
+                for full in (True, False):
+                    data = card(extra_data={**look, "full_art": full})
+                    r.check(f"drawn by the bot, full art {full}: it moves", read(data)[1], 2)
+                    r.check("over the frame's art", colour(data, 0, LOWER), "red" if full else "dark")
+                os.chdir(here)
+        finally:
+            os.chdir(here)
+            patch.cog_unload()
+
         hides = {"card": store("f.png", still(RED)), "full_art": True, "hide_overlays": [only.pk]}
         r.ok(
             "a frame that hides the special hides its animation",
@@ -256,6 +294,16 @@ def panel():
     r.check("a frame takes an animation", frame_error(moving([GREEN, BLUE])), None)
     r.check("and a still picture", frame_error(still(RED)), None)
     r.ok("not one that is too long", frame_error(moving([GREEN, BLUE] * 40)))
+
+    def over_error(data):
+        form = FrameForm({}, {"animation": SimpleUploadedFile("a.webp", data)})
+        form.is_valid()
+        return str(form.errors.get("animation"))
+
+    see_through = moving([GREEN, BLUE], top_only=True)
+    r.check("an animation over the card is taken", over_error(see_through), "None")
+    r.ok("not an opaque one", "no transparency" in over_error(moving([GREEN, BLUE])))
+    r.ok("nor a still one", "does not move" in over_error(still((0, 0, 0, 0), mode="RGBA")))
 
 
 async def main(w: h.World):
