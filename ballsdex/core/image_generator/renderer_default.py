@@ -265,7 +265,8 @@ def put_card_info(
 
     # what moves goes under the text, so on a moving card the text is written on a layer of its own
     special_animation = ball_instance.special_animation
-    paths = [path for path in (special_animation and special_animation.path, animation_over) if path]
+    special_path = special_animation.path if special_animation else None
+    paths = [path for path in (special_path, animation_over) if path]
     card = image.copy() if paths else image
     clips = [clip for path in paths if (clip := lay_animation(path, image))]
     if animation_over:
