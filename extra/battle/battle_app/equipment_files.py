@@ -39,7 +39,7 @@ RESISTANCE_HEADER = ("character", "equipped_item", "against_item", "against_grou
 RELATION_HEADER = ("attacker", "defender", "group", "multiplier", "note")
 MIN_RELATION, MAX_RELATION = 0.1, 5.0
 NOTE_MAX_LENGTH = 200
-MAX_PERCENT = 1000
+MIN_PERCENT, MAX_PERCENT = -200, 1000
 MIN_MULTIPLIER, MAX_MULTIPLIER = 0.05, 5.0
 
 
@@ -131,8 +131,8 @@ def read_affinities(text: str, name: str = "affinities.csv") -> tuple[list[Affin
         except ValueError:
             errors.append(f"{where}: percent must be a whole number, not {row['percent']!r}.")
             continue
-        if not 0 <= percent <= MAX_PERCENT:
-            errors.append(f"{where}: percent must be between 0 and {MAX_PERCENT}, not {percent}.")
+        if not MIN_PERCENT <= percent <= MAX_PERCENT:
+            errors.append(f"{where}: percent must be between {MIN_PERCENT} and {MAX_PERCENT}, not {percent}.")
             continue
         line = AffinityLine(
             number, row["character"], row["item"], row["item_group"], percent, _note(row["note"], where, errors)

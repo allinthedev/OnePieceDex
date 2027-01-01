@@ -286,14 +286,29 @@ def _capacity_field(buff: Buff | None, battle_settings: BattleSettings) -> str:
     return f"{text[0].upper()}{text[1:]}. Usable {uses(battle_settings.capacity_uses_per_battle)} per battle."
 
 
+def _own_affinities(ball: Ball):
+    """The equip affinities written for this character or for a group it belongs to, the best ones first."""
+    mine = Q(character_id=ball.pk) | Q(character_group_id__in=group_ids_of(ball.pk))
+    return EquipAffinity.objects.filter(mine).select_related("item", "item_group").order_by("-percent", "pk")
+
+
+def _overruled(row: EquipAffinity, rows: list[EquipAffinity]) -> bool:
+    """Whether the line of a group says nothing here, the character having its own about the same item."""
+    same = (row.item_id, row.item_group_id)
+    return row.character_id is None and any(r.character_id and (r.item_id, r.item_group_id) == same for r in rows)
+
+
 async def _equipment_field(ball: Ball, battle_settings: BattleSettings) -> str:
     default = battle_settings.default_equip_percent
     # the rules of a season are told with the season, further down: here, what holds all year
-    rows = EquipAffinity.objects.filter(character_id=ball.pk, season__isnull=True).select_related("item", "item_group")
+    rows = [row async for row in _own_affinities(ball).filter(season__isnull=True)]
     own: list[tuple[int, str]] = []
     mastered: list[tuple[int, str]] = []
     poor: list[tuple[int, str]] = []
-    async for row in rows.order_by("-percent", "pk"):
+    harmful: list[tuple[int, str]] = []
+    for row in rows:
+        if _overruled(row, rows):
+            continue
         if row.item_id is not None:
             if not row.item.enabled:  # pyright: ignore[reportOptionalMemberAccess]
                 continue
@@ -301,7 +316,9 @@ async def _equipment_field(ball: Ball, battle_settings: BattleSettings) -> str:
         else:
             name = f"any of **{row.item_group}**"
         entry = (row.percent, f"- {name}: **{row.percent}%**")
-        if row.percent < default:
+        if row.percent < 0:
+            harmful.append(entry)
+        elif row.percent < default:
             poor.append(entry)
         elif row.item_id is not None:
             own.append(entry)
@@ -309,7 +326,12 @@ async def _equipment_field(ball: Ball, battle_settings: BattleSettings) -> str:
             mastered.append(entry)
 
     lines: list[str] = []
-    for title, entries in (("Its own items", own), ("Kinds it masters", mastered), ("What it cannot really use", poor)):
+    for title, entries in (
+        ("Its own items", own),
+        ("Kinds it masters", mastered),
+        ("What it cannot really use", poor),
+        ("What weakens it: that share of the item's stats is taken away", harmful),
+    ):
         if entries:
             lines.append(f"**{title}**")
             lines += [text for _, text in entries]
@@ -522,10 +544,13 @@ async def _season_field(ball: Ball, season: BattleSeason, battle_settings: Battl
     )
     async for row in synergies.select_related("first", "second", "first_group", "second_group").order_by("pk"):
         lines.append(f"- {synergy_text(row)}")
-    seasonal = EquipAffinity.objects.filter(character_id=ball.pk, season=season).select_related("item", "item_group")
-    async for row in seasonal.order_by("-percent", "pk"):
+    seasonal = [row async for row in _own_affinities(ball).filter(season=season)]
+    for row in seasonal:
+        if _overruled(row, seasonal):
+            continue
         what = f"**{row.item.country}**" if row.item_id else f"any of **{row.item_group}**"  # pyright: ignore[reportOptionalMemberAccess]
-        lines.append(f"- Holding {what}: **{row.percent}%** of the item's stats this season.")
+        weakens = ", taken away from it" if row.percent < 0 else ""
+        lines.append(f"- Holding {what}: **{row.percent}%** of the item's stats this season{weakens}.")
     resisting = EquipResistance.objects.filter(character_id=ball.pk, season=season).select_related(*RESISTANCE_SIDES)
     async for row in resisting.order_by("multiplier", "pk"):
         worn, against = resistance_sides(row)

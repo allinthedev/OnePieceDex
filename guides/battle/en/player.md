@@ -73,8 +73,11 @@ whoever holds it — but how much of it depends on **who** that is:
 - **A kind they master** — a swordsman with somebody else's blade: **110 to 150%**.
 - **Anything else** — **50%**.
 - **Something they cannot use** — Luffy with a sword, Sanji with any weapon at all: even less.
+- **Something that works against them** — shown as a **negative** percent with a ⚠️: that share of the item's
+  stats is **taken away** from them. `/battle info character:` lists what weakens a character.
 
-Hand a character both a weapon and a fruit and they get **+10%** on top of everything.
+Hand a character both a weapon and a fruit and they get **+10%** on top of everything, unless one of the two
+weakens them.
 
 **Special items hit harder.** A weapon or a devil fruit wearing a special that gives a bonus in battle —
 ✨ Shiny all year, or the special of the current season, like ❄️ Christmas 2026 — gets **25%** of that bonus
@@ -208,6 +211,9 @@ rules that always apply.
 A battle belongs to the season running when the fight **begins** (both players ready), and keeps it to the
 end: a season that closes in the middle of your fight changes nothing for that fight. The board shows the
 season under the decks.
+
+Characters who are **in synergy** this season carry a 🤝 line in the deck as soon as they are in it together.
+The bonus itself is added when the fight begins: until then, the health shown in the plan is without it.
 
 ---
 

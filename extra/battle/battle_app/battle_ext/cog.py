@@ -226,12 +226,14 @@ async def equip_percent(
 ) -> int:
     """
     The share of this item's stats this character gets, from the affinity table: their own line for it,
-    their line for its kind, the line of its kind for anybody, or the default in the settings. A line of
-    the season running wins over a year-round one as precise.
+    their line for its kind, the lines of a group they belong to, the line of its kind for anybody, or the
+    default in the settings. A line of the season running wins over a year-round one as precise.
     """
     item_groups = group_ids_of(item_ball_id)
+    character_groups = group_ids_of(character_ball_id)
     rows = (
         EquipAffinity.objects.filter(Q(character_id=character_ball_id) | Q(character__isnull=True))
+        .filter(Q(character_group__isnull=True) | Q(character_group_id__in=character_groups))
         .filter(Q(item_id=item_ball_id) | Q(item_group_id__in=item_groups))
         .filter(in_season(season_id))
     )
@@ -243,11 +245,18 @@ async def equip_percent(
             group_id=row.item_group_id,
             pk=row.pk,
             seasonal=row.season_id is not None,
+            character_group_id=row.character_group_id,
         )
         async for row in rows
     ]
     return affinity_percent(
-        rules, character_ball_id, item_ball_id, item_groups, group_sizes(), battle_settings.default_equip_percent
+        rules,
+        character_ball_id,
+        item_ball_id,
+        item_groups,
+        group_sizes(),
+        battle_settings.default_equip_percent,
+        character_groups,
     )
 
 
@@ -383,9 +392,14 @@ async def get_matchup_multiplier(attacker_ball_id: int, defender_ball_id: int) -
     return relation_multiplier(None, bonds, attacker_groups, defender_groups, group_sizes())
 
 
-def deck_lines(balls: list[dict]) -> str:
+def deck_lines(balls: list[dict], season: dict | None = None, planning: bool = False) -> str:
+    """
+    A deck as both players see it. With a season, a character whose synergy holds in this deck says so: the
+    bonus is only counted as the fight begins, so while `planning` the health shown is still without it.
+    """
     if not balls:
         return "Empty"
+    deck = {b["ball_id"] for b in balls} if season else set()
     lines = []
     for b in balls:
         if b["dead"]:
@@ -400,6 +414,8 @@ def deck_lines(balls: list[dict]) -> str:
             held = equipment_line(b.get("equipment") or [], quiet)
             if held:
                 lines.append(f"-# ┗ {held}")
+            if season and (synergy := seasons.synergy_percent(season, b["ball_id"], deck)):
+                lines.append(f"-# ┗ 🤝 Synergy **+{synergy}%**" + (" once the fight begins" if planning else ""))
     text = "\n".join(lines)
     # an embed field holds 1024 characters, and a big deck in full gear can get close
     return text if len(text) <= 1024 else text[:1020].rsplit("\n", 1)[0] + "\n…"
@@ -860,7 +876,9 @@ class Battle(commands.GroupCog):
         except discord.HTTPException:
             pass
 
-    def proposal_embed(self, session: BattleSession, author_name: str, opponent_name: str) -> discord.Embed:
+    def proposal_embed(
+        self, session: BattleSession, author_name: str, opponent_name: str, season: dict | None = None
+    ) -> discord.Embed:
         state = session.state
         author_ready = "✅ " if state["p1_ready"] else ""
         opponent_ready = "✅ " if state["p2_ready"] else ""
@@ -878,9 +896,15 @@ class Battle(commands.GroupCog):
         # shown for as long as the plan stands: pressing Ready is agreeing to them
         for rule in battle_rules.summary(battle_rules.of(state)):
             embed.description += f"\n**Rules:** {rule}"  # pyright: ignore[reportOperatorIssue]
-        embed.add_field(name=f"{author_ready}{author_name}'s deck", value=deck_lines(state["p1_balls"]), inline=True)
         embed.add_field(
-            name=f"{opponent_ready}{opponent_name}'s deck", value=deck_lines(state["p2_balls"]), inline=True
+            name=f"{author_ready}{author_name}'s deck",
+            value=deck_lines(state["p1_balls"], season, planning=True),
+            inline=True,
+        )
+        embed.add_field(
+            name=f"{opponent_ready}{opponent_name}'s deck",
+            value=deck_lines(state["p2_balls"], season, planning=True),
+            inline=True,
         )
         return embed
 
@@ -1028,10 +1052,12 @@ class Battle(commands.GroupCog):
         state[f"{side}_balls"] = [fighter.to_dict() if b["instance_id"] == fighter.instance_id else b for b in balls]
 
         gained = (
-            f"+{contribution(entry['attack'], percent)} ATK, +{contribution(entry['health'], percent)} HP "
+            f"{contribution(entry['attack'], percent):+} ATK, {contribution(entry['health'], percent):+} HP "
             f"({percent}% of its stats)"
         )
         text = f"**{fighter.name}** now holds **{entry['name']}**: {gained}."
+        if percent < 0:
+            text += "\n⚠️ This item **weakens** them. Take it off with `/battle unequip`."
         special = item.specialcard
         if item_special and special and not special.hidden:
             text += (
@@ -1275,7 +1301,7 @@ class Battle(commands.GroupCog):
             return
         author_name = await player_name(self.bot, session.player1.discord_id)
         opponent_name = await player_name(self.bot, session.player2.discord_id)
-        embed = self.proposal_embed(session, author_name, opponent_name)
+        embed = self.proposal_embed(session, author_name, opponent_name, await seasons.running_snapshot())
         try:
             if message is None:
                 message = await channel.fetch_message(message_id)  # type: ignore
@@ -1725,9 +1751,10 @@ class Battle(commands.GroupCog):
             description=f"**{active_name}**'s turn — Turn {state.get('turn', 0)}\n\n{log_text}",
             color=settings.embed_colour,
         )
-        embed.add_field(name=f"{p1_name}'s deck", value=deck_lines(state["p1_balls"]), inline=True)
-        embed.add_field(name=f"{p2_name}'s deck", value=deck_lines(state["p2_balls"]), inline=True)
-        if season := state.get("season"):
+        season = state.get("season")
+        embed.add_field(name=f"{p1_name}'s deck", value=deck_lines(state["p1_balls"], season), inline=True)
+        embed.add_field(name=f"{p2_name}'s deck", value=deck_lines(state["p2_balls"], season), inline=True)
+        if season:
             embed.set_footer(text=f"Season: {season['name']}")
         return embed
 

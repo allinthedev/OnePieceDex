@@ -147,6 +147,46 @@ check(
     (False, True),
 )
 
+print("=== an item that weakens its holder ===")
+FISHMEN, SAWSHARKS, ARLONG, JACK = 120, 121, 30, 31
+wet = {**SIZES, FISHMEN: 20, SAWSHARKS: 2}
+sea = [
+    *rules,
+    A(50, group_id=LOGIA, pk=20),
+    A(-50, character_group_id=FISHMEN, group_id=FRUITS, pk=21),
+    A(200, character_id=JACK, item_id=MERA, pk=22),
+]
+
+
+def fish(who, what, of, holders):
+    return loadout.affinity_percent(sea, who, what, of, wet, 50, holders)
+
+
+check("a fishman with a Logia: his group's line beats everybody's", fish(ARLONG, MERA, [FRUITS, LOGIA], [FISHMEN]), -50)
+check("a fishman with a fruit of his own keeps it", fish(JACK, MERA, [FRUITS, LOGIA], [FISHMEN]), 200)
+check("somebody else gets the usual share", fish(NAMI, MERA, [FRUITS, LOGIA], [999]), 50)
+check("a fishman with a weapon is not concerned", fish(ARLONG, YORU, [WEAPONS], [FISHMEN]), 50)
+sea.append(A(-100, character_group_id=SAWSHARKS, group_id=FRUITS, pk=23))
+check("the narrower of two groups he is in wins", fish(ARLONG, MERA, [FRUITS], [FISHMEN, SAWSHARKS]), -100)
+check("what it takes away", loadout.contribution(400, -50), -200)
+
+arlong = engine.BattleBall(
+    instance_id=9, ball_id=ARLONG, name="Arlong", owner_id=1, health=1500, max_health=1500, attack=500
+)
+arlong.equipment = [item("fruit", MERA, 400, 1200, -50), item("weapon", YORU, 200, 200, 50)]
+loadout.apply_equipment(arlong, 10)
+check("the fruit takes away, the weapon adds, no full set bonus", (arlong.attack, arlong.max_health), (400, 1000))
+engine.suppress(arlong, ("fruit",), 2, 10)
+check("shutting the fruit off is no favour", (arlong.attack, arlong.max_health, arlong.health), (400, 1000, 1000))
+engine.release(arlong)
+engine.suppress(arlong, ("fruit", "weapon"), 2, 10)
+check("shutting both off takes the weapon's share alone", (arlong.attack, arlong.max_health), (300, 900))
+engine.release(arlong)
+check("and everything is back after it", (arlong.attack, arlong.max_health, arlong.health), (400, 1000, 1000))
+arlong.equipment = [item("fruit", MERA, 4000, 12000, -50)]
+loadout.apply_equipment(arlong, 10)
+check("never under 1", (arlong.attack, arlong.max_health, arlong.health), (1, 1, 1))
+
 print("=== resistances: conditional on what both sides wear ===")
 res = [
     R(0.5, character_id=LUFFY, equipped_item_id=GOMU, against_group_id=BLUNT, pk=1),  # rubber vs blunt

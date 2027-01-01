@@ -19,8 +19,8 @@ sys.path.insert(0, "/work/battle_tests")
 import discord  # noqa: E402
 import harness as h  # noqa: E402
 from battle_app import abilities  # noqa: E402
+from battle_app.battle_ext import cog, seasons  # noqa: E402
 from battle_app.battle_ext import info as battle_info  # noqa: E402
-from battle_app.battle_ext import seasons  # noqa: E402
 
 BLOCK = 62
 r = h.Report("t62_abilities_seasons")
@@ -336,8 +336,14 @@ async def synergy(w: h.World):
         [stats(card) for card in state["p1_balls"]],
         [(zoro.attack, zoro.health), (sanji.attack, sanji.health)],
     )
+    told = [field.value.count("🤝 Synergy **+50%** once the fight begins") for field in fight.proposal.embed.fields]
+    r.check("the plan already says it on both of them, and nothing on the opponent", told, [2, 0])
     await begin(fight)
     state = await fight.state()
+    board = [
+        cog.deck_lines(state[f"{side}_balls"], state["season"]).count("🤝 Synergy **+50%**") for side in ("p1", "p2")
+    ]
+    r.check("and so does the board, once it is counted", board, [2, 0])
     more = {b.pk: (round(b.attack * 50 / 100), round(b.health * 50 / 100)) for b in (zoro, sanji)}
     r.check(
         "both in the same deck: once the fight begins each has half of its own attack and health more",
@@ -354,6 +360,11 @@ async def synergy(w: h.World):
 
     fight = await w.fight(31, 32, [ZORO, "Nami"], ["Kaido"])
     state = await fight.state()
+    r.check(
+        "only one of the two: no synergy is announced",
+        "🤝" in cog.deck_lines(state["p1_balls"], state["season"]),
+        False,
+    )
     r.check(
         "only one of the two in the deck: nothing",
         (*stats(state["p1_balls"][0]), state["p1_balls"][0]["synergy_attack"]),
@@ -554,6 +565,68 @@ async def seasonal_affinity(w: h.World):
         after["equipment"][0]["percent"],
         80,
     )
+
+
+async def weakening(w: h.World):
+    """A kind of item that works against a whole group of characters: the devil fruits on the fishmen."""
+    zoro, kaido, luffy = ball(ZORO), ball("Kaido"), ball(LUFFY)
+    crew, fruits = h.bd.groups[h.GROUP[CREW]], h.bd.groups[h.GROUP["Devil fruits"]]
+    await bm.EquipAffinity.objects.acreate(character_group=crew, item_group=fruits, percent=-50, note=PREFIX + "malus")
+    battle_settings = await h.battle_cog.BattleSettings.aload()
+    gomu = ball(GOMU)
+    share_of = h.battle_cog.equip_percent
+    got = [await share_of(b.pk, gomu.pk, battle_settings) for b in (zoro, luffy, kaido)]
+    r.check(
+        "the group's line for its members, but not over a character's own item, nor for an outsider",
+        got[:2],
+        [-50, 200],
+    )
+    r.ok("an outsider keeps a share above zero", got[2] >= 0, got[2])
+
+    _, fight = await w.propose(51, 52)
+    bearer = await w.give(51, ZORO)
+    await w.cmd_card(51, "add", countryball=bearer)
+    await w.cmd_card(52, "add", countryball=await w.give(52, "Kaido"))
+    bare = (await fight.state())["p1_balls"][0]
+    told = await w.cmd_card(51, "equip", item=await w.give(51, GOMU), character=bearer)
+    held = (await fight.state())["p1_balls"][0]
+    entry = held["equipment"][0]
+    lost = (round(entry["attack"] * 50 / 100), round(entry["health"] * 50 / 100))
+    r.ok("the fruit has something to take", min(lost) > 0, lost)
+    r.check(
+        "half of the fruit's stats is taken away from its bearer, never under 1",
+        stats(held)[:2],
+        (max(1, bare["attack"] - lost[0]), max(1, bare["max_health"] - lost[1])),
+    )
+    r.ok("the player is told it weakens", told.said("**weakens**") and told.said(f"-{lost[0]} ATK"), told.texts())
+    r.ok(
+        "and the deck marks it",
+        "(-50%) ⚠️" in fight.proposal.embed.fields[0].value,
+        fight.proposal.embed.fields[0].value,
+    )
+    await w.cmd_card(51, "equip", item=await w.give(51, WADO), character=bearer)
+    both = (await fight.state())["p1_balls"][0]
+    blade = next(e for e in both["equipment"] if e["slot"] == "weapon")
+    gain = h.loadout.contribution(blade["attack"], blade["percent"])
+    r.check("with a weapon next to it, no full set bonus", both["attack"], max(1, bare["attack"] - lost[0] + gain))
+    await begin(fight)
+    after = (await fight.state())["p1_balls"][0]
+    r.check("the fight begins on the same figures", stats(after)[:2], stats(both)[:2])
+    await w.close_everything()
+
+    text = await battle_info._equipment_field(zoro, battle_settings)
+    r.ok(
+        "/battle info says what weakens it",
+        "What weakens it" in text and "any of **Devil fruits**: **-50%**" in text,
+        text,
+    )
+
+    line = bm.EquipAffinity(character=zoro, character_group=crew, item_group=fruits, percent=-50)
+    try:
+        line.clean()
+        r.ok("a character and a group on the same line are refused", False, "accepted")
+    except Exception as error:
+        r.ok("a character and a group on the same line are refused", "not both" in str(error), error)
 
 
 # -- 7. an equip resistance of a season -------------------------------------------------------------------
@@ -1411,6 +1484,7 @@ async def main(w: h.World):
         ("a season's synergy between two characters of a deck", synergy),
         ("an ability for the season, in place of the character's own", season_ability),
         ("an equip affinity of a season", seasonal_affinity),
+        ("a kind of item that weakens a group of characters", weakening),
         ("an equip resistance of a season", seasonal_resistance),
         ("a stun takes the opponent's next turn", stun),
         ("a seal closes the opponent's Capacity", seal),

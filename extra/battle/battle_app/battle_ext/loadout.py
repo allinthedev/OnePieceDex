@@ -4,13 +4,16 @@ tuned in one place.
 
 Only characters fight. A weapon and a devil fruit are attached to one, and what the character gets out of
 each is a share of the item's own stats: all of it and more when the item is canonically theirs, half when
-they have no business holding it. That share is looked up in three layers, the most precise one winning:
+they have no business holding it. Below zero, the item takes that share away from them. That share is looked
+up in layers, the most precise one winning:
 
 1. this character with this exact item           (Zoro with Wado Ichimonji)
 2. this character with a kind of item            (Zoro with any katana)
-3. anybody with this exact item                  (rarely useful, but it costs nothing to allow)
-4. anybody with a kind of item                   (the default of a category)
-5. the default set in the battle settings        (when nothing above says anything)
+3. a group of characters with this exact item
+4. a group of characters with a kind of item     (the fishmen with any devil fruit)
+5. anybody with this exact item                  (rarely useful, but it costs nothing to allow)
+6. anybody with a kind of item                   (the default of a category)
+7. the default set in the battle settings        (when nothing above says anything)
 
 Equipment also changes what a fighter is hurt by. A resistance is a multiplier on the damage taken, tied to
 what the defender wears and to what the attacker wears: Luffy shrugs off blunt weapons only while he holds
@@ -36,6 +39,8 @@ class AffinityRule:
     pk: int = 0
     # a rule of the season the battle is played in: between two rules as precise, it is the one that holds
     seasonal: bool = False
+    # a group of characters, in place of a single one
+    character_group_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -104,28 +109,41 @@ def affinity_percent(
     item_group_ids: list[int],
     group_sizes: dict[int, int],
     default: int,
+    character_group_ids: list[int] | None = None,
 ) -> int:
     """
     The share of an item's stats this character receives, in percent.
 
     The most precise rule wins outright, it is never blended with the others: a character's own sword at
     200% is not averaged with the 50% everybody else gets. Between two rules of the same precision naming
-    different groups, the narrower group wins, and a remaining tie goes to the rule entered first.
+    different groups, the narrower group wins (the one of characters, then the one of items), and a remaining
+    tie goes to the rule entered first.
     """
     groups = set(item_group_ids)
-    best: tuple[int, int, int, int] | None = None
+    holder_groups = set(character_group_ids or ())
+    best: tuple[int, int, int, int, int] | None = None
     chosen = default
     for rule in rules:
         if rule.character_id is not None and rule.character_id != character_id:
+            continue
+        if rule.character_group_id is not None and rule.character_group_id not in holder_groups:
             continue
         if rule.item_id is not None:
             if rule.item_id != item_id:
                 continue
         elif rule.group_id is None or rule.group_id not in groups:
             continue
-        # lower is better on every axis: the character's own rule, then an exact item, then a narrow group
-        rank = (0 if rule.character_id is not None else 1) * 2 + (0 if rule.item_id is not None else 1)
-        key = (rank, 0 if rule.seasonal else 1, _narrowest(rule.group_id, group_sizes), rule.pk)
+        # lower is better on every axis: the character's own rule, then the one of a group it belongs to, then
+        # an exact item, then a narrow group
+        holder = 0 if rule.character_id is not None else 1 if rule.character_group_id is not None else 2
+        rank = holder * 2 + (0 if rule.item_id is not None else 1)
+        key = (
+            rank,
+            0 if rule.seasonal else 1,
+            _narrowest(rule.character_group_id, group_sizes),
+            _narrowest(rule.group_id, group_sizes),
+            rule.pk,
+        )
         if best is None or key < best:
             best, chosen = key, rule.percent
     return chosen
@@ -285,8 +303,8 @@ def relation_multiplier(
 
 
 def contribution(stat: int, percent: int) -> int:
-    """What an item adds to one stat of its bearer, never below zero."""
-    return max(0, round(stat * percent / 100))
+    """What an item adds to one stat of its bearer, or takes away from it when the percent is below zero."""
+    return round(max(0, stat) * percent / 100)
 
 
 def special_share(bonus: int, percent: int) -> int:
@@ -295,8 +313,8 @@ def special_share(bonus: int, percent: int) -> int:
 
 
 def has_full_set(equipment: list[dict]) -> bool:
-    """A character holding both a weapon and a devil fruit."""
-    return {entry.get("slot") for entry in equipment} >= set(SLOTS)
+    """A character holding both a weapon and a devil fruit, neither of which weakens it."""
+    return {entry.get("slot") for entry in equipment if entry.get("percent", 0) >= 0} >= set(SLOTS)
 
 
 def equipped_stats(ball, equipment: list[dict], full_set_percent: int) -> tuple[int, int]:
@@ -304,13 +322,15 @@ def equipped_stats(ball, equipment: list[dict], full_set_percent: int) -> tuple[
     The attack and the health a fighter has with these items on, from its own stats: each item's share,
     then the full set bonus when both slots are filled. `equipment` is given apart from the fighter so
     that the same sum can be made without an item that is shut off for a while (see `engine.suppress`).
+
+    Items that weaken a fighter never bring either figure under 1: it can always strike, and always falls.
     """
     attack = ball.base_attack + sum(contribution(entry["attack"], entry["percent"]) for entry in equipment)
     health = ball.base_health + sum(contribution(entry["health"], entry["percent"]) for entry in equipment)
     if full_set_percent and has_full_set(equipment):
         attack = round(attack * (1 + full_set_percent / 100))
         health = round(health * (1 + full_set_percent / 100))
-    return attack, health
+    return max(min(1, ball.base_attack), attack), max(min(1, ball.base_health), health)
 
 
 def apply_equipment(ball, full_set_percent: int) -> None:
@@ -333,13 +353,14 @@ def apply_equipment(ball, full_set_percent: int) -> None:
 def equipment_line(equipment: list[dict], shut_off: list[dict] | None = None) -> str:
     """
     What a fighter wears, on one short line for the deck display. Empty when it wears nothing. The items
-    of `shut_off`, the ones a Suppress has closed for now, are struck through.
+    of `shut_off`, the ones a Suppress has closed for now, are struck through, and one that weakens whoever
+    holds it is marked.
     """
     parts = []
     for slot in SLOTS:
         for entry in equipment:
             if entry.get("slot") == slot:
                 emoji = f"{entry['emoji']} " if entry.get("emoji") else ""
-                text = f"{emoji}{entry['name']} ({entry['percent']}%)"
+                text = f"{emoji}{entry['name']} ({entry['percent']}%)" + (" ⚠️" if entry["percent"] < 0 else "")
                 parts.append(f"~~{text}~~ ⛓️" if shut_off and entry in shut_off else text)
     return " · ".join(parts)
