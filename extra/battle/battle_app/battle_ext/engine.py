@@ -125,6 +125,8 @@ class ActionResult(NamedTuple):
     healed: int = 0
     crit: bool = False
     dodged: bool = False
+    # an ability meant to leave something on the opponent left nothing: dodged, out of luck, nothing to act on
+    missed: bool = False
 
 
 # the upper bound of every rarity tier but the last, used when the settings hold none. Cut on how the
@@ -617,6 +619,7 @@ def _afflict(
 ) -> ActionResult:
     """Add to a hit that landed what its ability leaves on the opponent, the chance having been won."""
     lasting = abilities.span(turns)
+    missed = False
     if effect == "seal":
         add_status(defender, "sealed", turns)
         note = f"-# 🔒 {defender.name}'s Capacity is sealed for {lasting}."
@@ -628,6 +631,7 @@ def _afflict(
         else:
             held = abilities.slots_text(attacker.capacity_slots).replace(" and ", " or ")
             note = f"-# ⛓️ {defender.name} holds no {held}: there was nothing to suppress."
+            missed = True
     elif effect == "stun":
         add_status(defender, "stun", turns)
         note = f"-# 💫 {defender.name} loses {lasting}."
@@ -648,7 +652,7 @@ def _afflict(
         add_status(defender, "attack_down", turns, value)
         add_status(attacker, "attack_up", turns, value, fresh=True)
         note = f"-# 🩸 {attacker.name} steals **{value:g}%** of {defender.name}'s attack for {lasting}."
-    return result._replace(text=f"{result.text}\n{note}")
+    return result._replace(text=f"{result.text}\n{note}", missed=missed)
 
 
 # abilities that are a hit leaving a status: effect -> whether `value` is the multiplier of the hit (the
@@ -732,8 +736,13 @@ def _resolve_ability(
     # -- hits --
     if effect in _AFFLICTING:
         result = strike(value if _AFFLICTING[effect] else 1.0)
-        if result.dodged or defender.dead or not _takes_hold(attacker.capacity_chance):
+        if result.dodged:
+            return result._replace(missed=True)
+        if defender.dead:
             return result
+        if not _takes_hold(attacker.capacity_chance):
+            note = f"-# ❌ The effect of **{label}** did not take hold on {defender.name}."
+            return result._replace(text=f"{result.text}\n{note}", missed=True)
         full_set = getattr(settings, "full_set_bonus_percent", 0)
         return _afflict(result, attacker, defender, effect, value, turns, full_set)
     if effect == "dispel":
@@ -837,7 +846,8 @@ def _resolve_capacity(
 
     attacker.capacity_uses += 1
     result = _capacity_effect(attacker, defender, settings, matchup_multiplier, item_effect, allies)
-    if attacker.capacity_message:
+    # the message is written by the staff and often tells a success: not said of an effect that did not happen
+    if attacker.capacity_message and not result.missed:
         said = attacker.capacity_message.replace("{user}", attacker.name).replace("{target}", defender.name)
         result = result._replace(text=f"*{said}*\n{result.text}")
     return result

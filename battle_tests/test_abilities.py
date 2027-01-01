@@ -596,6 +596,41 @@ print("=== the message, and what a dodge costs ===")
 a, d = card("stun", 1, message="{user} used confusion on {target}!"), foe()
 result = use(a, d)
 check("the message comes first, with both names", result.text.split("\n")[0], "*Tester used confusion on Foe!*")
+told = "*Tester has successfully suppressed Foe's devil fruit!*"
+
+
+def boast(chance=100.0):
+    return suppressor("fruit", chance=chance, message="{user} has successfully suppressed {target}'s devil fruit!")
+
+
+a, d = boast(), geared(fruit())
+result = use(a, d)
+check("a Suppress that holds says its message", (result.text.split("\n")[0], result.missed), (told, False))
+random.seed(3)
+a, d = boast(0.0001), geared(fruit())
+result = use(a, d)
+check(
+    "out of luck, the message is not said, and the log tells it did not work",
+    (result.text, result.missed, d.effects),
+    (
+        "**Tester** unleashes **Trick** on **Foe** for **100**!\n"
+        "-# ❌ The effect of **Trick** did not take hold on Foe.",
+        True,
+        {},
+    ),
+)
+a, d = boast(), geared(sword())
+result = use(a, d)
+check(
+    "nor of a fighter with no fruit to shut off",
+    (told in result.text, "nothing to suppress" in result.text),
+    (False, True),
+)
+settings.dodge_chance = 1.0
+check("nor when it is dodged", use(boast(), geared(fruit())).text, "**Foe** dodges Tester's **Trick**!")
+settings.dodge_chance = 0.0
+a, d = card("", message="{user} shouts!"), foe()
+check("any other ability says its message as before", use(a, d).text.split("\n")[0], "*Tester shouts!*")
 settings.dodge_chance = 1.0
 a, d = card("seal", 1), foe()
 result = use(a, d)
