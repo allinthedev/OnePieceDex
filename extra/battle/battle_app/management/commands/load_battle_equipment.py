@@ -97,7 +97,12 @@ class Command(BaseCommand):
             if line.item_group and group is None:
                 continue
             _, was_created = EquipAffinity.objects.update_or_create(
-                character=character, item=item, item_group=group, defaults={"percent": line.percent, "note": line.note}
+                character=character,
+                # the files have no column for a group of characters: a line about one is not theirs to update
+                character_group=None,
+                item=item,
+                item_group=group,
+                defaults={"percent": line.percent, "note": line.note},
             )
             created += was_created
             updated += not was_created

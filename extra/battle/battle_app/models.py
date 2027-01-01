@@ -1210,10 +1210,13 @@ class EquipAffinity(models.Model):
     """
     What share of an item's stats a character gets when it is equipped on them.
 
-    Three kinds of lines live here, and the most precise one wins outright (see `battle_ext.loadout`):
+    Four kinds of lines live here, and the most precise one wins outright (see `battle_ext.loadout`):
     a character with an exact item (Zoro with Wado Ichimonji, 200), a character with a kind of item (Zoro
-    with any katana, 150), and a kind of item for anybody (any katana, 50), which is the default of a
-    category. A kind of item is a group, the same groups the rest of the dex uses.
+    with any katana, 150), a group of characters with an item or a kind of item (the fishmen with any devil
+    fruit, -50), and a kind of item for anybody (any katana, 50), which is the default of a category. A kind
+    of item is a group, the same groups the rest of the dex uses.
+
+    A percent below zero takes that share of the item's stats away from whoever holds it.
     """
 
     character = models.ForeignKey(
@@ -1222,9 +1225,21 @@ class EquipAffinity(models.Model):
         blank=True,
         on_delete=models.CASCADE,
         related_name="equip_affinities",
-        help_text="The character holding the item. Leave empty for a rule about everybody.",
+        help_text="The character holding the item. Leave empty for a rule about a group of characters, or "
+        "about everybody.",
     )
     character_id: int | None
+    character_group = models.ForeignKey(
+        BallGroup,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="+",
+        verbose_name="or group of characters",
+        help_text="Every character of this group, in place of a single one: the fishmen. A line naming the "
+        "character itself wins over the one of its group. Leave both empty for a rule about everybody.",
+    )
+    character_group_id: int | None
     item = models.ForeignKey(
         Ball,
         null=True,
@@ -1254,11 +1269,13 @@ class EquipAffinity(models.Model):
         "when the season ends, with nothing to delete.",
     )
     season_id: int | None
-    percent = models.PositiveIntegerField(
+    percent = models.IntegerField(
         default=100,
+        validators=(MinValueValidator(-200),),
         help_text="Share of the item's own attack and health added to the character, in percent. 200 for an "
         "item that is canonically theirs, 110 to 150 for a kind they master, 50 for one they have no business "
-        "holding, less for one they cannot use at all.",
+        "holding, less for one they cannot use at all. Below zero the item weakens them: at -50, one worth "
+        "400 ATK takes 200 ATK away. Down to -200.",
     )
     note = models.CharField(max_length=200, blank=True, default="", help_text="Why, for whoever reads this next.")
 
@@ -1266,9 +1283,13 @@ class EquipAffinity(models.Model):
         super().clean()
         if bool(self.item_id) == bool(self.item_group_id):
             raise ValidationError("Set either an exact item or a group of items, and only one of the two.")
+        if self.character_id and self.character_group_id:
+            raise ValidationError("Set either a character or a group of characters, not both.")
 
     def __str__(self) -> str:
         who = self.character.country if self.character_id and self.character else "Anybody"
+        if self.character_group_id:
+            who = f"The characters of {self.character_group}"
         what = self.item.country if self.item_id and self.item else f"any {self.item_group}"
         return f"{who} + {what}: {self.percent}%"
 
@@ -1283,8 +1304,12 @@ class EquipAffinity(models.Model):
                 | Q(item__isnull=True, item_group__isnull=False),
                 name="battleequipaffinity_item_xor_group",
             ),
+            models.CheckConstraint(
+                condition=Q(character__isnull=True) | Q(character_group__isnull=True),
+                name="battleequipaffinity_one_holder",
+            ),
             # one line per pair among the year-round rules; a season may say something else about a pair that
-            # already has its line. Written as four partial indexes because a plain unique constraint lets any
+            # already has its line. Written as six partial indexes because a plain unique constraint lets any
             # number of rows through as soon as one of its columns is empty
             models.UniqueConstraint(
                 fields=["character", "item"],
@@ -1298,13 +1323,27 @@ class EquipAffinity(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["item"],
-                condition=Q(character__isnull=True, item__isnull=False, season__isnull=True),
+                condition=Q(
+                    character__isnull=True, character_group__isnull=True, item__isnull=False, season__isnull=True
+                ),
                 name="battleequipaffinity_anybody_item",
             ),
             models.UniqueConstraint(
                 fields=["item_group"],
-                condition=Q(character__isnull=True, item_group__isnull=False, season__isnull=True),
+                condition=Q(
+                    character__isnull=True, character_group__isnull=True, item_group__isnull=False, season__isnull=True
+                ),
                 name="battleequipaffinity_anybody_group",
+            ),
+            models.UniqueConstraint(
+                fields=["character_group", "item"],
+                condition=Q(character_group__isnull=False, item__isnull=False, season__isnull=True),
+                name="battleequipaffinity_holders_item",
+            ),
+            models.UniqueConstraint(
+                fields=["character_group", "item_group"],
+                condition=Q(character_group__isnull=False, item_group__isnull=False, season__isnull=True),
+                name="battleequipaffinity_holders_group",
             ),
         ]
 

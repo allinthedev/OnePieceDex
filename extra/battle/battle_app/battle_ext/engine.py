@@ -269,6 +269,9 @@ def suppress(ball: BattleBall, slots: tuple[str, ...], turns: int, full_set_perc
     maximum is set aside the same way and comes back with the items, so that being suppressed costs a
     fighter nothing it does not lose to a hit.
 
+    An item that weakens its holder keeps doing so while it is shut off: a Suppress is never a favour done to
+    whoever it lands on.
+
     Suppressed again while it already is, the slots add up and the turns start over at the new count:
     they are never added to the ones left, which is the rule of every other status.
     """
@@ -277,7 +280,7 @@ def suppress(ball: BattleBall, slots: tuple[str, ...], turns: int, full_set_perc
     before = ball.effects.get("suppressed") or {}
     release(ball)
     off = sorted(set(slots) | set(before.get("slots") or ()))
-    kept = [item for item in ball.equipment if item.get("slot") not in off]
+    kept = [item for item in ball.equipment if item.get("slot") not in off or item.get("percent", 0) < 0]
     with_all = loadout.equipped_stats(ball, ball.equipment, full_set_percent)
     without = loadout.equipped_stats(ball, kept, full_set_percent)
     attack = max(0, min(ball.attack, with_all[0] - without[0]))

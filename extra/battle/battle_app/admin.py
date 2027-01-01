@@ -458,19 +458,21 @@ class BattleSeasonAdmin(admin.ModelAdmin):
 class EquipAffinityAdmin(admin.ModelAdmin):
     """
     The share of an item's stats a character gets. The most precise line wins: a character with an exact
-    item, then a character with a kind of item, then a kind of item for anybody.
+    item, then a character with a kind of item, then a group of characters, then a kind of item for anybody.
     """
 
-    autocomplete_fields = ("character", "item", "item_group", "season")
+    autocomplete_fields = ("character", "character_group", "item", "item_group", "season")
     list_display = ("who", "what", "percent", "layer", "season", "note")
     list_editable = ("percent",)
     list_filter = ("season", "item_group")
-    list_select_related = ("character", "item", "item_group", "season")
-    search_fields = ("character__country", "item__country", "item_group__name", "note")
+    list_select_related = ("character", "character_group", "item", "item_group", "season")
+    search_fields = ("character__country", "character_group__name", "item__country", "item_group__name", "note")
     list_per_page = 100
 
     @admin.display(description="Character", ordering="character__country")
     def who(self, obj: EquipAffinity) -> str:
+        if obj.character_group_id:
+            return f"any of “{obj.character_group}”"
         return obj.character.country if obj.character_id else "Anybody"  # pyright: ignore[reportOptionalMemberAccess]
 
     @admin.display(description="Item")
@@ -480,9 +482,11 @@ class EquipAffinityAdmin(admin.ModelAdmin):
     @admin.display(description="Layer")
     def layer(self, obj: EquipAffinity) -> str:
         if obj.character_id and obj.item_id:
-            return "2 · their own item"
+            return "4 · their own item"
         if obj.character_id:
             return "3 · a kind they master"
+        if obj.character_group_id:
+            return "2 · a group of characters"
         return "1 · default of a kind"
 
 
